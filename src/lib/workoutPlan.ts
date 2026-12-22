@@ -156,13 +156,88 @@ export async function clearWorkoutDay(weekStart: string, weekday: Weekday): Prom
 
 // ─── Toggle exercise completion ───────────────────────────────────────────────
 
+type SupabaseErrorLike = { code?: string; message?: string } | null
+
+function isMissingCompletedAtColumn(error: SupabaseErrorLike): boolean {
+  if (!error) return false
+  const text = `${error.code ?? ''} ${error.message ?? ''}`.toLowerCase()
+  return text.includes('completed_at') && (text.includes('column') || text.includes('schema cache'))
+}
+
 export async function toggleSlotCompletion(id: number, completed: boolean): Promise<void> {
+  const completedAt = completed ? new Date().toISOString() : null
   const { error } = await supabase
     .from('workout_plans')
-    .update({ completed })
+    .update({ completed, completed_at: completedAt })
     .eq('id', id)
 
-  if (error) throw error
+  if (error) {
+    // Graceful fallback until the completed_at migration is applied.
+    if (isMissingCompletedAtColumn(error)) {
+      const { error: fallbackError } = await supabase
+        .from('workout_plans')
+        .update({ completed })
+        .eq('id', id)
+      if (fallbackError) throw fallbackError
+      return
+    }
+    throw error
+  }
+}
+
+// ─── Last performed ───────────────────────────────────────────────────────────
+
+function pickLatestTimestamp(
+  rows: { completed_at?: string | null; created_at?: string | null }[],
+  field: 'completed_at' | 'created_at'
+): string | null {
+  let latestMs = -Infinity
+  let latest: string | null = null
+  for (const row of rows) {
+    const stamp = row[field]
+    if (!stamp) continue
+    const ms = new Date(stamp).getTime()
+    if (!Number.isNaN(ms) && ms > latestMs) {
+      latestMs = ms
+      latest = stamp
+    }
+  }
+  return latest
+}
+
+/** Returns the completion timestamp of the most recently completed slot for an exercise, if any. */
+export async function loadLastPerformed(exerciseId: number): Promise<string | null> {
+  const userId = await getAuthUserId()
+  const baseQuery = () => supabase
+    .from('workout_plans')
+    .select('id, completed_at, created_at')
+    .eq('user_id', userId)
+    .eq('exercise_id', exerciseId)
+    .eq('completed', true)
+
+  const { data, error } = await baseQuery()
+  if (!error) {
+    return pickLatestTimestamp(
+      (data ?? []) as { completed_at?: string | null; created_at?: string | null }[],
+      'completed_at'
+    )
+  }
+
+  if (!isMissingCompletedAtColumn(error)) throw error
+
+  // Fallback before the completed_at column exists.
+  const { data: fallbackData, error: fallbackError } = await supabase
+    .from('workout_plans')
+    .select('id, created_at')
+    .eq('user_id', userId)
+    .eq('exercise_id', exerciseId)
+    .eq('completed', true)
+
+  if (fallbackError) throw fallbackError
+  return pickLatestTimestamp(
+    (fallbackData ?? []) as { created_at?: string | null }[],
+    'created_at'
+  )
 }
 
 // ─── Day-level completion ─────────────────────────────────────────────────────

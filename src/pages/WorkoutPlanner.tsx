@@ -2,8 +2,10 @@ import { useState, useRef, useCallback, useEffect, type FormEvent } from 'react'
 import WeekPicker,     { formatWeekRange } from '../components/WeekPicker'
 import WorkoutCalendar from '../components/WorkoutCalendar'
 import AudioRecorder from '../components/AudioRecorder'
+import ExerciseDetail from '../components/ExerciseDetail'
 import { useExerciseLibrary } from '../hooks/useExerciseLibrary'
 import { useWorkoutPlan }     from '../hooks/useWorkoutPlan'
+import { useLastPerformed }   from '../hooks/useLastPerformed'
 import { uploadAudio }        from '../lib/exerciseLibrary'
 import Card from '../components/Card'
 import {
@@ -196,16 +198,16 @@ function ExerciseForm({ initial, saving, onSave, onCancel }: ExerciseFormProps) 
 
 // ─── Exercise Library Panel ───────────────────────────────────────────────────
 
-function LibraryPanel({ exercises, saving, onAdd, onUpdate, onRemove }: {
-  exercises: ExerciseLibraryItem[]
-  saving:    boolean
-  onAdd:     (item: NewExerciseLibraryItem, blob: Blob | null) => Promise<void>
-  onUpdate:  (id: number, item: Partial<NewExerciseLibraryItem>, blob: Blob | null) => Promise<void>
-  onRemove:  (id: number, audioUrl?: string | null) => Promise<void>
+function LibraryPanel({ exercises, saving, onOpen, onAdd, onUpdate, onRemove }: {
+  exercises:    ExerciseLibraryItem[]
+  saving:       boolean
+  onOpen:       (exercise: ExerciseLibraryItem) => void
+  onAdd:        (item: NewExerciseLibraryItem, blob: Blob | null) => Promise<void>
+  onUpdate:     (id: number, item: Partial<NewExerciseLibraryItem>, blob: Blob | null) => Promise<void>
+  onRemove:     (id: number, audioUrl?: string | null) => Promise<void>
 }) {
   const [showForm,  setShowForm]  = useState(false)
   const [editItem,  setEditItem]  = useState<ExerciseLibraryItem | null>(null)
-  const [expanded,  setExpanded]  = useState<number | null>(null)
   const [filterType, setFilterType] = useState<ExerciseType | 'all'>('all')
   const [searchQ,   setSearchQ]   = useState('')
 
@@ -217,10 +219,16 @@ function LibraryPanel({ exercises, saving, onAdd, onUpdate, onRemove }: {
 
   const renderEx = (ex: ExerciseLibraryItem) => {
     const info = EXERCISE_TYPE_LABELS[ex.exercise_type]
-    const open = expanded === ex.id
     return (
-      <div key={ex.id} style={{ background: 'var(--surface)', borderRadius: 22, marginBottom: 8, overflow: 'hidden' }}>
-        <div onClick={() => setExpanded(open ? null : ex.id)} style={{ padding: '10px 12px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div
+        key={ex.id}
+        onClick={() => onOpen(ex)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(ex) } }}
+        style={{ background: 'var(--surface)', borderRadius: 22, marginBottom: 8, overflow: 'hidden', cursor: 'pointer' }}
+      >
+        <div style={{ padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 10 }}>
           <span style={{ fontSize: 16, flexShrink: 0 }}>{info.icon}</span>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ex.name}</div>
@@ -231,35 +239,17 @@ function LibraryPanel({ exercises, saving, onAdd, onUpdate, onRemove }: {
             </div>
           </div>
           <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-            <button onClick={e => { e.stopPropagation(); setEditItem(ex); setShowForm(false) }} style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 999, color: 'var(--blue)', fontSize: 11, padding: '5px 10px', cursor: 'pointer' }}>✏</button>
-            <button onClick={async e => { e.stopPropagation(); if (window.confirm(`Delete "${ex.name}"? This removes it from all workout plans.`)) await onRemove(ex.id, ex.audio_url) }} style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.25)', borderRadius: 999, color: 'var(--red)', fontSize: 11, padding: '5px 10px', cursor: 'pointer' }}>🗑</button>
-            <span style={{ color: 'var(--text-muted)', fontSize: 14, lineHeight: '24px' }}>{open ? '▲' : '▼'}</span>
+            <button onClick={e => { e.stopPropagation(); setEditItem(ex); setShowForm(false) }} aria-label={`Edit ${ex.name}`} style={{ background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 999, color: 'var(--blue)', fontSize: 11, padding: '5px 10px', cursor: 'pointer' }}>✏</button>
+            <button onClick={async e => { e.stopPropagation(); if (window.confirm(`Delete "${ex.name}"? This removes it from all workout plans.`)) await onRemove(ex.id, ex.audio_url) }} aria-label={`Delete ${ex.name}`} style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.25)', borderRadius: 999, color: 'var(--red)', fontSize: 11, padding: '5px 10px', cursor: 'pointer' }}>🗑</button>
+            <span style={{ color: 'var(--text-muted)', fontSize: 14, lineHeight: '24px' }}>›</span>
           </div>
         </div>
-        {open && (
-          <div style={{ borderTop: `1px solid ${info.border}`, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {ex.description && <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{ex.description}</p>}
-            {ex.impact_areas.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                {ex.impact_areas.map(a => (
-                  <span key={a} style={{ fontSize: 10, fontWeight: 600, color: info.color, background: `${info.color}18`, border: `1px solid ${info.border}`, borderRadius: 999, padding: '3px 10px' }}>{a}</span>
-                ))}
-              </div>
-            )}
-            {ex.audio_url && (
-              <div>
-                <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 4 }}>Audio Cue</div>
-                <audio src={ex.audio_url} controls style={{ width: '100%', height: 32 }} />
-              </div>
-            )}
-          </div>
-        )}
       </div>
     )
   }
 
   return (
-    <div>
+    <div style={{ maxWidth: 680, margin: '0 auto' }}>
       {/* Search */}
       <input type="text" value={searchQ} onChange={e => setSearchQ(e.target.value)}
         placeholder="Search exercises or muscle groups…"
@@ -297,7 +287,6 @@ function LibraryPanel({ exercises, saving, onAdd, onUpdate, onRemove }: {
 
       <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>{visible.length} exercise{visible.length !== 1 ? 's' : ''}</div>
 
-
       {groupByArea(visible, ex => ex).map(g => (
         <div key={g.key || 'untagged'} style={{ marginBottom: 8 }}>
           <AreaHeader label={g.label} count={g.items.length} size={11} />
@@ -317,7 +306,7 @@ const smallBtn = (color: string, bg: string, border: string): React.CSSPropertie
 
 function DayWorkout({
   day, slots, exercises, saving, weekStart, dayDone, isToday, expanded, today,
-  onToggleExpand, onAdd, onRemove, onToggle, onDayToggle, onCopy, onClearDay,
+  onToggleExpand, onAdd, onRemove, onToggle, onDayToggle, onCopy, onClearDay, onInspectExercise,
 }: {
   day:            Weekday
   slots:          import('../types').WorkoutSlot[]
@@ -335,11 +324,11 @@ function DayWorkout({
   onDayToggle:    (completed: boolean) => Promise<void>
   onCopy:         (slotIds: number[], targetWeekStart: string, targetWeekday: Weekday) => Promise<number>
   onClearDay:     () => Promise<void>
+  onInspectExercise: (exerciseId: number) => void
 }) {
   const [showPicker, setShowPicker] = useState(false)
   const [searchQ,    setSearchQ]    = useState('')
   const [selectedRaw, setSelected]  = useState<Set<number>>(new Set())
-  const [infoOpen,   setInfoOpen]   = useState<Set<number>>(new Set())
   const [notice,     setNotice]     = useState<{ text: string; error?: boolean } | null>(null)
 
   useEffect(() => {
@@ -506,7 +495,6 @@ function DayWorkout({
               <div key={key || 'untagged'} style={{ marginBottom: 6 }}>
                 <AreaHeader label={label} count={items.length} />
                 {items.map(slot => {
-                  const info = EXERCISE_TYPE_LABELS[slot.exercise.exercise_type]
                   const done = slot.completed
                   const sel  = selected.has(slot.id)
                   return (
@@ -560,21 +548,14 @@ function DayWorkout({
                             also {slot.exercise.impact_areas.slice(1, 4).join(' · ')}
                           </div>
                         )}
-                        {infoOpen.has(slot.id) && (
-                          <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--text-secondary)', marginTop: 8, paddingTop: 8, borderTop: `1px solid ${info.border}`, whiteSpace: 'pre-wrap' }}>
-                            {slot.exercise.description}
-                          </div>
-                        )}
                       </div>
 
-                      {slot.exercise.description.trim() && (
-                        <button
-                          onClick={e => { e.stopPropagation(); setInfoOpen(prev => { const n = new Set(prev); if (n.has(slot.id)) n.delete(slot.id); else n.add(slot.id); return n }) }}
-                          aria-label={infoOpen.has(slot.id) ? 'Hide description' : 'Show description'}
-                          aria-expanded={infoOpen.has(slot.id)}
-                          style={{ background: infoOpen.has(slot.id) ? 'var(--text-primary)' : 'var(--bg-input)', border: 'none', borderRadius: '50%', color: infoOpen.has(slot.id) ? 'var(--on-accent)' : 'var(--text-primary)', fontSize: 14, fontWeight: 700, fontStyle: 'italic', width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontFamily: 'serif' }}
-                        >i</button>
-                      )}
+                      <button
+                        onClick={e => { e.stopPropagation(); onInspectExercise(slot.exercise.id) }}
+                        aria-label={`View ${slot.exercise.name} details`}
+                        title="View exercise details"
+                        style={{ background: 'var(--bg-input)', border: 'none', borderRadius: '50%', color: 'var(--text-primary)', fontSize: 14, fontWeight: 700, fontStyle: 'italic', width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontFamily: 'serif' }}
+                      >i</button>
 
                                             <button onClick={e => { e.stopPropagation(); void onRemove(slot.id) }} disabled={saving} style={{ background: 'var(--bg-input)', border: 'none', borderRadius: '50%', color: 'var(--red)', fontSize: 15, width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>×</button>
                     </div>
@@ -620,11 +601,14 @@ function DayWorkout({
 export default function WorkoutPlanner() {
   const [weekStart,   setWeekStart]   = useState(currentMondayISO)
   const [tab,         setTab]         = useState<'overview' | 'plan' | 'library'>('plan')
+  const [selectedExerciseId, setSelectedExerciseId] = useState<number | null>(null)
+  const [detailEditItem, setDetailEditItem] = useState<ExerciseLibraryItem | null>(null)
   const [showPicker,  setShowPicker]  = useState(false)
   const pickerRef                     = useRef<HTMLDivElement>(null)
 
   const { exercises, loading: libLoading, error: libError, saving: libSaving, add, update, remove } = useExerciseLibrary()
   const { slots, dayCompletions, loading: planLoading, error: planError, saving: planSaving, addSlot, toggleCompleted, markDayDone, removeSlot, copySlots, clearDay } = useWorkoutPlan(weekStart)
+  const { lastPerformed, loading: lastPerformedLoading, error: lastPerformedError } = useLastPerformed(selectedExerciseId)
 
   // Today (real calendar day) — target for "Copy to today"
   const today = { weekStart: currentMondayISO(), weekday: WEEKDAYS[(new Date().getDay() + 6) % 7] as Weekday }
@@ -662,20 +646,84 @@ export default function WorkoutPlanner() {
     await update(id, { ...item, audio_url: audioUrl ?? null })
   }, [update])
 
+  const selectedExercise = selectedExerciseId !== null
+    ? exercises.find(ex => ex.id === selectedExerciseId) ?? null
+    : null
+  const detailOpen = selectedExercise !== null
+
+  const openExercise = (ex: ExerciseLibraryItem) => {
+    setDetailEditItem(null)
+    setSelectedExerciseId(ex.id)
+  }
+
+  const closeExercise = () => {
+    setSelectedExerciseId(null)
+    setDetailEditItem(null)
+  }
+
+  const handlePlanExercise = async (ex: ExerciseLibraryItem) => {
+    await addSlot({ weekStart: today.weekStart, weekday: today.weekday, exerciseId: ex.id })
+    closeExercise()
+    setExpandedDays(new Set<Weekday>([today.weekday]))
+    setTab('plan')
+  }
+
   return (
-    <div className="fade-in">
+    <div className="fade-in" style={{ maxWidth: detailOpen ? 1120 : 680, margin: '0 auto' }}>
+      {detailOpen && selectedExercise ? (
+        detailEditItem?.id === selectedExercise.id ? (
+          <div style={{ maxWidth: 680, margin: '0 auto' }}>
+            <button onClick={() => setDetailEditItem(null)} className="exercise-detail-back" type="button">
+              <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>←</span> {selectedExercise.name}
+            </button>
+            <Card style={{ marginBottom: 14, borderColor: 'rgba(255,255,255,0.3)' }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--blue)', marginBottom: 12 }}>
+                ✏ Edit: {selectedExercise.name}
+              </div>
+              <ExerciseForm
+                initial={selectedExercise}
+                saving={libSaving}
+                onSave={async (item, blob) => {
+                  await handleUpdate(selectedExercise.id, item, blob)
+                  setDetailEditItem(null)
+                }}
+                onCancel={() => setDetailEditItem(null)}
+              />
+            </Card>
+          </div>
+        ) : (
+          <ExerciseDetail
+            exercise={selectedExercise}
+            saving={libSaving}
+            backLabel={tab === 'plan' ? 'Week Plan' : 'Library'}
+            lastPerformed={lastPerformed}
+            lastPerformedLoading={lastPerformedLoading}
+            lastPerformedError={lastPerformedError}
+            onBack={closeExercise}
+            onEdit={() => setDetailEditItem(selectedExercise)}
+            onDelete={async () => {
+              await remove(selectedExercise.id, selectedExercise.audio_url)
+              closeExercise()
+            }}
+            onPlan={handlePlanExercise}
+          />
+        )
+      ) : (
+        <>
       {/* ── Tabs ── */}
+      {!detailOpen && (
       <div style={{ display: 'flex', gap: 6, marginBottom: 18, overflowX: 'auto' }}>
         {([
           ['overview', 'Overview'],
           ['plan',     'Week Plan'],
           ['library',  'Library'],
         ] as const).map(([t, label]) => (
-          <button key={t} onClick={() => setTab(t)} style={{ flex: 1, padding: '12px 8px', borderRadius: 999, fontSize: 13, fontWeight: 700, cursor: 'pointer', border: 'none', fontFamily: 'inherit', transition: 'all 0.2s', whiteSpace: 'nowrap', background: tab === t ? 'var(--green)' : 'var(--surface)', color: tab === t ? 'var(--on-accent)' : 'var(--text-secondary)' }}>
+          <button key={t} onClick={() => { setTab(t); closeExercise() }} style={{ flex: 1, padding: '12px 8px', borderRadius: 999, fontSize: 13, fontWeight: 700, cursor: 'pointer', border: 'none', fontFamily: 'inherit', transition: 'all 0.2s', whiteSpace: 'nowrap', background: tab === t ? 'var(--green)' : 'var(--surface)', color: tab === t ? 'var(--on-accent)' : 'var(--text-secondary)' }}>
             {label}
           </button>
         ))}
       </div>
+      )}
 
       {/* ── Overview tab ── */}
       {tab === 'overview' && <WorkoutCalendar />}
@@ -782,6 +830,10 @@ export default function WorkoutPlanner() {
               onClearDay={() => clearDay(weekStart, day)}
               onAdd={exId => addSlot({ weekStart, weekday: day, exerciseId: exId })}
               onRemove={removeSlot}
+              onInspectExercise={id => {
+                const ex = exercises.find(e => e.id === id)
+                if (ex) openExercise(ex)
+              }}
               onToggle={(id, completed) => toggleCompleted(id, completed, day, weekStart, slots)}
               onDayToggle={completed => markDayDone(weekStart, day, completed)}
             />
@@ -798,11 +850,14 @@ export default function WorkoutPlanner() {
             <LibraryPanel
               exercises={exercises}
               saving={libSaving}
+              onOpen={openExercise}
               onAdd={handleAdd}
               onUpdate={handleUpdate}
               onRemove={remove}
             />
           )}
+        </>
+      )}
         </>
       )}
     </div>

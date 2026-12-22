@@ -60,7 +60,7 @@ function buildSixMonthGrid(periodEnd: Date): {
   const rawLabels: { monthKey: string; col: number; year: number; month: number }[] = []
   const seenMonths = new Set<string>()
 
-  let cursor = new Date(startBound)
+  const cursor = new Date(startBound)
   let col = 0
 
   while (cursor <= endBound) {

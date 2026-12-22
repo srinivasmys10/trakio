@@ -131,10 +131,178 @@ button { cursor: pointer; font-family: inherit; border: none; outline: none; }
 .fade-in { animation: fadeIn 0.25s ease forwards; }
 .pulse   { animation: pulse-dot 1.2s ease infinite; }
 
-/* Condensed display type for titles & numerals (like the reference dashboard) */
+/* Condensed display type for titles & numerals */
 .display, h1, h2, h3 {
   font-family: var(--font-display);
   text-transform: uppercase;
   letter-spacing: 0.01em;
   font-weight: 600;
 }
+
+/* ─── Exercise detail (library) ─────────────────────────────────────────────── */
+.exercise-detail-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  margin-bottom: 16px;
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.exercise-detail-back:hover { color: var(--text-primary); }
+
+.exercise-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .exercise-detail-grid {
+    grid-template-columns: minmax(0, 2.1fr) minmax(280px, 0.9fr);
+    gap: 22px;
+  }
+}
+
+.exercise-detail-main {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  padding: 22px;
+  box-shadow: var(--shadow);
+}
+@media (min-width: 700px) {
+  .exercise-detail-main { padding: 34px; }
+}
+
+.exercise-detail-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.exercise-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-input);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.exercise-detail-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  margin-top: 26px;
+  align-items: start;
+}
+@media (min-width: 640px) {
+  .exercise-detail-body {
+    grid-template-columns: minmax(220px, 0.85fr) minmax(0, 1fr);
+    gap: 28px;
+  }
+}
+
+.exercise-detail-diagram {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 16px;
+}
+
+.exercise-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.exercise-step:last-child { margin-bottom: 0; }
+.exercise-step-num {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-input);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.exercise-step-text {
+  padding-top: 2px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.exercise-detail-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.exercise-side-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 22px;
+}
+
+.exercise-side-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-transform: uppercase;
+}
+
+.exercise-side-text {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.exercise-side-btn {
+  margin-top: 16px;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 13px 16px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-input);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.exercise-side-btn:hover:not(:disabled) {
+  border-color: var(--green);
+  color: var(--green);
+}
+.exercise-side-btn:disabled { cursor: default; opacity: 0.9; }

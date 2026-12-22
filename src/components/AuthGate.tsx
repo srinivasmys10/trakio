@@ -215,10 +215,10 @@ export default function AuthGate() {
         <div style={{ textAlign: 'center', marginBottom: 28 }}>
           <div style={{ width: 72, height: 72, borderRadius: '50%', background: 'var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 34, margin: '0 auto 14px' }}>🏃</div>
           <h1 style={{ fontSize: 40, lineHeight: 1.05, marginBottom: 8 }}>
-            Run &amp; Eat
+            Trakio
           </h1>
           <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            Training planner · Meal planner
+            Workout planner · Marathon plan
           </p>
         </div>
 

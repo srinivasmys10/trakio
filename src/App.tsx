@@ -1,68 +1,46 @@
-import { useState, useEffect, useCallback } from 'react'
-import { Routes, Route, Link, useNavigate, useLocation } from 'react-router-dom'
-import { loadProgress, saveProgress } from './lib/supabase'
-import { signOut } from './lib/auth'
+import { Routes, Route, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
-import { useGymSplits } from './hooks/useGymSplits'
 import { useTheme } from './hooks/useTheme'
-import { WEEKS } from './data/plan'
-import AuthGate    from './components/AuthGate'
-import ThemeToggle from './components/ThemeToggle'
-import UserMenu    from './components/UserMenu'
-import SyncDot     from './components/SyncDot'
-import Dashboard   from './pages/Dashboard'
-import Plan        from './pages/Plan'
-import Gym         from './pages/Gym'
-import Recovery    from './pages/Recovery'
-import Nutrition   from './pages/Nutrition'
-import FoodPlanner     from './pages/FoodPlanner'
+import { signOut } from './lib/auth'
+import AuthGate     from './components/AuthGate'
+import ThemeToggle  from './components/ThemeToggle'
+import UserMenu     from './components/UserMenu'
 import WorkoutPlanner from './pages/WorkoutPlanner'
-import MarathonPlan  from './pages/MarathonPlan'
-import type { Progress, SyncStatus, NavId, NavItem } from './types'
+import MarathonPlan   from './pages/MarathonPlan'
+import type { NavId, NavItem } from './types'
 
 // ─── Nav config ───────────────────────────────────────────────────────────────
 
-// Hidden from nav but routes still work: dashboard, plan, gym, recovery, nutrition
 const AUTH_NAV: NavItem[] = [
-  { id: 'food',     label: 'Meals',    icon: '🍽' },
   { id: 'workout',  label: 'Workout',  icon: '💪' },
   { id: 'marathon', label: 'Marathon', icon: '🏁' },
 ]
 
-// Map NavId → URL path and vice-versa
 const NAV_TO_PATH: Record<NavId, string> = {
-  dashboard: '/',
-  plan:      '/plan',
-  gym:       '/gym',
-  recovery:  '/recovery',
-  nutrition: '/nutrition',
-  food:      '/meals',
-  workout:   '/workout',
-  marathon:  '/marathon',
+  workout:  '/workout',
+  marathon: '/marathon',
 }
 
-const PATH_TO_NAV: Record<string, NavId> = Object.fromEntries(
-  Object.entries(NAV_TO_PATH).map(([k, v]) => [v, k as NavId])
-)
+const PATH_TO_NAV: Record<string, NavId> = {
+  '/':         'workout',
+  '/workout':  'workout',
+  '/marathon': 'marathon',
+}
 
 // ─── Shared Shell ─────────────────────────────────────────────────────────────
 
 interface ShellProps {
-  nav:         NavItem[]
-  theme:       'dark' | 'light'
-  onToggle:    () => void
-  pct?:        number
-  completed?:  number
-  total?:      number
-  syncStatus?: SyncStatus
-  user?:       { id: string; email?: string; name?: string; avatarUrl?: string; provider: string } | null
-  children:    React.ReactNode
+  nav:      NavItem[]
+  theme:    'dark' | 'light'
+  onToggle: () => void
+  user:     { id: string; email?: string; name?: string; avatarUrl?: string; provider: string }
+  children: React.ReactNode
 }
 
-function Shell({ nav, theme, onToggle, syncStatus, user, children }: ShellProps) {
+function Shell({ nav, theme, onToggle, user, children }: ShellProps) {
   const navigate  = useNavigate()
   const { pathname } = useLocation()
-  const activeId = PATH_TO_NAV[pathname] ?? 'dashboard'
+  const activeId  = PATH_TO_NAV[pathname] ?? 'workout'
 
   return (
     <div style={{ background: 'var(--bg)', minHeight: '100dvh', paddingBottom: 104 }}>
@@ -72,82 +50,39 @@ function Shell({ nav, theme, onToggle, syncStatus, user, children }: ShellProps)
         padding: 'max(12px, env(safe-area-inset-top)) 16px 10px',
         position: 'sticky', top: 0, zIndex: 100,
       }}>
-        <div style={{ maxWidth: 680, margin: '0 auto' }}>
+        <div style={{ maxWidth: 1120, margin: '0 auto' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
 
-            {/* ── Left branding: changes between training and meals contexts ── */}
+            {/* ── Branding ── */}
             <div style={{ minWidth: 0, flex: 1 }}>
-              {syncStatus ? (
-                /* Training app branding */
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{
-                    width: 42, height: 42, borderRadius: '50%', flexShrink: 0,
-                    background: 'var(--green)', color: 'var(--on-accent)',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    fontSize: 19,
-                  }}>
-                    {activeId === 'food' ? '🍽' : activeId === 'workout' ? '💪' : activeId === 'marathon' ? '🏁' : '🏃'}
-                  </div>
-                  <div>
-                    <div className="display" style={{ fontSize: 20, lineHeight: 1.1, color: 'var(--text-primary)' }}>
-                      {activeId === 'food' ? 'Meal Planner' : activeId === 'workout' ? 'Workout Planner' : activeId === 'marathon' ? 'Marathon Plan' : 'Training Hub'}
-                    </div>
-                    <SyncDot status={syncStatus} />
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{
+                  width: 42, height: 42, borderRadius: '50%', flexShrink: 0,
+                  background: 'var(--green)', color: 'var(--on-accent)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: 19,
+                }}>
+                  {activeId === 'marathon' ? '🏁' : '💪'}
+                </div>
+                <div>
+                  <div className="display" style={{ fontSize: 20, lineHeight: 1.1, color: 'var(--text-primary)' }}>
+                    {activeId === 'marathon' ? 'Marathon Plan' : 'Workout Planner'}
                   </div>
                 </div>
-              ) : (
-                /* Public meals branding */
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{ width: 42, height: 42, borderRadius: '50%', flexShrink: 0, background: 'var(--green)', color: 'var(--on-accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 19 }}>
-                    🍽
-                  </div>
-                  <div>
-                    <div className="display" style={{ fontSize: 20, lineHeight: 1.1, color: 'var(--text-primary)' }}>
-                      Meal Planner
-                    </div>
-                    <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 1, display: 'flex', alignItems: 'center', gap: 4 }}>
-                      Shared plan
-                      <span style={{ color: 'var(--border-input)' }}>·</span>
-                      <Link to="/" style={{ color: 'var(--blue)', textDecoration: 'none', fontWeight: 600 }}>Sign in for training</Link>
-                    </div>
-                  </div>
-                </div>
-              )}
+              </div>
             </div>
 
             {/* ── Right: controls ── */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
               <ThemeToggle theme={theme} onToggle={onToggle} />
-              {/*pct !== undefined && (
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--green)', lineHeight: 1 }}>{pct}%</div>
-                  <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 1 }}>{completed}/{total}</div>
-                </div>
-              )*/}
-              {user
-                ? <UserMenu user={user} onSignOut={signOut} />
-                : (
-                  <Link to="/" style={{ textDecoration: 'none' }}>
-                    <button style={{ padding: '9px 16px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: 'var(--green)', color: 'var(--on-accent)', border: 'none', cursor: 'pointer' }}>
-                      Sign in
-                    </button>
-                  </Link>
-                )
-              }
+              <UserMenu user={user} onSignOut={signOut} />
             </div>
           </div>
-
-          {/* Progress bar — training sections only */}
-          {/*pct !== undefined && activeId !== 'food' && activeId !== 'workout' && activeId !== 'marathon' && (
-            <div style={{ marginTop: 10, height: 3, background: 'var(--bg-track)', borderRadius: 2, overflow: 'hidden' }}>
-              <div style={{ height: '100%', width: `${pct}%`, background: 'linear-gradient(90deg,var(--green),var(--blue))', borderRadius: 2, transition: 'width 0.6s' }} />
-            </div>
-          )*/}
         </div>
       </header>
 
       {/* ── Page content ── */}
-      <main style={{ maxWidth: 680, margin: '0 auto', padding: '20px 16px 8px' }}>
+      <main style={{ maxWidth: 1120, margin: '0 auto', padding: '20px 16px 8px' }}>
         {children}
       </main>
 
@@ -186,112 +121,27 @@ function Shell({ nav, theme, onToggle, syncStatus, user, children }: ShellProps)
   )
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function computeOverall(progress: Progress) {
-  const completed = WEEKS.reduce((acc, w) =>
-    acc + w.runs.filter((_, i) => progress[`w${w.week}_run_${i}`]).length
-        + w.gym.filter((_,  i) => progress[`w${w.week}_gym_${i}`]).length, 0)
-  const total = WEEKS.reduce((acc, w) => acc + w.runs.length + w.gym.length, 0)
-  return { completed, total, pct: Math.round((completed / total) * 100) }
-}
-
 // ─── Authenticated App ────────────────────────────────────────────────────────
 
 type AuthUserShape = NonNullable<ReturnType<typeof useAuth>['user']>
 
-function TrainingApp({ userId, user }: { userId: string; user: AuthUserShape }) {
-  const { theme, toggleTheme }  = useTheme()
-  const [progress, setProgress] = useState<Progress>({})
-  const [loaded, setLoaded]     = useState(false)
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle')
-
-  const { gymSplits, loading: gymLoading, error: gymError, refetch: refetchGym } = useGymSplits()
-
-  useEffect(() => {
-    setProgress({}); setLoaded(false); setSyncStatus('saving')
-    loadProgress()
-      .then(d => { setProgress(d); setLoaded(true); setSyncStatus('saved'); setTimeout(() => setSyncStatus('idle'), 2500) })
-      .catch(() => { setLoaded(true); setSyncStatus('error') })
-  }, [userId])
-
-  const persist = useCallback(async (next: Progress) => {
-    setSyncStatus('saving')
-    try { await saveProgress(next); setSyncStatus('saved'); setTimeout(() => setSyncStatus('idle'), 2000) }
-    catch { setSyncStatus('error') }
-  }, [])
-
-  const handleSaveSetting = useCallback((key: string, value: string) => {
-    setProgress(p => { const n = { ...p, [key]: value }; void persist(n); return n })
-  }, [persist])
-
-  const handleToggle = useCallback((key: string, value?: string, isText = false) => {
-    setProgress(p => {
-      const n: Progress = isText ? { ...p, [key]: value ?? '' } : { ...p, [key]: !p[key] }
-      if (!isText) void persist(n)
-      return n
-    })
-  }, [persist])
-
-  const handleSaveNote = useCallback(async (weekNum: number, text: string) => {
-    const key  = `w${weekNum}_note`
-    const next = { ...progress, [key]: text }
-    setProgress(next); await persist(next)
-  }, [progress, persist])
-
-  const { completed, total, pct } = computeOverall(progress)
-
-  if (!loaded) return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100dvh', gap: 14, background: 'var(--bg)' }}>
-      <div style={{ width: 52, height: 52, borderRadius: '50%', background: 'var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26 }}>🏃</div>
-      <div style={{ textAlign: 'center' }}>
-        <div style={{ fontSize: 22, fontFamily: 'var(--font-display)', textTransform: 'uppercase', fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>Training Hub</div>
-        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Loading your plan…</div>
-      </div>
-      <div style={{ width: 160, height: 3, background: 'var(--bg-track)', borderRadius: 2, overflow: 'hidden' }}>
-        <div style={{ height: '100%', width: '40%', background: 'var(--green)', borderRadius: 2, animation: 'loadSlide 1.2s ease infinite' }} />
-      </div>
-    </div>
-  )
+function TrainingApp({ user }: { user: AuthUserShape }) {
+  const { theme, toggleTheme } = useTheme()
 
   return (
-    <Shell nav={AUTH_NAV} theme={theme} onToggle={toggleTheme}
-      pct={pct} completed={completed} total={total}
-      syncStatus={syncStatus} user={user}
-    >
+    <Shell nav={AUTH_NAV} theme={theme} onToggle={toggleTheme} user={user}>
       <Routes>
-        <Route path="/"          element={<WorkoutPlanner />} />
-        <Route path="/plan"      element={<Plan progress={progress} gymSplits={gymSplits} onToggle={handleToggle} onSaveNote={handleSaveNote} onSaveSetting={handleSaveSetting} onRefetch={refetchGym} />} />
-        <Route path="/gym"       element={<Gym gymSplits={gymSplits} gymLoading={gymLoading} gymError={gymError} onRefetch={refetchGym} />} />
-        <Route path="/recovery"  element={<Recovery />} />
-        <Route path="/nutrition" element={<Nutrition />} />
-        <Route path="/meals"     element={<FoodPlanner />} />
+        <Route path="/"         element={<WorkoutPlanner />} />
         <Route path="/workout"  element={<WorkoutPlanner />} />
         <Route path="/marathon" element={<MarathonPlan />} />
-        {/* Catch-all → dashboard */}
-        <Route path="*"          element={<Dashboard progress={progress} />} />
+        {/* Catch-all → Workout Planner */}
+        <Route path="*"         element={<WorkoutPlanner />} />
       </Routes>
     </Shell>
   )
 }
 
-// ─── Public Meals page (no auth) ─────────────────────────────────────────────
-
-function PublicMealsPage() {
-  const { theme, toggleTheme } = useTheme()
-
-  return (
-    <Shell
-      nav={[{ id: 'food', label: 'Meals', icon: '🍽' }]}
-      theme={theme} onToggle={toggleTheme}
-      user={null}
-    >
-      <FoodPlanner />
-    </Shell>
-  )
-}
-
-// ─── Auth page (sign-in / sign-up) ───────────────────────────────────────────
+// ─── Auth page (sign-in / sign-up) ────────────────────────────────────────────
 
 function AuthPage() {
   const { theme, toggleTheme } = useTheme()
@@ -312,7 +162,6 @@ function AuthPage() {
 
 export default function App() {
   const { user, loading: authLoading } = useAuth()
-  const location = useLocation()
 
   // Show auth loading splash
   if (authLoading) return (
@@ -322,17 +171,7 @@ export default function App() {
     </div>
   )
 
-  // /meals is always public regardless of auth
-  if (location.pathname === '/meals') {
-    if (user) {
-      // Authenticated users get the full app shell at /meals
-      return <TrainingApp key={user.id} userId={user.id} user={user} />
-    }
-    return <PublicMealsPage />
-  }
-
-  // All other routes: require auth
   if (!user) return <AuthPage />
 
-  return <TrainingApp key={user.id} userId={user.id} user={user} />
+  return <TrainingApp key={user.id} user={user} />
 }

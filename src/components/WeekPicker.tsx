@@ -41,6 +41,7 @@ function parseISO(iso: string): Date {
 }
 
 /** "14 Sep – 20 Sep 2026" using LOCAL date parts */
+// eslint-disable-next-line react-refresh/only-export-components
 export function formatWeekRange(iso: string): string {
   const start = parseISO(iso)
   const end   = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6)

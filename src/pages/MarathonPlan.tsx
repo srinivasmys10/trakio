@@ -332,7 +332,7 @@ export default function MarathonPlan() {
   const todayISO = localISO(new Date())
 
   return (
-    <div className="fade-in">
+    <div className="fade-in" style={{ maxWidth: 680, margin: '0 auto' }}>
       {/* ── Race header ── */}
       <div style={{ background: 'var(--surface)', borderRadius: 24, padding: '18px 20px', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div>
