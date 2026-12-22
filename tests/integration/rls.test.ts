@@ -178,6 +178,16 @@ describe('schema + RLS against a live Supabase instance', () => {
       .single()
     expect(day.error).toBeNull()
     expect(day.data?.completed_at).not.toBeNull()
+
+    // Clearing a day removes the row (the client deletes instead of writing null).
+    const clearedDay = await userB
+      .from('workout_day_completions')
+      .delete()
+      .eq('week_start', '2026-12-21')
+      .eq('weekday', 'Tuesday')
+      .select('id')
+    expect(clearedDay.error).toBeNull()
+    expect(clearedDay.data).toHaveLength(1)
   })
 
   itLive('archives an exercise instead of deleting when another user has it planned', async () => {

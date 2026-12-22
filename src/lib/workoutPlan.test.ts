@@ -15,8 +15,8 @@ vi.mock('./auth', () => ({ getAuthUserId: authIdMock }))
 
 import {
   addWorkoutSlot, addWorkoutSlots, clearActivityCache, clearLastPerformedCache,
-  getLastPerformedCache, loadActivityRange, loadAllLastPerformed, loadWeekWorkout,
-  recordLastPerformed, setDayCompletion, setWorkoutSlotsCompleted,
+  clearWorkoutDay, getLastPerformedCache, loadActivityRange, loadAllLastPerformed,
+  loadWeekWorkout, recordLastPerformed, setDayCompletion, setWorkoutSlotsCompleted,
 } from './workoutPlan'
 
 type QueryResult = { data: unknown; error: unknown; count?: number | null }
@@ -246,21 +246,45 @@ describe('setDayCompletion', () => {
     const payload = (q.upsert as ReturnType<typeof vi.fn>).mock.calls[0][0]
     expect(payload).toMatchObject({ completed_at: expect.any(String) })
     expect(payload).not.toHaveProperty('completed')
+  })
 
-    const clearQ = query({
-      data: {
-        id: 4, user_id: 'user-1', week_start: '2026-10-05', weekday: 'Monday',
-        completed_at: null,
-      },
-      error: null,
-    })
+  it('deletes the day row when clearing instead of writing a null timestamp', async () => {
+    const clearQ = query({ data: null, error: null })
     supabaseMock.from.mockReturnValueOnce(clearQ)
+
     const cleared = await setDayCompletion('2026-10-05', 'Monday', false)
-    expect(cleared).toMatchObject({ completed: false, completed_at: null })
-    expect(clearQ.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({ completed_at: null }),
-      { onConflict: 'user_id,week_start,weekday' },
-    )
+    expect(cleared).toBeNull()
+    expect(clearQ.delete).toHaveBeenCalledTimes(1)
+    expect(clearQ.upsert).not.toHaveBeenCalled()
+    expect(clearQ.eq).toHaveBeenCalledWith('user_id', 'user-1')
+    expect(clearQ.eq).toHaveBeenCalledWith('week_start', '2026-10-05')
+    expect(clearQ.eq).toHaveBeenCalledWith('weekday', 'Monday')
+  })
+
+  it('surfaces a safe error when deleting the day row fails', async () => {
+    const clearQ = query({ data: null, error: { status: 403, message: 'permission denied' } })
+    supabaseMock.from.mockReturnValueOnce(clearQ)
+
+    const error = await setDayCompletion('2026-10-05', 'Monday', false).catch((e: unknown) => e)
+    expect(isAppError(error)).toBe(true)
+    expect((error as Error).message).toBe('Could not update day completion. Please try again.')
+  })
+})
+
+describe('clearWorkoutDay', () => {
+  it('deletes the day exercises and clears the day-completion row without upserting', async () => {
+    const plansQuery = query({ data: null, error: null })
+    const daysQuery = query({ data: null, error: null })
+    supabaseMock.from.mockImplementation((table: string) =>
+      table === 'workout_plans' ? plansQuery : daysQuery)
+
+    await clearWorkoutDay('2026-10-05', 'Monday')
+
+    expect(plansQuery.delete).toHaveBeenCalledTimes(1)
+    expect(daysQuery.delete).toHaveBeenCalledTimes(1)
+    expect(daysQuery.upsert).not.toHaveBeenCalled()
+    expect(supabaseMock.from).toHaveBeenCalledWith('workout_plans')
+    expect(supabaseMock.from).toHaveBeenCalledWith('workout_day_completions')
   })
 })
 

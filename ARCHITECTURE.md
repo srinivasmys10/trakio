@@ -464,9 +464,10 @@ Postgres (PGlite) and asserts schema, triggers and RLS.
 | `completed_at` | `timestamptz` | nullable; null = not completed |
 
 - RLS: all operations require `user_id = auth.uid()`.
-- Unique index on `(user_id, week_start, weekday)`, used by upserts.
-- Un-completing upserts a null `completed_at` rather than deleting, so callers
-  always receive a canonical row id.
+- Unique index on `(user_id, week_start, weekday)`, used by completion upserts.
+- Un-completing (or clearing a day) deletes the day row rather than writing a
+  null `completed_at`, matching the optimistic state and avoiding legacy
+  NOT NULL constraints on that column.
 
 ### `marathon_completions` — per-user marathon progress
 

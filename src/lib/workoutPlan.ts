@@ -315,16 +315,33 @@ export async function loadAllLastPerformed(): Promise<LastPerformedMap> {
 // ─── Day-level completion ─────────────────────────────────────────────────────
 
 /**
- * Upserts the day-completion row and returns the canonical server row.
- * Un-completing upserts a null `completed_at` (rather than deleting) so callers
- * always get a real row id and never fabricate local ids.
+ * Marks a day complete (upserting the canonical row) or clears it (deleting
+ * the row). Clearing deletes rather than writing a null `completed_at` so it
+ * matches the optimistic state and works on legacy deployments where the
+ * column was created NOT NULL.
  */
 export async function setDayCompletion(
   weekStart: string,
   weekday:   Weekday,
   completed: boolean,
-): Promise<DayCompletion> {
+): Promise<DayCompletion | null> {
   const userId = await getAuthUserId()
+  if (!completed) {
+    await runDb<null>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_day_completions')
+          .delete()
+          .eq('user_id', userId)
+          .eq('week_start', weekStart)
+          .eq('weekday', weekday)
+        return { data: data as null, error }
+      },
+      { fallback: 'Could not update day completion. Please try again.' },
+    )
+    return null
+  }
+
   const data = await runDb<WorkoutDayCompletionRow>(
     async () => {
       const { data, error } = await supabase
@@ -334,7 +351,7 @@ export async function setDayCompletion(
             user_id: userId,
             week_start: weekStart,
             weekday,
-            completed_at: completed ? new Date().toISOString() : null,
+            completed_at: new Date().toISOString(),
           },
           { onConflict: 'user_id,week_start,weekday' },
         )

@@ -401,13 +401,14 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
     // Optimistic UI (only touch the day row when its completion state changed)
     applySlots(() => updatedSlots, ws)
     if (dayChanged) {
-      applyDays(prev => [
-        ...prev.filter(d => !(d.weekday === weekday && d.week_start === ws)),
-        {
+      applyDays(prev => {
+        const without = prev.filter(d => !(d.weekday === weekday && d.week_start === ws))
+        if (!allDone) return without
+        return [...without, {
           id: -Date.now(), user_id: slot.user_id, week_start: ws, weekday,
-          completed: allDone, completed_at: allDone ? now : null,
-        },
-      ], ws)
+          completed: true, completed_at: now,
+        }]
+      }, ws)
     }
     if (completed) recordLastPerformed(slot.exercise_id, now)
 
@@ -447,13 +448,14 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
     applySlots(prev => prev.map(s =>
       s.weekday === weekday && s.week_start === ws ? { ...s, completed } : s
     ), ws)
-    applyDays(prev => [
-      ...prev.filter(d => !(d.weekday === weekday && d.week_start === ws)),
-      {
+    applyDays(prev => {
+      const without = prev.filter(d => !(d.weekday === weekday && d.week_start === ws))
+      if (!completed) return without
+      return [...without, {
         id: -Date.now(), user_id: daySlots[0].user_id, week_start: ws, weekday,
-        completed, completed_at: completed ? now : null,
-      },
-    ], ws)
+        completed: true, completed_at: now,
+      }]
+    }, ws)
     if (completed) {
       for (const s of daySlots) recordLastPerformed(s.exercise_id, now)
     }
@@ -464,11 +466,13 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
           setDayCompletion(ws, weekday, completed),
           setWorkoutSlotsCompleted(daySlotIds, completed, now),
         ])
-        applyDays(prev => {
-          const existing = prev.find(d => d.weekday === weekday && d.week_start === ws)
-          if (existing && existing.completed === dayRow.completed) return prev
-          return [...prev.filter(d => !(d.weekday === weekday && d.week_start === ws)), dayRow]
-        }, ws)
+        if (dayRow) {
+          applyDays(prev => {
+            const existing = prev.find(d => d.weekday === weekday && d.week_start === ws)
+            if (existing && existing.completed === dayRow.completed) return prev
+            return [...prev.filter(d => !(d.weekday === weekday && d.week_start === ws)), dayRow]
+          }, ws)
+        }
         if (!completed) clearLastPerformedCache()
       }, 'Could not update day')
     } catch (e) {
@@ -529,10 +533,10 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
       const dayRow = dayResult.value
       if (targetWeekStart === weekRef.current) {
         applySlots(prev => [...prev, ...created], targetWeekStart)
-        applyDays(prev => [
-          ...prev.filter(d => !(d.weekday === targetWeekday && d.week_start === targetWeekStart)),
-          dayRow,
-        ], targetWeekStart)
+        applyDays(prev => {
+          const without = prev.filter(d => !(d.weekday === targetWeekday && d.week_start === targetWeekStart))
+          return dayRow ? [...without, dayRow] : without
+        }, targetWeekStart)
       } else {
         invalidateWeek(targetWeekStart)
       }
