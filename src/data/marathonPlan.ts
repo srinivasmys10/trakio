@@ -9,14 +9,14 @@ export type SessionType =
   | 'rest' | 'easy' | 'tempo' | 'intervals' | 'long' | 'recovery' | 'cross' | 'race'
 
 export const SESSION_META: Record<SessionType, { icon: string; color: string; bg: string; border: string; label: string }> = {
-  rest:      { icon: '😴', color: 'var(--text-muted)',  bg: 'var(--surface)',             border: 'var(--border)',                label: 'Rest'          },
-  easy:      { icon: '🏃', color: 'var(--blue)',        bg: 'rgba(255,255,255,0.08)',      border: 'rgba(255,255,255,0.3)',         label: 'Easy Run'      },
-  tempo:     { icon: '⚡', color: 'var(--amber)',       bg: 'rgba(255,154,31,0.08)',      border: 'rgba(255,154,31,0.3)',         label: 'Tempo'         },
-  intervals: { icon: '🔥', color: 'var(--red)',         bg: 'rgba(248,113,113,0.08)',     border: 'rgba(248,113,113,0.3)',        label: 'Intervals'     },
-  long:      { icon: '🏅', color: 'var(--purple)',      bg: 'rgba(255,154,31,0.08)',     border: 'rgba(255,154,31,0.3)',        label: 'Long Run'      },
-  recovery:  { icon: '🌿', color: 'var(--green)',       bg: 'rgba(185,249,79,0.07)',      border: 'rgba(185,249,79,0.25)',        label: 'Recovery'      },
-  cross:     { icon: '🚴', color: 'var(--yellow)',      bg: 'rgba(250,204,21,0.07)',      border: 'rgba(250,204,21,0.3)',         label: 'Cross-Train'   },
-  race:      { icon: '🏁', color: '#ff6b5e',            bg: 'rgba(255,107,94,0.1)',        border: 'rgba(255,107,94,0.4)',          label: 'RACE DAY'      },
+  rest:      { icon: '😴', color: 'var(--text-muted)',  bg: 'var(--surface)',                                    border: 'var(--border)',                                             label: 'Rest'          },
+  easy:      { icon: '🏃', color: 'var(--blue)',        bg: 'color-mix(in srgb, var(--blue) 8%, transparent)',   border: 'color-mix(in srgb, var(--blue) 30%, transparent)',        label: 'Easy Run'      },
+  tempo:     { icon: '⚡', color: 'var(--amber)',       bg: 'color-mix(in srgb, var(--amber) 8%, transparent)',  border: 'color-mix(in srgb, var(--amber) 30%, transparent)',       label: 'Tempo'         },
+  intervals: { icon: '🔥', color: 'var(--red)',         bg: 'color-mix(in srgb, var(--red) 8%, transparent)',    border: 'color-mix(in srgb, var(--red) 30%, transparent)',         label: 'Intervals'     },
+  long:      { icon: '🏅', color: 'var(--purple)',      bg: 'color-mix(in srgb, var(--purple) 8%, transparent)', border: 'color-mix(in srgb, var(--purple) 30%, transparent)',      label: 'Long Run'      },
+  recovery:  { icon: '🌿', color: 'var(--green)',       bg: 'color-mix(in srgb, var(--green) 8%, transparent)',  border: 'color-mix(in srgb, var(--green) 25%, transparent)',       label: 'Recovery'      },
+  cross:     { icon: '🚴', color: 'var(--yellow)',      bg: 'color-mix(in srgb, var(--yellow) 8%, transparent)', border: 'color-mix(in srgb, var(--yellow) 30%, transparent)',      label: 'Cross-Train'   },
+  race:      { icon: '🏁', color: 'var(--red)',         bg: 'color-mix(in srgb, var(--red) 10%, transparent)',   border: 'color-mix(in srgb, var(--red) 40%, transparent)',         label: 'RACE DAY'      },
 }
 
 export interface MarathonSession {
@@ -506,3 +506,34 @@ for (const phase of PHASES) {
 }
 
 export const TOTAL_WEEKS = MARATHON_PLAN.length  // 26
+
+// ─── Plan registry ────────────────────────────────────────────────────────────
+// The UI resolves a plan by id, so additional marathon plans (or recovery /
+// base-building blocks) can be added without touching page components.
+
+export interface MarathonPlanDefinition {
+  id:          string
+  name:        string
+  description: string
+  startDate:   string
+  raceDate:    string
+  weeks:       MarathonWeek[]
+}
+
+export const DEFAULT_MARATHON_PLAN_ID = 'sub-3-30'
+
+export const MARATHON_PLANS: Record<string, MarathonPlanDefinition> = {
+  [DEFAULT_MARATHON_PLAN_ID]: {
+    id:          DEFAULT_MARATHON_PLAN_ID,
+    name:        'Sub-3:30 Marathon',
+    description: '26-week sub-3:30 plan with 5:00/km target pace.',
+    startDate:   PLAN_START_DATE,
+    raceDate:    RACE_DATE,
+    weeks:       MARATHON_PLAN,
+  },
+}
+
+export function getMarathonPlan(planId: string | undefined): MarathonPlanDefinition {
+  if (planId && MARATHON_PLANS[planId]) return MARATHON_PLANS[planId]
+  return MARATHON_PLANS[DEFAULT_MARATHON_PLAN_ID]
+}

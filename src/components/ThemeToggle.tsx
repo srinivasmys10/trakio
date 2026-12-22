@@ -6,27 +6,29 @@ interface ThemeToggleProps {
 }
 
 export default function ThemeToggle({ theme, onToggle }: ThemeToggleProps) {
+  const next = theme === 'dark' ? 'light' : 'dark'
   return (
     <button
+      type="button"
       onClick={onToggle}
-      title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-      aria-label="Toggle theme"
+      title={`Switch to ${next} mode`}
+      aria-label={`Switch to ${next} mode`}
       style={{
         background:   'var(--surface)',
         border:       '1px solid var(--border)',
         borderRadius: 999,
-        width:        42,
-        height:       42,
+        width:        44,
+        height:       44,
         display:      'flex',
         alignItems:   'center',
         justifyContent: 'center',
         cursor:       'pointer',
-        fontSize:     16,
-        transition:   'all 0.2s',
+        fontSize:     17,
+        transition:   'background 0.2s',
         flexShrink:   0,
       }}
     >
-      {theme === 'dark' ? '☀️' : '🌙'}
+      <span aria-hidden="true" className="emoji">{theme === 'dark' ? '☀️' : '🌙'}</span>
     </button>
   )
 }

@@ -1,0 +1,56 @@
+// ─── Typed localStorage helpers ───────────────────────────────────────────────
+// Every localStorage access goes through these helpers with validation, so a
+// corrupt or stale value can never crash a component or leak between accounts.
+
+export const LS_KEYS = {
+  theme: 'run14k_theme',
+  favourites: 'trakio_exercise_favourites_v1',
+  marathonPrefix: 'trakio_marathon_v2_',
+  legacyMarathon: 'marathon_completed_v1',
+} as const
+
+export function readStringArray(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((v): v is string => typeof v === 'string')
+  } catch {
+    return []
+  }
+}
+
+export function writeStringArray(key: string, values: string[]): void {
+  try { localStorage.setItem(key, JSON.stringify(values)) } catch { /* ignore quota/privacy errors */ }
+}
+
+export function readNumberSet(key: string): Set<number> {
+  return new Set(readStringArray(key).map(Number).filter(Number.isFinite))
+}
+
+export function writeNumberSet(key: string, values: Set<number>): void {
+  writeStringArray(key, [...values].map(String))
+}
+
+export function readString(key: string): string | null {
+  try { return localStorage.getItem(key) } catch { return null }
+}
+
+export function writeString(key: string, value: string): void {
+  try { localStorage.setItem(key, value) } catch { /* ignore */ }
+}
+
+/** Remove device-local data that must not survive sign-out. */
+export function clearLocalUserData(): void {
+  try {
+    localStorage.removeItem(LS_KEYS.favourites)
+    localStorage.removeItem(LS_KEYS.legacyMarathon)
+    const toRemove: string[] = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (key && key.startsWith(LS_KEYS.marathonPrefix)) toRemove.push(key)
+    }
+    for (const key of toRemove) localStorage.removeItem(key)
+  } catch { /* ignore */ }
+}

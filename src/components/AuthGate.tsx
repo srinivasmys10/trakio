@@ -1,12 +1,18 @@
-import { useState, type FormEvent } from 'react'
-import { signInWithEmail, signUpWithEmail, signInWithGoogle } from '../lib/auth'
+import { useEffect, useId, useState, type FormEvent } from 'react'
+import {
+  signInWithEmail, signUpWithEmail, signInWithGoogle,
+  takeAuthCallbackError, validateUsername,
+} from '../lib/auth'
 
 type AuthMode = 'signin' | 'signup'
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 // ─── Small sub-components ─────────────────────────────────────────────────────
 
 function InputField({
   label, type = 'text', value, onChange, placeholder, autoComplete,
+  inputMode, autoCapitalize, autoCorrect, spellCheck,
 }: {
   label: string
   type?: string
@@ -14,16 +20,26 @@ function InputField({
   onChange: (v: string) => void
   placeholder?: string
   autoComplete?: string
+  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode']
+  autoCapitalize?: string
+  autoCorrect?: string
+  spellCheck?: boolean
 }) {
+  const id = useId()
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+      <label htmlFor={id} style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
         {label}
       </label>
       <input
+        id={id}
         type={type}
         value={value}
         autoComplete={autoComplete}
+        inputMode={inputMode}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={autoCorrect}
+        spellCheck={spellCheck}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         style={{
@@ -31,35 +47,32 @@ function InputField({
           border: '1px solid var(--border-input)',
           borderRadius: 16,
           color: 'var(--text-primary)',
-          fontSize: 14,
+          fontSize: 16,
           padding: '11px 14px',
-          outline: 'none',
           fontFamily: 'inherit',
           width: '100%',
           boxSizing: 'border-box',
           transition: 'border-color 0.2s',
         }}
-        onFocus={(e) => { e.target.style.borderColor = 'rgba(255,255,255,0.5)' }}
-        onBlur={(e)  => { e.target.style.borderColor = 'var(--border-input)' }}
       />
     </div>
   )
 }
 
 function PrimaryButton({
-  children, onClick, disabled, style = {},
+  children, disabled, style = {},
 }: {
   children: React.ReactNode
-  onClick?: () => void
   disabled?: boolean
   style?: React.CSSProperties
 }) {
   return (
     <button
-      onClick={onClick}
+      type="submit"
       disabled={disabled}
       style={{
         width: '100%',
+        minHeight: 48,
         padding: '14px 20px',
         borderRadius: 999,
         fontSize: 14,
@@ -67,11 +80,10 @@ function PrimaryButton({
         cursor: disabled ? 'not-allowed' : 'pointer',
         border: 'none',
         background: disabled
-          ? 'rgba(185,249,79,0.2)'
+          ? 'color-mix(in srgb, var(--green) 25%, transparent)'
           : 'var(--green)',
-        color: disabled ? 'rgba(185,249,79,0.5)' : 'var(--bg)',
-        opacity: disabled ? 0.6 : 1,
-        transition: 'all 0.2s',
+        color: disabled ? 'var(--text-muted)' : 'var(--on-accent)',
+        transition: 'background 0.2s, opacity 0.2s',
         fontFamily: 'inherit',
         letterSpacing: '0.02em',
         ...style,
@@ -87,10 +99,12 @@ function PrimaryButton({
 function GoogleButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
       style={{
         width: '100%',
+        minHeight: 48,
         padding: '14px 20px',
         borderRadius: 999,
         fontSize: 14,
@@ -104,14 +118,12 @@ function GoogleButton({ onClick, disabled }: { onClick: () => void; disabled: bo
         justifyContent: 'center',
         gap: 10,
         fontFamily: 'inherit',
-        transition: 'all 0.2s',
-        opacity: disabled ? 0.5 : 1,
+        transition: 'background 0.2s, opacity 0.2s',
+        opacity: disabled ? 0.6 : 1,
       }}
-      onMouseEnter={(e) => { if (!disabled) (e.target as HTMLElement).style.background = 'var(--border)' }}
-      onMouseLeave={(e) => { (e.target as HTMLElement).style.background = 'var(--bg-input)' }}
     >
       {/* Google "G" SVG */}
-      <svg width="18" height="18" viewBox="0 0 24 24">
+      <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
         <path fill="#EA4335" d="M5.27 9.76A7.08 7.08 0 0 1 19.07 12c0 .68-.06 1.33-.18 1.96H12v-3.73h7.72A10.93 10.93 0 0 0 12 1.03 10.97 10.97 0 0 0 1.03 12c0 3.24 1.4 6.15 3.63 8.18L7.8 17A7.08 7.08 0 0 1 5.27 9.76z"/>
         <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77A6.52 6.52 0 0 1 12 19.1a7.09 7.09 0 0 1-6.7-4.77l-4.1 3.18A10.97 10.97 0 0 0 12 23z"/>
         <path fill="#4A90D9" d="M19.28 20.34A10.93 10.93 0 0 0 23 12c0-.65-.06-1.29-.18-1.9H12v3.73h7.89a7.26 7.26 0 0 1-2.6 4.51l3.57 2.77-.58-.77z"/>
@@ -128,7 +140,7 @@ function Divider() {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
       <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
-      <span style={{ fontSize: 11, color: 'var(--checkbox-off)', fontWeight: 600 }}>or</span>
+      <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>or</span>
       <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
     </div>
   )
@@ -147,6 +159,12 @@ export default function AuthGate() {
   const [error,       setError]       = useState<string | null>(null)
   const [successMsg,  setSuccessMsg]  = useState<string | null>(null)
 
+  // Surface OAuth callback errors (?error=…) as a safe message, once.
+  useEffect(() => {
+    const callbackError = takeAuthCallbackError()
+    if (callbackError) setError(callbackError)
+  }, [])
+
   const busy = loading || googleLoading
 
   const handleSubmit = async (e: FormEvent) => {
@@ -155,27 +173,33 @@ export default function AuthGate() {
     setError(null)
     setSuccessMsg(null)
 
-    if (!email.trim())    { setError(mode === 'signup' ? 'Email is required' : 'Email or username is required'); return }
+    const trimmedEmail = email.trim()
+    if (!trimmedEmail) { setError('Email is required'); return }
+    if (!EMAIL_RE.test(trimmedEmail)) { setError('Enter a valid email address'); return }
     if (password.length < 6) { setError('Password must be at least 6 characters'); return }
+    if (mode === 'signup' && username.trim()) {
+      const usernameError = validateUsername(username)
+      if (usernameError) { setError(usernameError); return }
+    }
 
     setLoading(true)
     try {
       if (mode === 'signup') {
-        await signUpWithEmail(email, password, name || undefined, username.trim() || undefined)
-        setSuccessMsg('Account created! Check your email to confirm, then sign in.')
-        setMode('signin')
-        setPassword('')
+        const { needsEmailConfirmation } = await signUpWithEmail(
+          trimmedEmail, password, name.trim() || undefined, username.trim() || undefined,
+        )
+        if (needsEmailConfirmation) {
+          setSuccessMsg('Account created! Check your email to confirm, then sign in.')
+          setMode('signin')
+          setPassword('')
+        } else {
+          setSuccessMsg('Account created. Welcome!')
+        }
       } else {
-        await signInWithEmail(email, password)
-        // useAuth() in App will detect the session change automatically
+        await signInWithEmail(trimmedEmail, password)
       }
     } catch (err: unknown) {
-      let msg = err instanceof Error ? err.message : 'Authentication failed'
-      // Supabase captcha error — user needs to disable it in their dashboard
-      if (msg.toLowerCase().includes('captcha') || msg.toLowerCase().includes('hcaptcha') || msg.toLowerCase().includes('turnstile')) {
-        msg = 'Sign-up is blocked by bot protection. To fix: go to your Supabase Dashboard → Authentication → Settings → disable "Enable Captcha protection", then try again.'
-      }
-      setError(msg)
+      setError(err instanceof Error && err.message ? err.message : 'Could not sign in. Please try again.')
     } finally {
       setLoading(false)
     }
@@ -187,9 +211,8 @@ export default function AuthGate() {
     setGoogleLoading(true)
     try {
       await signInWithGoogle() // redirects — page will reload on return
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed'
-      setError(msg)
+    } catch {
+      setError('Google sign-in failed. Please try again or use email.')
       setGoogleLoading(false)
     }
   }
@@ -204,7 +227,7 @@ export default function AuthGate() {
       justifyContent: 'center',
       padding: '24px 16px',
     }}>
-      <div style={{
+      <main style={{
         width: '100%',
         maxWidth: 400,
         position: 'relative',
@@ -213,12 +236,12 @@ export default function AuthGate() {
 
         {/* Logo / branding */}
         <div style={{ textAlign: 'center', marginBottom: 28 }}>
-          <div style={{ width: 72, height: 72, borderRadius: '50%', background: 'var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 34, margin: '0 auto 14px' }}>🏃</div>
-          <h1 style={{ fontSize: 40, lineHeight: 1.05, marginBottom: 8 }}>
-            Run &amp; Eat
+          <div aria-hidden="true" style={{ width: 72, height: 72, borderRadius: '50%', background: 'var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 34, margin: '0 auto 14px' }}>🏃</div>
+          <h1 className="display" style={{ fontSize: 40, lineHeight: 1.05, marginBottom: 8 }}>
+            Trakio
           </h1>
           <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            Training planner · Meal planner
+            Workout planner · Marathon plan
           </p>
         </div>
 
@@ -230,7 +253,7 @@ export default function AuthGate() {
         }}>
 
           {/* Mode tabs */}
-          <div style={{
+          <div role="tablist" aria-label="Authentication mode" style={{
             display: 'flex',
             background: 'var(--bg-input)',
             borderRadius: 999,
@@ -240,9 +263,13 @@ export default function AuthGate() {
             {(['signin', 'signup'] as AuthMode[]).map((m) => (
               <button
                 key={m}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
                 onClick={() => { setMode(m); setError(null); setSuccessMsg(null) }}
                 style={{
                   flex: 1,
+                  minHeight: 44,
                   padding: '11px 0',
                   borderRadius: 999,
                   fontSize: 13,
@@ -251,7 +278,7 @@ export default function AuthGate() {
                   border: 'none',
                   background: mode === m ? 'var(--green)' : 'transparent',
                   color: mode === m ? 'var(--on-accent)' : 'var(--text-secondary)',
-                  transition: 'all 0.2s',
+                  transition: 'background 0.2s, color 0.2s',
                   fontFamily: 'inherit',
                 }}
               >
@@ -264,7 +291,7 @@ export default function AuthGate() {
           <div style={{ marginBottom: 16 }}>
             <GoogleButton onClick={handleGoogle} disabled={busy} />
             {googleLoading && (
-              <p style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', marginTop: 8 }}>
+              <p role="status" style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', marginTop: 8 }}>
                 Redirecting to Google…
               </p>
             )}
@@ -273,7 +300,7 @@ export default function AuthGate() {
           <Divider />
 
           {/* Email/password form */}
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 16 }}>
+          <form onSubmit={handleSubmit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 16 }}>
 
             {mode === 'signup' && (
               <InputField
@@ -282,26 +309,34 @@ export default function AuthGate() {
                 onChange={setName}
                 placeholder="e.g. Alex"
                 autoComplete="name"
+                autoCapitalize="words"
               />
             )}
 
             {mode === 'signup' && (
               <InputField
-                label="Username"
+                label="Username (optional)"
                 value={username}
                 onChange={setUsername}
                 placeholder="e.g. alex_runs (letters, numbers, _)"
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
               />
             )}
 
             <InputField
-              label={mode === 'signup' ? 'Email' : 'Email or Username'}
-              type={mode === 'signup' ? 'email' : 'text'}
+              label="Email"
+              type="email"
               value={email}
               onChange={setEmail}
-              placeholder={mode === 'signup' ? 'you@example.com' : 'your@email.com or username'}
-              autoComplete={mode === 'signup' ? 'email' : 'username email'}
+              placeholder="you@example.com"
+              autoComplete="email"
+              inputMode="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
             />
 
             <InputField
@@ -311,12 +346,14 @@ export default function AuthGate() {
               onChange={setPassword}
               placeholder={mode === 'signup' ? 'At least 6 characters' : '••••••••'}
               autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+              autoCapitalize="none"
             />
 
             {/* Error / success messages */}
             {error && (
-              <div style={{
-                background: 'rgba(255,107,94,0.12)',
+              <div role="alert" style={{
+                background: 'color-mix(in srgb, var(--red) 12%, transparent)',
+                border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)',
                 borderRadius: 18,
                 padding: '12px 16px',
                 fontSize: 13,
@@ -325,14 +362,15 @@ export default function AuthGate() {
                 gap: 8,
                 alignItems: 'flex-start',
               }}>
-                <span style={{ flexShrink: 0 }}>⚠</span>
+                <span aria-hidden="true" style={{ flexShrink: 0 }}>⚠</span>
                 {error}
               </div>
             )}
 
             {successMsg && (
-              <div style={{
-                background: 'rgba(185,249,79,0.12)',
+              <div role="status" style={{
+                background: 'color-mix(in srgb, var(--green) 12%, transparent)',
+                border: '1px solid color-mix(in srgb, var(--green) 30%, transparent)',
                 borderRadius: 18,
                 padding: '12px 16px',
                 fontSize: 13,
@@ -341,7 +379,7 @@ export default function AuthGate() {
                 gap: 8,
                 alignItems: 'flex-start',
               }}>
-                <span>✓</span>
+                <span aria-hidden="true"><span className="check-mark" /></span>
                 {successMsg}
               </div>
             )}
@@ -354,12 +392,11 @@ export default function AuthGate() {
           </form>
 
           {/* Security footnote */}
-          <p style={{ fontSize: 10, color: 'var(--text-faint)', textAlign: 'center', marginTop: 18, lineHeight: 1.5 }}>
-            🔒 Passwords are hashed with bcrypt by Supabase Auth.
-            Your raw password is never stored.
+          <p style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'center', marginTop: 18, lineHeight: 1.5 }}>
+            Passwords are hashed by Supabase Auth. Your raw password is never stored.
           </p>
         </div>
-      </div>
+      </main>
     </div>
   )
 }

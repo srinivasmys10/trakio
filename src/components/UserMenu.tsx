@@ -1,5 +1,6 @@
-import { useState, useRef, useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { UserMenuProps } from '../types'
+import { safeAvatarUrl } from '../lib/mappers'
 
 /** Renders the first letter of a name or email as a fallback avatar */
 function Avatar({ user }: { user: UserMenuProps['user'] }) {
@@ -10,11 +11,13 @@ function Avatar({ user }: { user: UserMenuProps['user'] }) {
     .join('')
     .toUpperCase()
 
-  if (user.avatarUrl) {
+  const safeUrl = safeAvatarUrl(user.avatarUrl)
+
+  if (safeUrl) {
     return (
       <img
-        src={user.avatarUrl}
-        alt={user.name ?? 'avatar'}
+        src={safeUrl}
+        alt=""
         referrerPolicy="no-referrer"
         style={{
           width: 42, height: 42, borderRadius: '50%',
@@ -26,7 +29,7 @@ function Avatar({ user }: { user: UserMenuProps['user'] }) {
   }
 
   return (
-    <div style={{
+    <div aria-hidden="true" style={{
       width: 42, height: 42, borderRadius: '50%',
       background: 'var(--green)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -42,26 +45,44 @@ function Avatar({ user }: { user: UserMenuProps['user'] }) {
 export default function UserMenu({ user, onSignOut }: UserMenuProps) {
   const [open,          setOpen]          = useState(false)
   const [signingOut,    setSigningOut]    = useState(false)
+  const [signOutError,  setSignOutError]  = useState<string | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const buttonRef    = useRef<HTMLButtonElement>(null)
+  const signOutRef   = useRef<HTMLButtonElement>(null)
 
-  // Close on outside click
+  // Close on outside click or Escape; focus returns to the trigger on Escape.
   useEffect(() => {
-    const handler = (e: MouseEvent) => {
+    if (!open) return
+    const onPointerDown = (e: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false)
       }
     }
-    if (open) document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpen(false)
+        buttonRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKey)
+    signOutRef.current?.focus()
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [open])
 
   const handleSignOut = async () => {
     setSigningOut(true)
+    setSignOutError(null)
     try {
       await onSignOut()
+      setOpen(false)
+    } catch (err: unknown) {
+      setSignOutError(err instanceof Error && err.message ? err.message : 'Could not sign out. Please try again.')
     } finally {
       setSigningOut(false)
-      setOpen(false)
     }
   }
 
@@ -72,18 +93,21 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
     <div ref={containerRef} style={{ position: 'relative' }}>
       {/* Avatar button */}
       <button
+        ref={buttonRef}
+        type="button"
         onClick={() => setOpen((v) => !v)}
         style={{
           background: 'none', border: 'none', padding: 0,
           cursor: 'pointer', display: 'flex', alignItems: 'center',
-          gap: 6, borderRadius: 20,
-          outline: 'none',
+          gap: 6, borderRadius: 20, minWidth: 44, minHeight: 44,
+          justifyContent: 'center',
         }}
         aria-label="User menu"
+        aria-haspopup="menu"
         aria-expanded={open}
       >
         <Avatar user={user} />
-        <span style={{
+        <span aria-hidden="true" style={{
           fontSize: 10, color: open ? 'var(--text-secondary)' : 'var(--text-muted)',
           transition: 'color 0.2s',
         }}>
@@ -93,13 +117,13 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
 
       {/* Dropdown */}
       {open && (
-        <div style={{
+        <div role="menu" aria-label="User menu" style={{
           position: 'absolute', top: 'calc(100% + 10px)', right: 0,
           width: 220,
           background: 'var(--bg-dropdown)',
           border: '1px solid var(--border)',
           borderRadius: 12,
-          boxShadow: '0 16px 40px rgba(0,0,0,0.6)',
+          boxShadow: 'var(--shadow)',
           zIndex: 200,
           overflow: 'hidden',
           animation: 'fadeIn 0.15s ease',
@@ -135,30 +159,36 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
               borderRadius: 5, padding: '2px 8px',
               fontSize: 10, color: 'var(--text-muted)', fontWeight: 600,
             }}>
-              {providerIcon} {user.provider === 'google' ? 'Google' : 'Email'} account
+              <span aria-hidden="true" className="emoji">{providerIcon}</span> {user.provider === 'google' ? 'Google' : 'Email'} account
             </div>
           </div>
 
+          {signOutError && (
+            <div role="alert" style={{ padding: '8px 16px', fontSize: 11, color: 'var(--red)' }}>
+              {signOutError}
+            </div>
+          )}
+
           {/* Sign out */}
           <button
-            onClick={handleSignOut}
+            ref={signOutRef}
+            type="button"
+            role="menuitem"
+            onClick={() => void handleSignOut()}
             disabled={signingOut}
             style={{
-              width: '100%', padding: '12px 16px',
+              width: '100%', minHeight: 44, padding: '12px 16px',
               background: 'transparent',
               border: 'none',
-              color: signingOut ? 'rgba(248,113,113,0.4)' : '#ff6b5e',
+              color: signingOut ? 'var(--text-muted)' : 'var(--red)',
               fontSize: 13, fontWeight: 600,
               cursor: signingOut ? 'not-allowed' : 'pointer',
               textAlign: 'left',
               display: 'flex', alignItems: 'center', gap: 8,
               fontFamily: 'inherit',
-              transition: 'background 0.15s',
             }}
-            onMouseEnter={(e) => { if (!signingOut) (e.currentTarget as HTMLElement).style.background = 'rgba(248,113,113,0.08)' }}
-            onMouseLeave={(e) => { (e.currentTarget as HTMLElement).style.background = 'transparent' }}
           >
-            <span style={{ fontSize: 16 }}>↩</span>
+            <span aria-hidden="true" style={{ fontSize: 16 }}>↩</span>
             {signingOut ? 'Signing out…' : 'Sign out'}
           </button>
         </div>
