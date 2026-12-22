@@ -16,7 +16,7 @@ interface LibraryPanelProps {
   onOpen:        (exercise: ExerciseLibraryItem) => void
   onAdd:         (item: NewExerciseLibraryItem, blob: Blob | null) => Promise<void>
   onUpdate:      (id: number, item: Partial<NewExerciseLibraryItem>, blob: Blob | null, previousAudioUrl: string | null) => Promise<void>
-  onRemove:      (id: number, audioUrl?: string | null) => Promise<void>
+  onRemove:      (id: number) => Promise<void>
 }
 
 type LibRow =
@@ -122,9 +122,9 @@ function LibraryPanel({
   }, [])
 
   const handleDelete = useCallback(async (ex: ExerciseLibraryItem) => {
-    if (!window.confirm(`Delete "${ex.name}"? This removes it from all workout plans.`)) return
+    if (!window.confirm(`Delete "${ex.name}"? It will be hidden from the library; plans that already include it keep it.`)) return
     setActionErr('')
-    try { await onRemove(ex.id, ex.audio_url) }
+    try { await onRemove(ex.id) }
     catch (e: unknown) { setActionErr(e instanceof Error ? e.message : 'Could not delete exercise') }
   }, [onRemove])
 

@@ -12,7 +12,7 @@
 | Feature | Routes | Persistence |
 |---|---|---|
 | **Workout Planner** — week plan, per-exercise and per-day completion, six-month activity heatmap, shared exercise library with optional voice cues | `/`, `/workout` | Supabase tables `workout_plans`, `workout_day_completions`, `exercise_library`; audio in Supabase Storage |
-| **Marathon Plan** — 26-week sub-3:30 plan with week view and all-weeks overview | `/marathon`, `/marathon/:planId` | `localStorage` under `trakio_marathon_v2_{planId}` as ISO dates |
+| **Marathon Plan** — 26-week sub-3:30 plan with week view and all-weeks overview | `/marathon`, `/marathon/:planId` | Supabase table `marathon_completions` (date-keyed) |
 
 Authentication is required for all routes. The legacy 14K plan, gym splits,
 dashboard, recovery and nutrition pages, and the meal planner have been
@@ -51,7 +51,8 @@ trakio/
 │   ├── index.css              # design tokens (dark + light), base + detail styles
 │   ├── types/
 │   │   ├── index.ts           # domain types, UI constants, exercise metadata
-│   │   └── database.ts        # Postgres row shapes used by mappers
+│   │   ├── supabase.ts        # generated Database types (`npm run db:types`)
+│   │   └── rows.ts            # row aliases derived from generated types
 │   ├── data/
 │   │   └── marathonPlan.ts    # plan definitions, phases, sessions, registry
 │   ├── lib/                   # data access + pure helpers (no React imports)
@@ -65,7 +66,8 @@ trakio/
 │   │   ├── localStore.ts      # typed localStorage helpers + sign-out cleanup
 │   │   ├── dates.ts           # local-time ISO date/week helpers
 │   │   ├── mappers.ts         # DB row → domain mappers + URL validation
-│   │   ├── marathonProgress.ts# per-plan, date-keyed progress storage
+│   │   ├── favourites.ts      # server favourites + legacy localStorage import
+│   │   ├── marathonProgress.ts# server per-plan, date-keyed progress + legacy import
 │   │   ├── exerciseLibrary.ts # exercise_library CRUD + audio upload/delete
 │   │   └── workoutPlan.ts     # workout slots, day completions, heatmap
 │   ├── hooks/
@@ -259,14 +261,15 @@ Exercise detail is shared between the planner and library. It includes a back
 link, type/area/dose pills, a favourite toggle, title, front/back muscle
 diagram, numbered instructions, a validated audio cue, a “last performed” card,
 and “Plan this exercise” (adds it to today and navigates to the Week Plan).
-Favourites are device-local.
+Favourites are stored per user in `exercise_favourites` with optimistic toggles
+(`lib/favourites.ts`, `useFavourites`).
 
 Last-performed timestamps are loaded once for all exercises alongside the
-initial week data. The preferred path is the `get_exercise_last_performed()`
-aggregate RPC; if the RPC is unavailable (for example, migrations have not been
-applied), a bounded REST fallback reads at most 500 recent completions. The
-result is cached in memory and exposed through `useSyncExternalStore`, so
-opening a detail view makes no extra network request.
+initial week data from the `get_exercise_last_performed()` aggregate RPC (the
+committed migrations are required; failures surface safely rather than falling
+back to a full-history REST scan). The result is cached in memory and exposed
+through `useSyncExternalStore`, so opening a detail view makes no extra network
+request.
 
 ### 5.3 Exercise library and audio
 
@@ -330,12 +333,14 @@ id so progress initialises from the correct storage key, and renders:
 - All Weeks (`MarathonOverview` grid with per-week progress and week selection),
 - pace reference and plan dates.
 
-Progress is date-keyed (`YYYY-MM-DD`) and stored per plan under
-`trakio_marathon_v2_{planId}`. The plan id is sanitised before use in a storage
-key. Reads and writes validate ISO dates and filter against the plan's valid
-dates, so switching plans or editing a plan definition cannot resurrect
-out-of-plan entries. Only non-rest, non-race sessions are toggleable. The hook
-is mounted once per resolved plan, so state cannot leak between plans.
+Progress is date-keyed (`YYYY-MM-DD`) and stored per user/plan in
+`marathon_completions`, with optimistic toggles and rollback on failure.
+Legacy `trakio_marathon_v2_{planId}` localStorage entries are imported once on
+first load (best-effort) and the legacy key is cleared. Reads and writes
+validate ISO dates and filter against the plan's valid dates, so switching
+plans or editing a plan definition cannot resurrect out-of-plan entries. Only
+non-rest, non-race sessions are toggleable. The hook is mounted once per
+resolved plan, so state cannot leak between plans.
 
 ---
 
@@ -355,9 +360,27 @@ Apply in filename order:
 3. `20261222000001_add_performance_indexes.sql` — indexes for week plans,
    heatmap and last-performed queries, plus the
    `get_exercise_last_performed()` RPC.
+4. `20261223000000_typed_columns_and_completion_sync.sql` — typed ownership
+   (`uuid` FKs to `auth.users`), `date` weeks and the `weekday` enum; RLS with
+   `= auth.uid()`; a trigger keeping `completed` and `completed_at` in sync;
+   NOT VALID check constraints.
+5. `20261223000001_exercise_archive_progress_tables.sql` — `archived_at` plus
+   the archive-on-delete trigger, `marathon_completions`,
+   `exercise_favourites`, and dropping the legacy tables.
+6. `20261223000002_contract_drop_completed_boolean.sql` — the contract phase:
+   drops the `completed` boolean and its sync trigger, and recreates the
+   partial indexes against `completed_at`.
+
+Migrations 4–5 are the expand phase of the typed-schema change (backward
+compatible with the pre-cut-over client); migration 6 is the contract phase
+that lands with the cut-over client, which reads and writes `completed_at`
+only. The generated row types live in `src/types/supabase.ts` (regenerate with
+`npm run db:types`) and the data layer imports aliases from
+`src/types/rows.ts`.
 
 The migrations are not applied automatically by the client; see the README
-rollout checklist.
+rollout checklist. `npm run test:db` applies every migration to embedded
+Postgres (PGlite) and asserts schema, triggers and RLS.
 
 ### `user_profiles` — per-user
 
@@ -387,52 +410,82 @@ rollout checklist.
 | `default_reps` | `text` | default `'10'` |
 | `audio_url` | `text` | nullable; validated before playback |
 | `sort_order` | `integer` | default `0` |
-| `created_by` | `text` | owner id, default `auth.uid()::text` |
+| `created_by` | `uuid` | owner id, default `auth.uid()`, FK to `auth.users` |
+| `archived_at` | `timestamptz` | set when a referenced exercise is "deleted" |
 | `created_at` | `timestamptz` | default `now()` |
 
 - RLS: any authenticated user can `select`; `insert`, `update` and `delete`
-  require `created_by = auth.uid()::text`.
+  require `created_by = auth.uid()`.
 - Rows created before ownership tracking have `created_by = null` and are
   read-only.
-- Indexes on `created_by` and `(exercise_type, sort_order)`.
+- `workout_plans.exercise_id` is `on delete restrict`. A `before delete`
+  trigger (`security definer`) archives the row instead when any user's plan
+  references it, so other users' plans never lose slots.
+- Indexes on `created_by`, `(exercise_type, sort_order)` and the active
+  library (`where archived_at is null`).
 
 ### `workout_plans` — per-user exercise slots
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | `bigint` identity | primary key |
-| `user_id` | `text` | not null, default `auth.uid()::text` |
-| `week_start` | `text` | ISO Monday date |
-| `weekday` | `text` | `Monday`…`Sunday` |
-| `exercise_id` | `bigint` | references `exercise_library(id)` on delete cascade |
+| `user_id` | `uuid` | not null, default `auth.uid()`, FK to `auth.users` |
+| `week_start` | `date` | Monday of the week |
+| `weekday` | `weekday` enum | `Monday`…`Sunday` |
+| `exercise_id` | `bigint` | references `exercise_library(id)` on delete restrict (archive trigger) |
 | `custom_sets` | `integer` | nullable |
 | `custom_reps` | `text` | nullable |
 | `notes` | `text` | default `''` |
 | `sort_order` | `integer` | default `0` |
-| `completed` | `boolean` | default `false` |
-| `completed_at` | `timestamptz` | set when completed, cleared when uncompleted |
+| `completed_at` | `timestamptz` | null = not completed; set on completion, cleared on uncompletion |
 | `created_at` | `timestamptz` | default `now()` |
 
-- RLS: all operations require `user_id = auth.uid()::text`.
-- `user_id` is `text` (not `uuid`) to match the `auth.uid()::text` RLS
-  expressions and the existing data.
-- Indexes support week lookup, completed history and per-exercise history.
+- RLS: all operations require `user_id = auth.uid()`.
+- `completed_at` is the single source of truth; the domain mapper derives the
+  `completed` boolean. Partial indexes on `(user_id, completed_at)` and
+  `(user_id, exercise_id, completed_at)` use `where completed_at is not null`.
+- Other indexes support week lookup and per-exercise history.
 
 ### `workout_day_completions` — per-user day state
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | `bigint` identity | primary key |
-| `user_id` | `text` | not null, default `auth.uid()::text` |
-| `week_start` | `text` | ISO Monday date |
-| `weekday` | `text` | `Monday`…`Sunday` |
-| `completed` | `boolean` | default `false` |
-| `completed_at` | `timestamptz` | nullable |
+| `user_id` | `uuid` | not null, default `auth.uid()`, FK to `auth.users` |
+| `week_start` | `date` | Monday of the week |
+| `weekday` | `weekday` enum | `Monday`…`Sunday` |
+| `completed_at` | `timestamptz` | nullable; null = not completed |
 
-- RLS: all operations require `user_id = auth.uid()::text`.
+- RLS: all operations require `user_id = auth.uid()`.
 - Unique index on `(user_id, week_start, weekday)`, used by upserts.
-- Un-completing upserts `completed: false` rather than deleting, so callers
+- Un-completing upserts a null `completed_at` rather than deleting, so callers
   always receive a canonical row id.
+
+### `marathon_completions` — per-user marathon progress
+
+| Column | Type | Notes |
+|---|---|---|
+| `user_id` | `uuid` | FK to `auth.users`, on delete cascade |
+| `plan_id` | `text` | plan definition id, 1–64 chars |
+| `date` | `date` | completed session date |
+| `created_at` | `timestamptz` | default `now()` |
+
+- Primary key `(user_id, plan_id, date)`; owner-only RLS for select/insert/delete.
+- Written by `lib/marathonProgress.ts` / `useMarathonProgress` with optimistic
+  toggles. Legacy `trakio_marathon_v2_{planId}` localStorage entries are
+  imported once on first load.
+
+### `exercise_favourites` — per-user favourites
+
+| Column | Type | Notes |
+|---|---|---|
+| `user_id` | `uuid` | FK to `auth.users`, on delete cascade |
+| `exercise_id` | `bigint` | FK to `exercise_library(id)`, on delete cascade |
+| `created_at` | `timestamptz` | default `now()` |
+
+- Primary key `(user_id, exercise_id)`; owner-only RLS for select/insert/delete.
+- Written by `lib/favourites.ts` / `useFavourites`; legacy
+  `trakio_exercise_favourites_v1` entries are imported once on first load.
 
 ### Storage
 
@@ -467,8 +520,8 @@ authoritative control.
 
 ### Removed tables
 
-No longer referenced by the client: `training_progress`, `gym_splits`,
-`gym_exercises`, `meal_library`, `meal_library_ingredients`, `meal_plans`.
+Dropped by migration 5: `training_progress`, `gym_splits`, `gym_exercises`,
+`meal_library`, `meal_library_ingredients`, `meal_plans`.
 
 ---
 
@@ -583,15 +636,14 @@ npm test          # vitest run
 | Key | Owner | Purpose | Sign-out |
 |---|---|---|---|
 | `run14k_theme` | `useTheme` | `dark` \| `light` | preserved |
-| `trakio_exercise_favourites_v1` | `ExerciseDetail` | JSON array of favourited exercise ids | removed |
-| `trakio_marathon_v2_{planId}` | `useMarathonProgress` | JSON array of completed ISO dates for one plan | removed |
+| `trakio_exercise_favourites_v1` | legacy | old device-local favourites; read once for server import, then removed | removed |
+| `trakio_marathon_v2_{planId}` | legacy | old week/day-keyed marathon progress; read once for server import, then removed | removed |
 | `marathon_completed_v1` | legacy | old week/day-keyed marathon progress | removed, never read |
 
-All access goes through `lib/localStore.ts`, which validates parsed values and
-swallows quota/privacy errors. Marathon plan ids are sanitised before being
-used in storage keys.
-
----
+Progress and favourites live in Postgres (`marathon_completions`,
+`exercise_favourites`). All localStorage access still goes through
+`lib/localStore.ts`, which validates parsed values and swallows
+quota/privacy errors; legacy keys are cleaned up on sign-out.
 
 ## 12. Manual verification
 

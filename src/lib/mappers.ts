@@ -3,7 +3,7 @@ import {
 } from '../types'
 import type {
   ExerciseLibraryRow, WorkoutPlanRowWithExercise, WorkoutDayCompletionRow,
-} from '../types/database'
+} from '../types/rows'
 import type { DayCompletion } from '../types'
 
 /** Map an exercise_library row to the domain type, guarding unknown enum values. */
@@ -14,11 +14,11 @@ export function rowToExercise(row: ExerciseLibraryRow): ExerciseLibraryItem {
     description:   row.description ?? '',
     exercise_type: isExerciseType(row.exercise_type) ? row.exercise_type : 'other',
     impact_areas:  Array.isArray(row.impact_areas) ? row.impact_areas : [],
-    default_sets:  row.default_sets ?? 3,
-    default_reps:  row.default_reps ?? '10',
-    audio_url:     typeof row.audio_url === 'string' && row.audio_url ? row.audio_url : null,
-    sort_order:    row.sort_order ?? 0,
-    created_by:    row.created_by ?? null,
+    default_sets:  row.default_sets,
+    default_reps:  row.default_reps,
+    audio_url:     row.audio_url,
+    sort_order:    row.sort_order,
+    created_by:    row.created_by,
     created_at:    row.created_at,
   }
 }
@@ -43,7 +43,8 @@ export function rowToSlot(row: WorkoutPlanRowWithExercise): WorkoutSlot {
     custom_reps: row.custom_reps ?? null,
     notes: row.notes ?? '',
     sort_order: row.sort_order,
-    completed: row.completed ?? false,
+    // Completion is represented by a timestamp; the domain keeps a boolean.
+    completed: row.completed_at !== null,
     created_at: row.created_at,
     exercise,
   }
@@ -55,7 +56,7 @@ export function rowToDayCompletion(row: WorkoutDayCompletionRow): DayCompletion 
     user_id: row.user_id,
     week_start: row.week_start,
     weekday: row.weekday as Weekday,
-    completed: row.completed,
+    completed: row.completed_at !== null,
     completed_at: row.completed_at,
   }
 }

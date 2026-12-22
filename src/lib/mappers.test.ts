@@ -3,12 +3,12 @@ import {
   deriveDayCompletion, isBucketAudioUrl, rowToDayCompletion, rowToExercise,
   rowToSlot, safeAvatarUrl,
 } from './mappers'
-import type { ExerciseLibraryRow, WorkoutPlanRowWithExercise } from '../types/database'
+import type { ExerciseLibraryRow, WorkoutPlanRowWithExercise } from '../types/rows'
 
 const exRow: ExerciseLibraryRow = {
   id: 7, name: 'Squat', description: 'Bend', exercise_type: 'lower_body',
   impact_areas: ['quads'], default_sets: 3, default_reps: '10', audio_url: null,
-  sort_order: 1, created_by: 'user-1', created_at: '2026-01-01T00:00:00Z',
+  sort_order: 1, created_by: 'user-1', archived_at: null, created_at: '2026-01-01T00:00:00Z',
 }
 
 describe('mappers', () => {
@@ -31,13 +31,24 @@ describe('mappers', () => {
     const row: WorkoutPlanRowWithExercise = {
       id: 1, user_id: 'user-1', week_start: '2026-10-05', weekday: 'Monday',
       exercise_id: 7, custom_sets: null, custom_reps: null, notes: '',
-      sort_order: 1, completed: false, completed_at: null, created_at: '2026-01-01T00:00:00Z',
+      sort_order: 1, completed_at: null, created_at: '2026-01-01T00:00:00Z',
       exercise_library: exRow,
     }
+    expect(rowToSlot(row)).toMatchObject({ completed: false })
     expect(rowToSlot(row).exercise.name).toBe('Squat')
     const missing = rowToSlot({ ...row, exercise_library: null })
     expect(missing.exercise.name).toBe('Unknown exercise')
     expect(missing.exercise.id).toBe(7)
+  })
+
+  it('derives slot completion from completed_at', () => {
+    const row: WorkoutPlanRowWithExercise = {
+      id: 1, user_id: 'user-1', week_start: '2026-10-05', weekday: 'Monday',
+      exercise_id: 7, custom_sets: null, custom_reps: null, notes: '',
+      sort_order: 1, completed_at: '2026-10-05T10:00:00Z', created_at: '2026-01-01T00:00:00Z',
+      exercise_library: exRow,
+    }
+    expect(rowToSlot(row).completed).toBe(true)
   })
 
   it('derives day completion', () => {
@@ -46,11 +57,15 @@ describe('mappers', () => {
     expect(deriveDayCompletion([{ completed: true }, { completed: false }])).toBe(false)
   })
 
-  it('maps day completion rows', () => {
+  it('maps day completion rows from completed_at', () => {
     expect(rowToDayCompletion({
       id: 3, user_id: 'u', week_start: '2026-10-05', weekday: 'Friday',
-      completed: true, completed_at: null,
+      completed_at: '2026-10-09T10:00:00Z',
     })).toMatchObject({ id: 3, weekday: 'Friday', completed: true })
+    expect(rowToDayCompletion({
+      id: 4, user_id: 'u', week_start: '2026-10-05', weekday: 'Saturday',
+      completed_at: null,
+    })).toMatchObject({ completed: false })
   })
 
   it('only accepts audio URLs from our storage bucket', () => {

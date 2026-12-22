@@ -92,6 +92,22 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order**:
    completion timestamp and backfills it.
 3. `20261222000001_add_performance_indexes.sql` — indexes plus the
    `get_exercise_last_performed()` aggregate RPC.
+4. `20261223000000_typed_columns_and_completion_sync.sql` — converts ownership
+   to `uuid` (FKs to `auth.users`), `week_start` to `date` and `weekday` to the
+   `weekday` enum; rewrites RLS to `= auth.uid()`; keeps `completed` and
+   `completed_at` in sync with a trigger; adds NOT VALID check constraints.
+5. `20261223000001_exercise_archive_progress_tables.sql` — adds
+   `exercise_library.archived_at` and a trigger that archives instead of
+   cascade-deleting an exercise referenced by any plan; adds
+   `marathon_completions` and `exercise_favourites` (owner-only RLS); drops the
+   legacy meal/gym tables.
+6. `20261223000002_contract_drop_completed_boolean.sql` — drops the legacy
+   `completed` boolean and its sync trigger; the client reads and writes
+   `completed_at` only.
+
+Migrations 4–5 are the expand phase and 6 is the contract phase of the
+typed-schema change. Run the pre-flight query in the header of migration 4
+before `supabase db push` on an existing deployment.
 
 With the Supabase CLI linked to your project:
 
@@ -103,6 +119,14 @@ supabase db push
 Alternatively, open the SQL editor in the Supabase dashboard and run each file
 in order. The baseline migration is written to be safe on a fresh project and
 on an existing deployment.
+
+For local development (Docker required for the Supabase stack):
+
+```bash
+npm run db:start     # start local Supabase
+npm run db:reset     # apply all migrations to the local database
+npm run db:types     # generate src/types/supabase.ts from the local schema
+```
 
 #### Auth
 
@@ -148,6 +172,10 @@ Vite prints the local URL (normally `http://localhost:5173`).
 | `npm run preview` | Serve the production build locally |
 | `npm run lint` | Run ESLint |
 | `npm test` | Run the Vitest suite once |
+| `npm run test:db` | Apply all migrations to embedded Postgres (PGlite) and run schema/RLS tests — no Docker needed |
+| `npm run test:integration` | Run the two-user RLS suite against the local Supabase stack (`db:start` + `db:reset` first) |
+| `npm run db:start` / `db:stop` / `db:reset` | Start / stop the local Supabase stack, re-apply migrations |
+| `npm run db:types` | Generate TypeScript database types from the local schema |
 
 ---
 
@@ -178,17 +206,24 @@ contract, security model and route/query-parameter details.
 
 ## Data and security model
 
-- **Per-user data:** `workout_plans` and `workout_day_completions` are readable
-  and writable only by the owning user, enforced by RLS (`user_id =
-  auth.uid()::text`). Every client mutation is additionally scoped by
-  `user_id` and checks that a row was actually affected.
+- **Per-user data:** `workout_plans`, `workout_day_completions`,
+  `marathon_completions` and `exercise_favourites` are readable and writable
+  only by the owning user, enforced by RLS (`user_id = auth.uid()`, all
+  `uuid`). `week_start` is a `date` and `weekday` is a Postgres enum. Every
+  client mutation is additionally scoped by `user_id` and checks that a row
+  was actually affected.
 - **Profiles:** `user_profiles` holds `id`, optional `username` and
   `created_at`. It does **not** store email addresses. Only the owner can read
   or update their row, and usernames are unique case-insensitively.
 - **Exercise library:** all signed-in users can read the shared library;
-  inserts, updates and deletes require `created_by = auth.uid()::text`.
-  Rows created before ownership was tracked (`created_by is null`) are
-  read-only.
+  inserts, updates and deletes require `created_by = auth.uid()`. Rows created
+  before ownership was tracked (`created_by is null`) are read-only. Deleting
+  an exercise archives it (`archived_at`): it disappears from the library while
+  plans that already reference it keep their slots.
+- **Progress and favourites:** marathon completion dates and exercise
+  favourites are stored per user in `marathon_completions` and
+  `exercise_favourites` (owner-only RLS). Legacy device-local values are
+  imported once on first load.
 - **Audio:** uploads are validated client-side for size and MIME type, stored
   under the user's own folder, and written with `upsert: false`. Storage RLS
   independently enforces the folder owner.
@@ -205,12 +240,19 @@ npm test
 ```
 
 The Vitest suite covers pure date helpers, auth error mapping, database row
-mappers, marathon progress/local storage, retry/backoff policy, database error
-mapping, and the exercise-library/workout-plan data layer with mocked Supabase
-clients.
+mappers, server-backed marathon progress and favourites (including legacy
+localStorage import), retry/backoff policy, database error mapping, and the
+exercise-library/workout-plan data layer with mocked Supabase clients.
+
+The database suite (`npm run test:db`) applies every migration to an embedded
+Postgres (PGlite) with minimal `auth`/`storage` stubs and checks column types,
+the contract drop of the legacy `completed` boolean, the signup trigger, the
+archive-on-delete trigger and RLS for two users across all tables, the
+last-performed RPC and storage writes. `npm run test:integration` repeats the RLS checks through PostgREST
+with two real Auth users against a running local Supabase stack.
 
 There are currently no component or end-to-end tests; use the manual checklist
-below for UI, auth and RLS verification.
+below for UI and auth verification.
 
 ---
 
@@ -253,11 +295,12 @@ Run this once against the target Supabase project and deployment:
 
 ## Known limitations
 
-- Marathon progress is stored only in this browser (`localStorage`), scoped per
-  plan. It is not synced between devices.
-- Legacy marathon progress (`marathon_completed_v1`) is cleared on sign-out and
-  is not automatically migrated into the new per-plan keys.
-- Exercise favourites are device-local.
+- Legacy `marathon_completed_v1` progress (week/day-keyed) is cleared on
+  sign-out and is not migrated; newer `trakio_marathon_v2_{planId}` and
+  `trakio_exercise_favourites_v1` values are imported into the database once on
+  first load.
+- Deleting an exercise archives it; its audio object is left in storage for
+  plans that still reference it.
 - Exercise-library rows with no recorded owner are read-only.
 - There is no offline mode or background sync.
 

@@ -28,13 +28,13 @@ import {
   getCachedExerciseLibrary, loadExerciseLibrary, MAX_AUDIO_BYTES,
   updateExercise, uploadAudio,
 } from './exerciseLibrary'
-import type { ExerciseLibraryRow } from '../types/database'
+import type { ExerciseLibraryRow } from '../types/rows'
 
 type QueryResult = { data: unknown; error: unknown }
 
 function query(result: QueryResult) {
   const q: Record<string, unknown> = {}
-  for (const method of ['select', 'eq', 'order', 'range', 'insert', 'update', 'delete', 'single']) {
+  for (const method of ['select', 'eq', 'order', 'range', 'insert', 'update', 'delete', 'single', 'is']) {
     q[method] = vi.fn(() => q)
   }
   q.then = (
@@ -47,7 +47,7 @@ function query(result: QueryResult) {
 const exRow: ExerciseLibraryRow = {
   id: 7, name: 'Squat', description: 'Bend', exercise_type: 'lower_body',
   impact_areas: ['quads'], default_sets: 3, default_reps: '10', audio_url: null,
-  sort_order: 1, created_by: 'user-1', created_at: '2026-01-01T00:00:00Z',
+  sort_order: 1, created_by: 'user-1', archived_at: null, created_at: '2026-01-01T00:00:00Z',
 }
 
 const newItem = {
@@ -82,6 +82,8 @@ describe('loadExerciseLibrary', () => {
     expect(a).toHaveLength(1)
     expect(a).toBe(b)
     expect(supabaseMock.from).toHaveBeenCalledTimes(1)
+    // Only active exercises are listed; archived rows stay resolvable in plans.
+    expect(q.is).toHaveBeenCalledWith('archived_at', null)
 
     const c = await loadExerciseLibrary()
     expect(c).toBe(a)
@@ -130,7 +132,7 @@ describe('loadExerciseLibrary', () => {
       let resolve!: (value: QueryResult) => void
       const result = new Promise<QueryResult>(r => { resolve = r })
       const q: Record<string, unknown> = {}
-      for (const method of ['select', 'eq', 'order', 'range']) q[method] = vi.fn(() => q)
+      for (const method of ['select', 'eq', 'order', 'range', 'is']) q[method] = vi.fn(() => q)
       q.then = (
         onFulfilled: (value: QueryResult) => unknown,
         onRejected: (reason: unknown) => unknown,
@@ -217,19 +219,24 @@ describe('updateExercise', () => {
 })
 
 describe('deleteExercise', () => {
-  it('throws a forbidden error when no row was deleted', async () => {
+  it('throws a forbidden error when no row was archived', async () => {
     supabaseMock.from.mockReturnValueOnce(query({ data: [], error: null }))
     const error = await deleteExercise(7).catch((e: unknown) => e)
     expect(isAppError(error)).toBe(true)
     expect((error as Error).message).toMatch(/only delete exercises you created/i)
   })
 
-  it('succeeds even if best-effort audio cleanup fails', async () => {
-    supabaseMock.from.mockReturnValueOnce(query({ data: [{ id: 7 }], error: null }))
-    bucketMock.remove.mockResolvedValueOnce({ data: null, error: { status: 403, message: 'boom' } })
+  it('archives the exercise instead of deleting it and keeps the audio', async () => {
+    const q = query({ data: [{ id: 7 }], error: null })
+    supabaseMock.from.mockReturnValueOnce(q)
 
-    await expect(deleteExercise(7, ownAudioUrl)).resolves.toBeUndefined()
-    expect(bucketMock.remove).toHaveBeenCalledWith(['user-1/abc.webm'])
+    await expect(deleteExercise(7)).resolves.toBeUndefined()
+    expect(q.update).toHaveBeenCalledWith({ archived_at: expect.any(String) })
+    expect(q.eq).toHaveBeenCalledWith('id', 7)
+    expect(q.eq).toHaveBeenCalledWith('created_by', 'user-1')
+    expect(q.is).toHaveBeenCalledWith('archived_at', null)
+    expect(q.delete).not.toHaveBeenCalled()
+    expect(bucketMock.remove).not.toHaveBeenCalled()
   })
 })
 

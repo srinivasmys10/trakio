@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import BodyDiagram from './BodyDiagram'
 import { useAuth } from '../../hooks/useAuth'
+import { useFavourites } from '../../hooks/useFavourites'
 import { exerciseTypeInfo, type ExerciseLibraryItem } from '../../types'
-import { LS_KEYS, readNumberSet, writeNumberSet } from '../../lib/localStore'
 import { isBucketAudioUrl } from '../../lib/mappers'
 import { supabaseUrl } from '../../lib/supabase'
 import { toErrorMessage } from '../../lib/errors'
@@ -63,27 +63,18 @@ export default function ExerciseDetail({
   const canManage = !!user && exercise.created_by === user.id
   const safeAudioUrl = isBucketAudioUrl(exercise.audio_url, supabaseUrl) ? exercise.audio_url : null
 
-  const [favourites, setFavourites] = useState<Set<number>>(() => readNumberSet(LS_KEYS.favourites))
+  const { favourites, toggleFavourite: toggleFavouriteId } = useFavourites()
   const [planState,  setPlanState]  = useState<'idle' | 'saving' | 'done' | 'error'>('idle')
   const [planError,  setPlanError]  = useState('')
   const [deleteError, setDeleteError] = useState('')
 
-  useEffect(() => { writeNumberSet(LS_KEYS.favourites, favourites) }, [favourites])
-
   const isFavourite = favourites.has(exercise.id)
-  const toggleFavourite = () => {
-    setFavourites(prev => {
-      const next = new Set(prev)
-      if (next.has(exercise.id)) next.delete(exercise.id)
-      else next.add(exercise.id)
-      return next
-    })
-  }
+  const toggleFavourite = () => toggleFavouriteId(exercise.id)
 
   const steps = parseSteps(exercise)
 
   const handleDelete = async () => {
-    if (!window.confirm(`Delete "${exercise.name}"? This removes it from all workout plans.`)) return
+    if (!window.confirm(`Delete "${exercise.name}"? It will be hidden from the library; plans that already include it keep it.`)) return
     setDeleteError('')
     try {
       await onDelete()

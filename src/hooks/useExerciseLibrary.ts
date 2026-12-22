@@ -14,7 +14,7 @@ export interface UseExerciseLibraryResult {
   clearError: () => void
   add:       (item: NewExerciseLibraryItem, blob?: Blob | null) => Promise<ExerciseLibraryItem>
   update:    (id: number, fields: Partial<NewExerciseLibraryItem>, blob?: Blob | null, previousAudioUrl?: string | null) => Promise<void>
-  remove:    (id: number, audioUrl?: string | null) => Promise<void>
+  remove:    (id: number) => Promise<void>
   refetch:   () => Promise<void>
 }
 
@@ -111,9 +111,9 @@ export function useExerciseLibrary(): UseExerciseLibraryResult {
     }, 'Could not update exercise')
   }, [run])
 
-  const remove = useCallback(async (id: number, audioUrl?: string | null) => {
+  const remove = useCallback(async (id: number) => {
     await run(async () => {
-      await deleteExercise(id, audioUrl)
+      await deleteExercise(id)
       setExercises(prev => prev.filter(ex => ex.id !== id))
     }, 'Could not delete exercise')
   }, [run])

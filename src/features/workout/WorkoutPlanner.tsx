@@ -188,7 +188,7 @@ export default function WorkoutPlanner() {
             onBack={closeExercise}
             onEdit={() => setDetailEditItem(selectedExercise)}
             onDelete={async () => {
-              await remove(selectedExercise.id, selectedExercise.audio_url)
+              await remove(selectedExercise.id)
               closeExercise()
             }}
             onPlan={handlePlanExercise}

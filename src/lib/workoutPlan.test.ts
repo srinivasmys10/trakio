@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isAppError } from './errors'
-import type { WorkoutPlanRowWithExercise } from '../types/database'
+import type { WorkoutPlanRowWithExercise } from '../types/rows'
 
 const { supabaseMock, authIdMock } = vi.hoisted(() => ({
   supabaseMock: { from: vi.fn(), rpc: vi.fn() },
@@ -39,13 +39,13 @@ function query(result: QueryResult) {
 const exRow = {
   id: 7, name: 'Squat', description: 'Bend', exercise_type: 'lower_body',
   impact_areas: ['quads'], default_sets: 3, default_reps: '10', audio_url: null,
-  sort_order: 1, created_by: 'user-1', created_at: '2026-01-01T00:00:00Z',
+  sort_order: 1, created_by: 'user-1', archived_at: null, created_at: '2026-01-01T00:00:00Z',
 }
 
 const slotRow: WorkoutPlanRowWithExercise = {
   id: 1, user_id: 'user-1', week_start: '2026-10-05', weekday: 'Monday',
   exercise_id: 7, custom_sets: null, custom_reps: null, notes: '',
-  sort_order: 1, completed: false, completed_at: null,
+  sort_order: 1, completed_at: null,
   created_at: '2026-01-01T00:00:00Z', exercise_library: exRow,
 }
 
@@ -135,8 +135,11 @@ describe('addWorkoutSlot', () => {
 
     expect(slot.id).toBe(1)
     expect(insertQuery.insert).toHaveBeenCalledWith(expect.objectContaining({
-      user_id: 'user-1', sort_order: 3, completed: false,
+      user_id: 'user-1', sort_order: 3,
     }))
+    const insertedRow = (insertQuery.insert as ReturnType<typeof vi.fn>).mock.calls[0][0]
+    expect(insertedRow).not.toHaveProperty('completed')
+    expect(insertedRow).not.toHaveProperty('completed_at')
     expect(supabaseMock.from).toHaveBeenCalledTimes(3)
   })
 
@@ -177,25 +180,27 @@ describe('setWorkoutSlotsCompleted', () => {
     expect((error as Error).message).toMatch(/not found/i)
   })
 
-  it('writes completed_at when completing and clears it when un-completing', async () => {
+  it('writes only completed_at when completing and clears it when un-completing', async () => {
     const q1 = query({ data: [{ id: 1 }], error: null })
     const q2 = query({ data: [{ id: 1 }], error: null })
     supabaseMock.from.mockReturnValueOnce(q1).mockReturnValueOnce(q2)
 
     await setWorkoutSlotsCompleted([1], true, '2026-10-05T10:00:00.000Z')
-    expect(q1.update).toHaveBeenCalledWith({ completed: true, completed_at: '2026-10-05T10:00:00.000Z' })
+    expect(q1.update).toHaveBeenCalledWith({ completed_at: '2026-10-05T10:00:00.000Z' })
+    expect((q1.update as ReturnType<typeof vi.fn>).mock.calls[0][0]).not.toHaveProperty('completed')
 
     await setWorkoutSlotsCompleted([1], false, '2026-10-05T10:00:00.000Z')
-    expect(q2.update).toHaveBeenCalledWith({ completed: false, completed_at: null })
+    expect(q2.update).toHaveBeenCalledWith({ completed_at: null })
+    expect((q2.update as ReturnType<typeof vi.fn>).mock.calls[0][0]).not.toHaveProperty('completed')
   })
 })
 
 describe('setDayCompletion', () => {
-  it('upserts and returns the canonical server row', async () => {
+  it('upserts completed_at only and returns the canonical server row', async () => {
     const q = query({
       data: {
         id: 4, user_id: 'user-1', week_start: '2026-10-05', weekday: 'Monday',
-        completed: true, completed_at: '2026-10-05T10:00:00.000Z',
+        completed_at: '2026-10-05T10:00:00.000Z',
       },
       error: null,
     })
@@ -204,11 +209,29 @@ describe('setDayCompletion', () => {
     const row = await setDayCompletion('2026-10-05', 'Monday', true)
     expect(row).toMatchObject({ id: 4, completed: true })
     expect(q.upsert).toHaveBeenCalledTimes(1)
+    const payload = (q.upsert as ReturnType<typeof vi.fn>).mock.calls[0][0]
+    expect(payload).toMatchObject({ completed_at: expect.any(String) })
+    expect(payload).not.toHaveProperty('completed')
+
+    const clearQ = query({
+      data: {
+        id: 4, user_id: 'user-1', week_start: '2026-10-05', weekday: 'Monday',
+        completed_at: null,
+      },
+      error: null,
+    })
+    supabaseMock.from.mockReturnValueOnce(clearQ)
+    const cleared = await setDayCompletion('2026-10-05', 'Monday', false)
+    expect(cleared).toMatchObject({ completed: false, completed_at: null })
+    expect(clearQ.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ completed_at: null }),
+      { onConflict: 'user_id,week_start,weekday' },
+    )
   })
 })
 
 describe('last performed cache', () => {
-  it('loads from the RPC and falls back to the bounded REST query on RPC failure', async () => {
+  it('loads from the aggregate RPC', async () => {
     supabaseMock.rpc.mockResolvedValueOnce({
       data: [{ exercise_id: 7, last_performed: '2026-10-01T10:00:00.000Z' }],
       error: null,
@@ -216,19 +239,8 @@ describe('last performed cache', () => {
     await expect(loadAllLastPerformed()).resolves.toEqual(
       new Map([[7, '2026-10-01T10:00:00.000Z']]),
     )
-
-    clearLastPerformedCache()
-    supabaseMock.rpc.mockResolvedValueOnce({
-      data: null,
-      error: { code: 'PGRST202', message: 'function not found' },
-    })
-    supabaseMock.from.mockReturnValueOnce(query({
-      data: [{ exercise_id: 7, completed_at: '2026-10-02T10:00:00.000Z' }],
-      error: null,
-    }))
-    await expect(loadAllLastPerformed()).resolves.toEqual(
-      new Map([[7, '2026-10-02T10:00:00.000Z']]),
-    )
+    expect(supabaseMock.rpc).toHaveBeenCalledWith('get_exercise_last_performed')
+    expect(supabaseMock.from).not.toHaveBeenCalled()
   })
 
   it('deduplicates concurrent loads', async () => {
@@ -267,18 +279,15 @@ describe('last performed cache', () => {
     expect(getLastPerformedCache()?.get(7)).toBe('2026-10-03T10:00:00.000Z')
   })
 
-  it('surfaces a safe error when the RPC and REST fallback both fail', async () => {
+  it('surfaces a safe error when the RPC fails (no REST fallback)', async () => {
     supabaseMock.rpc.mockResolvedValueOnce({
       data: null, error: { status: 404, message: 'function not found' },
     })
-    supabaseMock.from.mockReturnValueOnce(query({
-      data: null,
-      error: { code: '42P01', message: 'relation "workout_plans" does not exist' },
-    }))
 
     const error = await loadAllLastPerformed().catch((e: unknown) => e)
     expect(isAppError(error)).toBe(true)
     expect((error as Error).message).toBe('Could not load last performed dates. Please try again.')
+    expect(supabaseMock.from).not.toHaveBeenCalled()
   })
 })
 
@@ -286,14 +295,14 @@ describe('loadActivityRange', () => {
   it('aggregates schedule and completion rows within the requested range', async () => {
     const planQ = query({
       data: [
-        { week_start: '2026-10-05', weekday: 'Monday', completed: true },
-        { week_start: '2026-10-05', weekday: 'Monday', completed: false },
-        { week_start: '2026-10-12', weekday: 'Monday', completed: true },
+        { week_start: '2026-10-05', weekday: 'Monday', completed_at: '2026-10-05T10:00:00Z' },
+        { week_start: '2026-10-05', weekday: 'Monday', completed_at: null },
+        { week_start: '2026-10-12', weekday: 'Monday', completed_at: '2026-10-12T10:00:00Z' },
       ],
       error: null,
     })
     const dayQ = query({
-      data: [{ week_start: '2026-10-05', weekday: 'Monday', completed: true }],
+      data: [{ week_start: '2026-10-05', weekday: 'Monday', completed_at: '2026-10-05T10:00:00Z' }],
       error: null,
     })
     supabaseMock.from.mockReturnValueOnce(planQ).mockReturnValueOnce(dayQ)
@@ -319,7 +328,7 @@ describe('loadActivityRange', () => {
   })
 
   it('caches a range until cleared', async () => {
-    const rows = [{ week_start: '2026-10-05', weekday: 'Monday', completed: false }]
+    const rows = [{ week_start: '2026-10-05', weekday: 'Monday', completed_at: null }]
     supabaseMock.from
       .mockReturnValueOnce(query({ data: rows, error: null }))
       .mockReturnValueOnce(query({ data: [], error: null }))
