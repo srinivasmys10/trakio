@@ -133,3 +133,36 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
   const { data: { user } } = await supabase.auth.getUser()
   return user ? toAuthUser(user) : null
 }
+
+// ─── Fast auth user id (local session, cached) ────────────────────────────────
+// supabase.auth.getUser() makes a network round-trip and serialises other
+// Supabase requests behind the auth lock. For per-user data queries we only
+// need the id, which is already in the local session. Read it locally, collapse
+// concurrent lookups into one, and keep it in sync with auth state changes.
+
+let cachedUserId: string | null = null
+let inflightUserId: Promise<string> | null = null
+let authListenerAttached = false
+
+function ensureAuthListener(): void {
+  if (authListenerAttached) return
+  authListenerAttached = true
+  supabase.auth.onAuthStateChange((_event, session) => {
+    cachedUserId = session?.user?.id ?? null
+  })
+}
+
+export async function getAuthUserId(): Promise<string> {
+  if (cachedUserId) return cachedUserId
+  ensureAuthListener()
+  if (!inflightUserId) {
+    inflightUserId = supabase.auth.getSession()
+      .then(({ data: { session } }) => {
+        if (!session?.user) throw new Error('Not authenticated')
+        cachedUserId = session.user.id
+        return session.user.id
+      })
+      .finally(() => { inflightUserId = null })
+  }
+  return inflightUserId
+}

@@ -115,9 +115,12 @@ Three tabs:
    (`MediaRecorder`) uploaded to Supabase Storage. Opening an exercise shows
    `ExerciseDetail`: back link, tag pills, favourite toggle, title, front/back
    muscle diagram with primary/secondary legend, numbered "How to do it" steps,
-   audio cue, and a "Last performed" card that loads the most recent completed
-   slot for the exercise, plus "Plan this exercise" (adds it to today and jumps
-   to Week Plan).
+   audio cue, and a "Last performed" card that reads the prefetched latest
+   completed timestamp for the exercise, plus "Plan this exercise" (adds it to
+   today and jumps to Week Plan). Last-performed timestamps are loaded once for
+   all exercises alongside the initial week data (`get_exercise_last_performed`
+   RPC, with a REST fallback) and cached in memory, so opening a detail view
+   makes no extra network request.
 
 ### 5.3 Marathon Plan (`/marathon`)
 
@@ -141,6 +144,16 @@ an all-weeks overview grid, overall progress, and a race countdown.
   is written when a slot is toggled complete (cleared when uncompleted).
 - `workout_day_completions` — `user_id`, `week_start`, `weekday`, `completed`,
   `completed_at` (unique per user/week/day)
+
+**Migrations** (`supabase/migrations/`):
+- `20261222000000_add_workout_slot_completed_at.sql` adds `workout_plans.completed_at` and backfills it.
+- `20261222000001_add_performance_indexes.sql` adds indexes for week-plan, heatmap and last-performed queries plus the `get_exercise_last_performed()` RPC.
+
+**Performance notes:** per-user data queries resolve the user id from the local
+Supabase session (`getAuthUserId` in `lib/auth.ts`, cached and synced with auth
+events) instead of calling `auth.getUser()` over the network. Independent
+queries/mutations run in parallel, and slot/day completion updates are optimistic
+in the UI.
 
 **Shared exercise library** (read/write for authenticated users):
 

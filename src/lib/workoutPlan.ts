@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { getAuthUserId } from './auth'
 import type { WorkoutSlot, NewWorkoutSlot, DayCompletion, ExerciseLibraryItem, ExerciseType, Weekday } from '../types'
 
 // ─── DB row shapes ────────────────────────────────────────────────────────────
@@ -40,12 +41,6 @@ function rowToSlot(row: WorkoutRow): WorkoutSlot {
   }
 }
 
-async function getAuthUserId(): Promise<string> {
-  const { data: { user }, error } = await supabase.auth.getUser()
-  if (error || !user) throw new Error('Not authenticated')
-  return user.id
-}
-
 // ─── Read ─────────────────────────────────────────────────────────────────────
 
 export async function loadWeekWorkout(weekStart: string): Promise<WorkoutSlot[]> {
@@ -80,12 +75,19 @@ export async function loadDayCompletions(weekStart: string): Promise<DayCompleti
 
 // ─── Add slot ─────────────────────────────────────────────────────────────────
 
-export async function addWorkoutSlot(slot: Omit<NewWorkoutSlot, 'sort_order'>): Promise<WorkoutSlot> {
+export async function addWorkoutSlot(
+  slot: Omit<NewWorkoutSlot, 'sort_order'>,
+  sortOrder?: number
+): Promise<WorkoutSlot> {
   const userId = await getAuthUserId()
-  const { count } = await supabase
-    .from('workout_plans')
-    .select('*', { count: 'exact', head: true })
-    .eq('user_id', userId).eq('week_start', slot.week_start).eq('weekday', slot.weekday)
+  let order = sortOrder
+  if (order === undefined) {
+    const { count } = await supabase
+      .from('workout_plans')
+      .select('*', { count: 'exact', head: true })
+      .eq('user_id', userId).eq('week_start', slot.week_start).eq('weekday', slot.weekday)
+    order = (count ?? 0) + 1
+  }
 
   const { data, error } = await supabase
     .from('workout_plans')
@@ -93,7 +95,7 @@ export async function addWorkoutSlot(slot: Omit<NewWorkoutSlot, 'sort_order'>): 
       user_id: userId, week_start: slot.week_start, weekday: slot.weekday,
       exercise_id: slot.exercise_id, custom_sets: slot.custom_sets ?? null,
       custom_reps: slot.custom_reps ?? null, notes: slot.notes,
-      sort_order: (count ?? 0) + 1, completed: false,
+      sort_order: order, completed: false,
     })
     .select(`
       id, user_id, week_start, weekday, exercise_id, custom_sets, custom_reps,
@@ -113,16 +115,20 @@ export async function addWorkoutSlot(slot: Omit<NewWorkoutSlot, 'sort_order'>): 
 export async function copyWorkoutSlots(
   source: WorkoutSlot[],
   targetWeekStart: string,
-  targetWeekday: Weekday
+  targetWeekday: Weekday,
+  baseSortOrder?: number
 ): Promise<WorkoutSlot[]> {
   if (source.length === 0) return []
   const userId = await getAuthUserId()
-  const { count } = await supabase
-    .from('workout_plans')
-    .select('*', { count: 'exact', head: true })
-    .eq('user_id', userId).eq('week_start', targetWeekStart).eq('weekday', targetWeekday)
+  let base = baseSortOrder
+  if (base === undefined) {
+    const { count } = await supabase
+      .from('workout_plans')
+      .select('*', { count: 'exact', head: true })
+      .eq('user_id', userId).eq('week_start', targetWeekStart).eq('weekday', targetWeekday)
+    base = count ?? 0
+  }
 
-  const base = count ?? 0
   const rows = source.map((s, i) => ({
     user_id: userId, week_start: targetWeekStart, weekday: targetWeekday,
     exercise_id: s.exercise_id, custom_sets: s.custom_sets, custom_reps: s.custom_reps,
@@ -146,12 +152,14 @@ export async function copyWorkoutSlots(
 /** Deletes every exercise on a day and clears that day's completion mark. */
 export async function clearWorkoutDay(weekStart: string, weekday: Weekday): Promise<void> {
   const userId = await getAuthUserId()
-  const { error } = await supabase
-    .from('workout_plans')
-    .delete()
-    .eq('user_id', userId).eq('week_start', weekStart).eq('weekday', weekday)
-  if (error) throw error
-  await setDayCompletion(weekStart, weekday, false)
+  const [del] = await Promise.all([
+    supabase
+      .from('workout_plans')
+      .delete()
+      .eq('user_id', userId).eq('week_start', weekStart).eq('weekday', weekday),
+    setDayCompletion(weekStart, weekday, false),
+  ])
+  if (del.error) throw del.error
 }
 
 // ─── Toggle exercise completion ───────────────────────────────────────────────
@@ -164,12 +172,17 @@ function isMissingCompletedAtColumn(error: SupabaseErrorLike): boolean {
   return text.includes('completed_at') && (text.includes('column') || text.includes('schema cache'))
 }
 
-export async function toggleSlotCompletion(id: number, completed: boolean): Promise<void> {
-  const completedAt = completed ? new Date().toISOString() : null
+export async function setWorkoutSlotsCompleted(
+  ids: number[],
+  completed: boolean,
+  completedAt = new Date().toISOString()
+): Promise<void> {
+  if (ids.length === 0) return
+  const stamp = completed ? completedAt : null
   const { error } = await supabase
     .from('workout_plans')
-    .update({ completed, completed_at: completedAt })
-    .eq('id', id)
+    .update({ completed, completed_at: stamp })
+    .in('id', ids)
 
   if (error) {
     // Graceful fallback until the completed_at migration is applied.
@@ -177,7 +190,7 @@ export async function toggleSlotCompletion(id: number, completed: boolean): Prom
       const { error: fallbackError } = await supabase
         .from('workout_plans')
         .update({ completed })
-        .eq('id', id)
+        .in('id', ids)
       if (fallbackError) throw fallbackError
       return
     }
@@ -185,59 +198,124 @@ export async function toggleSlotCompletion(id: number, completed: boolean): Prom
   }
 }
 
-// ─── Last performed ───────────────────────────────────────────────────────────
-
-function pickLatestTimestamp(
-  rows: { completed_at?: string | null; created_at?: string | null }[],
-  field: 'completed_at' | 'created_at'
-): string | null {
-  let latestMs = -Infinity
-  let latest: string | null = null
-  for (const row of rows) {
-    const stamp = row[field]
-    if (!stamp) continue
-    const ms = new Date(stamp).getTime()
-    if (!Number.isNaN(ms) && ms > latestMs) {
-      latestMs = ms
-      latest = stamp
-    }
-  }
-  return latest
+export async function toggleSlotCompletion(
+  id: number,
+  completed: boolean,
+  completedAt = new Date().toISOString()
+): Promise<void> {
+  return setWorkoutSlotsCompleted([id], completed, completedAt)
 }
 
-/** Returns the completion timestamp of the most recently completed slot for an exercise, if any. */
-export async function loadLastPerformed(exerciseId: number): Promise<string | null> {
-  const userId = await getAuthUserId()
-  const baseQuery = () => supabase
-    .from('workout_plans')
-    .select('id, completed_at, created_at')
-    .eq('user_id', userId)
-    .eq('exercise_id', exerciseId)
-    .eq('completed', true)
+// ─── Last performed (prefetched for every exercise) ───────────────────────────
 
-  const { data, error } = await baseQuery()
-  if (!error) {
-    return pickLatestTimestamp(
-      (data ?? []) as { completed_at?: string | null; created_at?: string | null }[],
-      'completed_at'
-    )
+type LastPerformedMap = Map<number, string>
+
+let lastPerformedCache: LastPerformedMap | null = null
+let lastPerformedInflight: Promise<LastPerformedMap> | null = null
+const lastPerformedListeners = new Set<() => void>()
+
+function notifyLastPerformed(): void {
+  for (const fn of lastPerformedListeners) fn()
+}
+
+export function getLastPerformedCache(): LastPerformedMap | null {
+  return lastPerformedCache
+}
+
+export function subscribeLastPerformed(fn: () => void): () => void {
+  lastPerformedListeners.add(fn)
+  return () => { lastPerformedListeners.delete(fn) }
+}
+
+export function clearLastPerformedCache(): void {
+  if (lastPerformedCache === null) return
+  lastPerformedCache = null
+  lastPerformedInflight = null
+  notifyLastPerformed()
+}
+
+export function recordLastPerformed(exerciseId: number, at: string): void {
+  if (!lastPerformedCache) return
+  const prev = lastPerformedCache.get(exerciseId)
+  if (prev && new Date(prev).getTime() >= new Date(at).getTime()) return
+  const next = new Map(lastPerformedCache)
+  next.set(exerciseId, at)
+  lastPerformedCache = next
+  notifyLastPerformed()
+}
+
+interface HistoryRow {
+  exercise_id: number
+  completed_at?: string | null
+  created_at?: string | null
+}
+
+function buildLastPerformedMap(rows: HistoryRow[]): LastPerformedMap {
+  const map: LastPerformedMap = new Map()
+  for (const row of rows) {
+    const stamp = row.completed_at ?? row.created_at
+    if (!stamp) continue
+    const prev = map.get(row.exercise_id)
+    if (!prev || new Date(stamp).getTime() > new Date(prev).getTime()) {
+      map.set(row.exercise_id, stamp)
+    }
   }
+  return map
+}
 
-  if (!isMissingCompletedAtColumn(error)) throw error
-
-  // Fallback before the completed_at column exists.
-  const { data: fallbackData, error: fallbackError } = await supabase
+async function fetchLastPerformedFallback(userId: string): Promise<HistoryRow[]> {
+  const first = await supabase
     .from('workout_plans')
-    .select('id, created_at')
+    .select('exercise_id, completed_at, created_at')
     .eq('user_id', userId)
-    .eq('exercise_id', exerciseId)
     .eq('completed', true)
 
-  if (fallbackError) throw fallbackError
-  return pickLatestTimestamp(
-    (fallbackData ?? []) as { created_at?: string | null }[],
-    'created_at'
-  )
+  if (!first.error) return (first.data ?? []) as unknown as HistoryRow[]
+
+  if (!isMissingCompletedAtColumn(first.error)) throw first.error
+
+  const fallback = await supabase
+    .from('workout_plans')
+    .select('exercise_id, created_at')
+    .eq('user_id', userId)
+    .eq('completed', true)
+
+  if (fallback.error) throw fallback.error
+  return (fallback.data ?? []) as unknown as HistoryRow[]
+}
+
+/**
+ * Loads the latest completed timestamp for every exercise in one shot, either
+ * from the aggregate RPC (when the migration is applied) or a small REST
+ * fallback. Cached in memory and exposed via subscribeLastPerformed().
+ */
+export async function loadAllLastPerformed(): Promise<LastPerformedMap> {
+  if (lastPerformedCache) return lastPerformedCache
+  if (lastPerformedInflight) return lastPerformedInflight
+
+  const request = (async () => {
+    const { data, error } = await supabase.rpc('get_exercise_last_performed')
+    let map: LastPerformedMap
+    if (!error && Array.isArray(data)) {
+      map = new Map()
+      for (const row of data as { exercise_id: number; last_performed: string | null }[]) {
+        if (row.last_performed) map.set(row.exercise_id, row.last_performed)
+      }
+    } else {
+      const userId = await getAuthUserId()
+      map = buildLastPerformedMap(await fetchLastPerformedFallback(userId))
+    }
+    lastPerformedCache = map
+    notifyLastPerformed()
+    return map
+  })()
+
+  lastPerformedInflight = request
+  try {
+    return await request
+  } finally {
+    if (lastPerformedInflight === request) lastPerformedInflight = null
+  }
 }
 
 // ─── Day-level completion ─────────────────────────────────────────────────────
@@ -301,23 +379,24 @@ export async function loadYearActivity(): Promise<DailyActivity[]> {
   cutoff.setDate(cutoff.getDate() - 364)
   const cutoffISO = `${cutoff.getFullYear()}-${String(cutoff.getMonth()+1).padStart(2,'0')}-${String(cutoff.getDate()).padStart(2,'0')}`
 
-  // Load all workout slots in range
-  const { data: planData, error: planErr } = await supabase
-    .from('workout_plans')
-    .select('week_start, weekday, completed')
-    .eq('user_id', userId)
-    .gte('week_start', cutoffISO)
+  // Load all workout slots in range + day completions in parallel
+  const [planResult, dayResult] = await Promise.all([
+    supabase
+      .from('workout_plans')
+      .select('week_start, weekday, completed')
+      .eq('user_id', userId)
+      .gte('week_start', cutoffISO),
+    supabase
+      .from('workout_day_completions')
+      .select('week_start, weekday, completed')
+      .eq('user_id', userId)
+      .gte('week_start', cutoffISO),
+  ])
 
-  if (planErr) throw planErr
-
-  // Load day completions
-  const { data: dayData, error: dayErr } = await supabase
-    .from('workout_day_completions')
-    .select('week_start, weekday, completed')
-    .eq('user_id', userId)
-    .gte('week_start', cutoffISO)
-
-  if (dayErr) throw dayErr
+  if (planResult.error) throw planResult.error
+  if (dayResult.error) throw dayResult.error
+  const planData = planResult.data
+  const dayData  = dayResult.data
 
   // Build a map of date → { scheduled, completed, dayDone }
   const DOW: Record<string, number> = {

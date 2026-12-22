@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
 import {
   loadWeekWorkout, loadDayCompletions,
-  addWorkoutSlot, toggleSlotCompletion,
+  addWorkoutSlot, toggleSlotCompletion, setWorkoutSlotsCompleted,
   setDayCompletion, updateWorkoutSlot, removeWorkoutSlot,
   copyWorkoutSlots, clearWorkoutDay,
+  recordLastPerformed, clearLastPerformedCache,
 } from '../lib/workoutPlan'
 import type { WorkoutSlot, DayCompletion, Weekday } from '../types'
 
@@ -51,69 +52,101 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
   }) => {
     setSaving(true)
     try {
+      // When adding to the currently loaded week we already know the day's
+      // next sort order, so skip the extra count round-trip.
+      const sameWeek = ws === weekStart
+      const nextOrder = sameWeek
+        ? slots
+            .filter(s => s.weekday === weekday)
+            .reduce((max, s) => Math.max(max, s.sort_order), 0) + 1
+        : undefined
       const created = await addWorkoutSlot({
         week_start: ws, weekday: weekday as Weekday,
         exercise_id: exerciseId,
         custom_sets: sets ?? null, custom_reps: reps ?? null, notes: notes ?? '',
-      })
+      }, nextOrder)
       setSlots(prev => [...prev, created])
     } finally { setSaving(false) }
-  }, [])
+  }, [slots, weekStart])
 
   // Toggle an exercise complete/incomplete, then auto-complete/uncomplete the day
   const toggleCompleted = useCallback(async (
     id: number, completed: boolean, weekday: Weekday, ws: string, allSlots: WorkoutSlot[]
   ) => {
+    const now  = new Date().toISOString()
+    const slot = allSlots.find(s => s.id === id)
+
+    // Compute and apply the optimistic state before touching the network.
+    const updatedSlots = allSlots.map(s => s.id === id ? { ...s, completed } : s)
+    const daySlots     = updatedSlots.filter(s => s.weekday === weekday && s.week_start === ws)
+    const allDone      = daySlots.length > 0 && daySlots.every(s => s.completed)
+
+    setSlots(prev => prev.map(s => s.id === id ? { ...s, completed } : s))
+    setDayCompletions(prev => {
+      const filtered = prev.filter(d => !(d.weekday === weekday && d.week_start === ws))
+      if (allDone) {
+        return [...filtered, {
+          id: Date.now(), user_id: '', week_start: ws, weekday,
+          completed: true, completed_at: now,
+        }]
+      }
+      return filtered
+    })
+    if (slot && completed) recordLastPerformed(slot.exercise_id, now)
+
     setSaving(true)
     try {
-      await toggleSlotCompletion(id, completed)
-
-      // Optimistically update local state
-      const updatedSlots = allSlots.map(s => s.id === id ? { ...s, completed } : s)
-      setSlots(updatedSlots)
-
-      // Check if all slots for this day are now complete
-      const daySlots = updatedSlots.filter(s => s.weekday === weekday && s.week_start === ws)
-      const allDone  = daySlots.length > 0 && daySlots.every(s => s.completed)
-
-      // Auto-mark / auto-unmark the day
-      await setDayCompletion(ws, weekday, allDone)
-      setDayCompletions(prev => {
-        const filtered = prev.filter(d => !(d.weekday === weekday && d.week_start === ws))
-        if (allDone) {
-          return [...filtered, {
-            id: Date.now(), user_id: '', week_start: ws, weekday,
-            completed: true, completed_at: new Date().toISOString(),
-          }]
-        }
-        return filtered
-      })
+      // Both writes are independent → one round-trip in parallel.
+      await Promise.all([
+        toggleSlotCompletion(id, completed, now),
+        setDayCompletion(ws, weekday, allDone),
+      ])
+      if (slot && !completed) clearLastPerformedCache()
+    } catch (e) {
+      setSlots(allSlots)
+      clearLastPerformedCache()
+      void fetch()
+      throw e
     } finally { setSaving(false) }
-  }, [])
+  }, [fetch])
 
   // Manually toggle the whole day (regardless of individual exercises)
   const markDayDone = useCallback(async (ws: string, weekday: Weekday, completed: boolean) => {
+    const now = new Date().toISOString()
+    const daySlots = slots.filter(s => s.weekday === weekday && s.week_start === ws)
+    const openSlots = completed ? daySlots.filter(s => !s.completed) : []
+
+    // Optimistic UI update.
+    setDayCompletions(prev => {
+      const filtered = prev.filter(d => !(d.weekday === weekday && d.week_start === ws))
+      if (completed) {
+        return [...filtered, {
+          id: Date.now(), user_id: '', week_start: ws, weekday,
+          completed: true, completed_at: now,
+        }]
+      }
+      return filtered
+    })
+    if (openSlots.length > 0) {
+      setSlots(prev => prev.map(s => s.weekday === weekday && s.week_start === ws
+        ? { ...s, completed: true }
+        : s))
+      for (const s of openSlots) recordLastPerformed(s.exercise_id, now)
+    }
+
     setSaving(true)
     try {
-      await setDayCompletion(ws, weekday, completed)
-      setDayCompletions(prev => {
-        const filtered = prev.filter(d => !(d.weekday === weekday && d.week_start === ws))
-        if (completed) {
-          return [...filtered, {
-            id: Date.now(), user_id: '', week_start: ws, weekday,
-            completed: true, completed_at: new Date().toISOString(),
-          }]
-        }
-        return filtered
-      })
-      // If marking day done manually, also mark all its exercises done
-      if (completed) {
-        const daySlots = slots.filter(s => s.weekday === weekday)
-        await Promise.all(daySlots.filter(s => !s.completed).map(s => toggleSlotCompletion(s.id, true)))
-        setSlots(prev => prev.map(s => s.weekday === weekday ? { ...s, completed: true } : s))
-      }
+      // Day completion + one bulk update for every open slot in parallel.
+      await Promise.all([
+        setDayCompletion(ws, weekday, completed),
+        setWorkoutSlotsCompleted(openSlots.map(s => s.id), true, now),
+      ])
+    } catch (e) {
+      clearLastPerformedCache()
+      void fetch()
+      throw e
     } finally { setSaving(false) }
-  }, [slots])
+  }, [slots, fetch])
 
   const updateSlot = useCallback(async (id: number, fields: { custom_sets?: number | null; custom_reps?: string | null; notes?: string }) => {
     setSaving(true)
@@ -124,22 +157,34 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
   }, [])
 
   const removeSlot = useCallback(async (id: number) => {
+    const removed = slots.find(s => s.id === id)
+    setSlots(prev => prev.filter(s => s.id !== id))
     setSaving(true)
     try {
       await removeWorkoutSlot(id)
-      setSlots(prev => prev.filter(s => s.id !== id))
+      if (removed?.completed) clearLastPerformedCache()
+    } catch (e) {
+      void fetch()
+      clearLastPerformedCache()
+      throw e
     } finally { setSaving(false) }
-  }, [])
+  }, [slots, fetch])
 
   // Copy exercises to another day (possibly in another week, e.g. "today")
   const copySlots = useCallback(async (slotIds: number[], targetWeekStart: string, targetWeekday: Weekday) => {
     const source = slots.filter(s => slotIds.includes(s.id)).sort((a, b) => a.sort_order - b.sort_order)
     if (source.length === 0) return 0
+    const base = targetWeekStart === weekStart
+      ? slots
+          .filter(s => s.weekday === targetWeekday && s.week_start === targetWeekStart)
+          .reduce((max, s) => Math.max(max, s.sort_order), 0)
+      : undefined
     setSaving(true)
     try {
-      const created = await copyWorkoutSlots(source, targetWeekStart, targetWeekday)
-      // New incomplete exercises mean the target day is no longer fully done
-      await setDayCompletion(targetWeekStart, targetWeekday, false)
+      const [created] = await Promise.all([
+        copyWorkoutSlots(source, targetWeekStart, targetWeekday, base),
+        setDayCompletion(targetWeekStart, targetWeekday, false),
+      ])
       if (targetWeekStart === weekStart) {
         setSlots(prev => [...prev, ...created])
         setDayCompletions(prev => prev.filter(d => !(d.weekday === targetWeekday && d.week_start === targetWeekStart)))
@@ -150,13 +195,18 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
 
   // Delete all exercises for a day
   const clearDay = useCallback(async (ws: string, weekday: Weekday) => {
+    setSlots(prev => prev.filter(s => !(s.weekday === weekday && s.week_start === ws)))
+    setDayCompletions(prev => prev.filter(d => !(d.weekday === weekday && d.week_start === ws)))
     setSaving(true)
     try {
       await clearWorkoutDay(ws, weekday)
-      setSlots(prev => prev.filter(s => !(s.weekday === weekday && s.week_start === ws)))
-      setDayCompletions(prev => prev.filter(d => !(d.weekday === weekday && d.week_start === ws)))
+      clearLastPerformedCache()
+    } catch (e) {
+      void fetch()
+      clearLastPerformedCache()
+      throw e
     } finally { setSaving(false) }
-  }, [])
+  }, [fetch])
 
   return {
     slots, dayCompletions, loading, error, saving,
