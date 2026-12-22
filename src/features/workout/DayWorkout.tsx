@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import AreaHeader from './AreaHeader'
+import VirtualList from '../../components/VirtualList'
 import { groupByArea } from './groupByArea'
 import { formatDayMonth, weekdayToDate } from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
@@ -8,10 +9,13 @@ import {
   type ExerciseLibraryItem, type Weekday, type WorkoutSlot,
 } from '../../types'
 
-const smallBtn = (color: string, bg: string, border: string): React.CSSProperties => ({
-  minHeight: 44, padding: '9px 14px', borderRadius: 999, fontSize: 11, fontWeight: 700,
-  cursor: 'pointer', fontFamily: 'inherit', color, background: bg, border: `1px solid ${border}`,
-})
+type PickerRow =
+  | { kind: 'header'; key: string; label: string; count: number }
+  | { kind: 'item'; key: string; ex: ExerciseLibraryItem }
+
+const PICKER_HEADER_HEIGHT = 42
+const PICKER_ITEM_HEIGHT = 58
+const pickerRowHeight = (row: PickerRow) => (row.kind === 'header' ? PICKER_HEADER_HEIGHT : PICKER_ITEM_HEIGHT)
 
 interface DayWorkoutProps {
   day:               Weekday
@@ -24,7 +28,7 @@ interface DayWorkoutProps {
   expanded:          boolean
   today:             { weekStart: string; weekday: Weekday }
   onToggleExpand:    () => void
-  onAdd:             (exerciseId: number) => Promise<void>
+  onAdd:             (exerciseId: number) => Promise<boolean>
   onRemove:          (id: number) => Promise<void>
   onToggle:          (id: number, completed: boolean) => Promise<void>
   onDayToggle:       (completed: boolean) => Promise<void>
@@ -33,7 +37,7 @@ interface DayWorkoutProps {
   onInspectExercise: (exerciseId: number) => void
 }
 
-export default function DayWorkout({
+function DayWorkout({
   day, slots, exercises, saving, weekStart, dayDone, isToday, expanded, today,
   onToggleExpand, onAdd, onRemove, onToggle, onDayToggle, onCopy, onClearDay, onInspectExercise,
 }: DayWorkoutProps) {
@@ -48,19 +52,34 @@ export default function DayWorkout({
     return () => clearTimeout(t)
   }, [notice])
 
-  const q = searchQ.trim().toLowerCase()
-  const filtered = exercises.filter(ex =>
-    !q ||
-    ex.name.toLowerCase().includes(q) ||
-    ex.exercise_type.includes(q) ||
-    ex.impact_areas.some(a => a.toLowerCase().includes(q))
-  )
+  // Filtering/grouping the whole library only matters while the picker is
+  // open. Previously every day ran this for all ~200 exercises on every
+  // parent render, even collapsed days with the picker closed.
+  const pickerQuery = showPicker ? searchQ.trim().toLowerCase() : ''
+  const pickerRows = useMemo<PickerRow[]>(() => {
+    if (!showPicker) return []
+    const filtered = exercises.filter(ex =>
+      !pickerQuery ||
+      ex.name.toLowerCase().includes(pickerQuery) ||
+      ex.exercise_type.includes(pickerQuery) ||
+      ex.impact_areas.some(a => a.toLowerCase().includes(pickerQuery))
+    )
+    const rows: PickerRow[] = []
+    for (const group of groupByArea(filtered, ex => ex)) {
+      rows.push({ kind: 'header', key: `h:${group.key || 'untagged'}`, label: group.label, count: group.items.length })
+      for (const ex of group.items) rows.push({ kind: 'item', key: `e:${ex.id}`, ex })
+    }
+    return rows
+  }, [showPicker, exercises, pickerQuery])
 
-  const pickerGroups = groupByArea(filtered, ex => ex)
-  const slotGroups   = groupByArea(slots, sl => sl.exercise)
+  const slotGroups = useMemo(() => groupByArea(slots, sl => sl.exercise), [slots])
 
   // Only count selections for slots that still exist (removed / cleared ones drop out)
-  const selected = new Set([...selectedRaw].filter(id => slots.some(s => s.id === id)))
+  const selected = useMemo(() => {
+    if (selectedRaw.size === 0) return selectedRaw
+    const liveIds = new Set(slots.map(s => s.id))
+    return new Set([...selectedRaw].filter(id => liveIds.has(id)))
+  }, [selectedRaw, slots])
   const completedCount = slots.filter(s => s.completed).length
   const selCount       = selected.size
   const isTodayTarget  = today.weekStart === weekStart && today.weekday === day
@@ -104,7 +123,8 @@ export default function DayWorkout({
 
   const handleAdd = async (exerciseId: number) => {
     try {
-      await onAdd(exerciseId)
+      const added = await onAdd(exerciseId)
+      if (!added) throw new Error('Another change is still saving. Please try again.')
       setShowPicker(false)
       setSearchQ('')
     } catch (e: unknown) {
@@ -112,39 +132,30 @@ export default function DayWorkout({
     }
   }
 
+  const headerClasses = ['day-card']
+  if (isToday && !dayDone) headerClasses.push('day-card--today')
+  if (dayDone) headerClasses.push('day-card--done')
+
   return (
-    <section style={{ marginBottom: expanded ? 20 : 8 }} aria-label={`${day} workout`}>
+    <section className={expanded ? 'day-section day-section--expanded' : 'day-section'} aria-label={`${day} workout`}>
       {/* Day header card */}
-      <div style={{
-        borderRadius: 24,
-        background: isToday && !dayDone ? 'var(--text-primary)' : 'var(--surface)',
-        color: isToday && !dayDone ? 'var(--on-accent)' : 'var(--text-primary)',
-        boxShadow: dayDone ? 'inset 0 0 0 1.5px var(--green)' : 'none',
-        padding: '10px 14px',
-        transition: 'background 0.2s',
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+      <div className={headerClasses.join(' ')}>
+        <div className="day-card-row">
           {/* Tap/keyboard target to collapse / expand */}
           <button
             type="button"
             onClick={onToggleExpand}
             aria-expanded={expanded}
             aria-label={`${day}, ${dayDateLabel}: ${dayDone ? 'done' : `${completedCount} of ${slots.length} completed`}. ${expanded ? 'Collapse' : 'Expand'}`}
-            style={{
-              flex: 1, minWidth: 0, minHeight: 44, display: 'flex', alignItems: 'center', gap: 10,
-              background: 'none', border: 'none', color: 'inherit', cursor: 'pointer',
-              textAlign: 'left', fontFamily: 'inherit', padding: 0,
-            }}
+            className="day-expand-btn"
           >
-            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" style={{ flexShrink: 0, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s', opacity: 0.7 }}>
+            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className={expanded ? 'day-chevron day-chevron--open' : 'day-chevron'}>
               <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
-            <span className="display" style={{ fontSize: 22, lineHeight: 1, color: dayDone ? 'var(--green)' : 'inherit' }}>{day}</span>
-            <span style={{ fontSize: 11, opacity: 0.75, fontFamily: 'var(--font-mono)' }}>{dayDateLabel}</span>
-            {isToday && (
-              <span style={{ fontSize: 9, fontWeight: 800, color: 'var(--on-accent)', background: 'var(--green)', borderRadius: 999, padding: '3px 9px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Today</span>
-            )}
-            {slots.length === 0 && <span style={{ fontSize: 11, opacity: 0.75 }}>Rest</span>}
+            <span className={dayDone ? 'display day-name day-name--done' : 'display day-name'}>{day}</span>
+            <span className="day-date">{dayDateLabel}</span>
+            {isToday && <span className="day-today-badge">Today</span>}
+            {slots.length === 0 && <span className="day-rest">Rest</span>}
           </button>
 
           {slots.length > 0 && (
@@ -153,45 +164,38 @@ export default function DayWorkout({
               onClick={handleDayToggle}
               disabled={saving}
               aria-label={dayDone ? `Mark ${day} incomplete` : `Mark ${day} complete`}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 4, minHeight: 44,
-                padding: '5px 14px', borderRadius: 999, border: 'none', cursor: saving ? 'not-allowed' : 'pointer',
-                fontSize: 11, fontWeight: 800, transition: 'background 0.2s',
-                background: dayDone ? 'var(--green)' : 'color-mix(in srgb, currentColor 15%, transparent)',
-                color: dayDone ? 'var(--on-accent)' : 'inherit',
-                fontFamily: 'inherit',
-              }}
+              className={dayDone ? 'day-toggle-btn day-toggle-btn--done' : 'day-toggle-btn'}
             >
-              {dayDone ? '✓ Done' : `${completedCount}/${slots.length}`}
+              {dayDone ? <><span className="check-mark" aria-hidden="true" /> Done</> : `${completedCount}/${slots.length}`}
             </button>
           )}
         </div>
 
         {/* Capsule progress */}
         {slots.length > 0 && (
-          <div aria-hidden="true" style={{ height: 8, marginTop: 8, borderRadius: 999, background: isToday && !dayDone ? 'color-mix(in srgb, currentColor 15%, transparent)' : 'var(--bg-track)', overflow: 'hidden' }}>
-            <div style={{ height: '100%', width: `${(completedCount / slots.length) * 100}%`, borderRadius: 999, background: dayDone ? 'var(--green)' : 'var(--amber)', transition: 'width 0.3s' }} />
+          <div aria-hidden="true" className={isToday && !dayDone ? 'day-progress day-progress--today' : 'day-progress'}>
+            <div className={dayDone ? 'day-progress-fill day-progress-fill--done' : 'day-progress-fill'} style={{ width: `${(completedCount / slots.length) * 100}%` }} />
           </div>
         )}
         {/* Collapsed: show the muscle areas the day works */}
         {!expanded && slotGroups.length > 0 && (
-          <div style={{ fontSize: 11, opacity: 0.8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 6 }}>
+          <div className="day-areas">
             {slotGroups.map(g => g.label).join(' · ')}
           </div>
         )}
       </div>
 
       {expanded && (
-        <div style={{ marginTop: 10 }}>
+        <div className="day-body">
           {/* Day toolbar: select all / delete all */}
           {slots.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Select exercises to copy</span>
+            <div className="day-toolbar">
+              <span className="day-toolbar-hint">Select exercises to copy</span>
               <div style={{ flex: 1 }} />
               <button
                 type="button"
                 onClick={() => setSelected(selCount === slots.length ? new Set() : new Set(slots.map(s => s.id)))}
-                style={smallBtn('var(--text-secondary)', 'var(--bg-input)', 'var(--border)')}
+                className="pill-btn"
               >
                 {selCount === slots.length ? 'Deselect all' : 'Select all'}
               </button>
@@ -199,40 +203,40 @@ export default function DayWorkout({
                 type="button"
                 onClick={() => void doClear()}
                 disabled={saving}
-                style={smallBtn('var(--red)', 'color-mix(in srgb, var(--red) 8%, transparent)', 'color-mix(in srgb, var(--red) 30%, transparent)')}
+                className="pill-btn pill-btn--danger"
               >
-                <span aria-hidden="true">🗑</span> Delete all
+                <span aria-hidden="true" className="emoji">🗑</span> Delete all
               </button>
             </div>
           )}
 
           {/* Selection action bar */}
           {selCount > 0 && (
-            <div style={{ background: 'var(--surface)', boxShadow: 'inset 0 0 0 1.5px var(--text-primary)', borderRadius: 24, padding: 14, marginBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-                <span className="display" style={{ fontSize: 16, color: 'var(--text-primary)' }}>{selCount} selected</span>
+            <div className="day-selection">
+              <div className="day-selection-row">
+                <span className="display day-selection-title">{selCount} selected</span>
                 <div style={{ flex: 1 }} />
                 {!isTodayTarget && (
                   <button
                     type="button"
                     onClick={() => void doCopy(today.weekStart, today.weekday, 'today')}
                     disabled={saving}
-                    style={{ ...smallBtn('var(--on-accent)', 'var(--green)', 'var(--green)'), padding: '8px 16px' }}
+                    className="pill-btn pill-btn--accent"
                   >
-                    <span aria-hidden="true">📋</span> Copy to today
+                    <span aria-hidden="true" className="emoji">📋</span> Copy to today
                   </button>
                 )}
-                <button type="button" onClick={() => setSelected(new Set())} style={smallBtn('var(--text-muted)', 'transparent', 'var(--border)')}>Clear</button>
+                <button type="button" onClick={() => setSelected(new Set())} className="pill-btn pill-btn--ghost">Clear</button>
               </div>
-              <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 5 }}>Copy to…</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              <div className="day-copy-label">Copy to…</div>
+              <div className="day-copy-targets">
                 {WEEKDAYS.filter(d => d !== day).map(d => (
                   <button
                     key={d}
                     type="button"
                     onClick={() => void doCopy(weekStart, d, d)}
                     disabled={saving}
-                    style={smallBtn('var(--text-primary)', 'var(--bg-input)', 'var(--border)')}
+                    className="pill-btn"
                   >
                     {d.slice(0, 3)}
                   </button>
@@ -242,30 +246,24 @@ export default function DayWorkout({
           )}
 
           {notice && (
-            <div role={notice.error ? 'alert' : 'status'} style={{ fontSize: 12, fontWeight: 600, marginBottom: 8, color: notice.error ? 'var(--red)' : 'var(--green)' }}>
-              {notice.error ? '⚠ ' : '✓ '}{notice.text}
+            <div role={notice.error ? 'alert' : 'status'} className={notice.error ? 'day-notice day-notice--error' : 'day-notice'}>
+              {notice.error ? '⚠ ' : <><span className="check-mark" aria-hidden="true" /> </>}{notice.text}
             </div>
           )}
 
           {/* Exercise slots, grouped by impacted area */}
           {slotGroups.map(({ key, label, items }) => (
-            <div key={key || 'untagged'} style={{ marginBottom: 6 }}>
+            <div key={key || 'untagged'} className="slot-group">
               <AreaHeader label={label} count={items.length} />
               {items.map(slot => {
                 const done = slot.completed
                 const sel  = selected.has(slot.id)
                 const info = exerciseTypeInfo(slot.exercise.exercise_type)
+                const rowClasses = ['slot-row']
+                if (done) rowClasses.push('slot-row--done')
+                if (sel) rowClasses.push('slot-row--selected')
                 return (
-                  <div
-                    key={slot.id}
-                    style={{
-                      background: 'var(--surface)',
-                      boxShadow: sel ? 'inset 0 0 0 2px var(--text-primary)' : done ? 'inset 0 0 0 1px color-mix(in srgb, var(--green) 40%, transparent)' : 'none',
-                      borderRadius: 22, padding: '8px 10px', marginBottom: 8,
-                      display: 'flex', alignItems: 'flex-start', gap: 6,
-                      opacity: done ? 0.9 : 1, transition: 'box-shadow 0.2s, opacity 0.2s',
-                    }}
-                  >
+                  <div key={slot.id} className={rowClasses.join(' ')}>
                     {/* Done checkbox — 44px hit area with 30px visual circle */}
                     <button
                       type="button"
@@ -273,16 +271,10 @@ export default function DayWorkout({
                       disabled={saving}
                       aria-label={done ? `Mark ${slot.exercise.name} incomplete` : `Mark ${slot.exercise.name} complete`}
                       aria-pressed={done}
-                      style={{ flexShrink: 0, width: 44, height: 44, background: 'transparent', border: 'none', cursor: saving ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}
+                      className="slot-check"
                     >
-                      <span aria-hidden="true" style={{
-                        width: 30, height: 30, borderRadius: '50%',
-                        border: `2px solid ${done ? 'var(--green)' : 'var(--checkbox-off)'}`,
-                        background: done ? 'var(--green)' : 'transparent',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        transition: 'background 0.18s, border-color 0.18s',
-                      }}>
-                        {done && <span style={{ color: 'var(--on-accent)', fontSize: 14, fontWeight: 800, lineHeight: 1 }}>✓</span>}
+                      <span aria-hidden="true" className={done ? 'slot-check-circle slot-check-circle--done' : 'slot-check-circle'}>
+                        {done && <span className="slot-check-mark" aria-hidden="true" />}
                       </span>
                     </button>
 
@@ -292,31 +284,24 @@ export default function DayWorkout({
                       onClick={() => toggleSelect(slot.id)}
                       aria-pressed={sel}
                       aria-label={`Select ${slot.exercise.name} for copying`}
-                      style={{
-                        flex: 1, minWidth: 0, minHeight: 44, background: 'none', border: 'none',
-                        textAlign: 'left', padding: '2px 0', cursor: 'pointer', color: 'inherit', fontFamily: 'inherit',
-                      }}
+                      className="slot-select"
                     >
-                      <span style={{
-                        display: 'block', fontSize: 15, fontWeight: 700,
-                        color: done ? 'var(--text-muted)' : 'var(--text-primary)',
-                        textDecoration: done ? 'line-through' : 'none',
-                      }}>
+                      <span className={done ? 'slot-name slot-name--done' : 'slot-name'}>
                         {slot.exercise.name}
                       </span>
-                      <span style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 11px', borderRadius: 999, background: done ? 'var(--bg-input)' : 'var(--green)', color: done ? 'var(--text-muted)' : 'var(--on-accent)' }}>
+                      <span className="slot-meta">
+                        <span className={done ? 'slot-pill slot-pill--sets slot-pill--done' : 'slot-pill slot-pill--sets'}>
                           {slot.custom_sets ?? slot.exercise.default_sets} sets
                         </span>
-                        <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 11px', borderRadius: 999, background: 'var(--bg-input)', color: done ? 'var(--text-muted)' : 'var(--text-primary)' }}>
+                        <span className="slot-pill slot-pill--reps">
                           {slot.custom_reps ?? slot.exercise.default_reps} reps
                         </span>
-                        <span style={{ fontSize: 11, fontWeight: 600, color: info.color, padding: '3px 0' }}>
-                          <span aria-hidden="true">{info.icon}</span> {info.label}
+                        <span className="slot-type" style={{ color: info.color }}>
+                          <span aria-hidden="true" className="emoji">{info.icon}</span> {info.label}
                         </span>
                       </span>
                       {slot.exercise.impact_areas.length > 1 && (
-                        <span style={{ display: 'block', fontSize: 10, color: 'var(--text-muted)', marginTop: 3 }}>
+                        <span className="slot-areas">
                           also {slot.exercise.impact_areas.slice(1, 4).join(' · ')}
                         </span>
                       )}
@@ -327,7 +312,7 @@ export default function DayWorkout({
                       onClick={() => onInspectExercise(slot.exercise.id)}
                       aria-label={`View ${slot.exercise.name} details`}
                       title="View exercise details"
-                      style={{ width: 44, height: 44, background: 'var(--bg-input)', border: 'none', borderRadius: '50%', color: 'var(--text-primary)', fontSize: 14, fontWeight: 700, fontStyle: 'italic', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontFamily: 'serif' }}
+                      className="slot-icon-btn slot-info-btn"
                     >i</button>
 
                     <button
@@ -335,7 +320,7 @@ export default function DayWorkout({
                       onClick={() => handleRemove(slot.id)}
                       disabled={saving}
                       aria-label={`Remove ${slot.exercise.name}`}
-                      style={{ width: 44, height: 44, background: 'var(--bg-input)', border: 'none', borderRadius: '50%', color: 'var(--red)', fontSize: 17, cursor: saving ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                      className="slot-icon-btn slot-remove-btn"
                     >×</button>
                   </div>
                 )
@@ -348,12 +333,12 @@ export default function DayWorkout({
             <button
               type="button"
               onClick={() => setShowPicker(true)}
-              style={{ width: '100%', minHeight: 44, padding: '13px 16px', borderRadius: 999, fontSize: 13, fontWeight: 700, cursor: 'pointer', justifyContent: 'center', border: '1.5px dashed var(--green)', background: 'transparent', color: 'var(--green)', fontFamily: 'inherit', display: 'flex', alignItems: 'center', gap: 6 }}
+              className="day-add-btn"
             >
-              <span aria-hidden="true">💪</span> Add exercise
+              <span aria-hidden="true" className="emoji">💪</span> Add exercise
             </button>
           ) : (
-            <div style={{ background: 'var(--surface)', borderRadius: 24, padding: 14 }}>
+            <div className="picker-card">
               <label className="sr-only" htmlFor={`picker-search-${day}`}>Search exercises</label>
               <input
                 id={`picker-search-${day}`}
@@ -363,31 +348,39 @@ export default function DayWorkout({
                 placeholder="Search exercises…"
                 autoComplete="off"
                 autoFocus
-                style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', borderRadius: 16, color: 'var(--text-primary)', fontSize: 16, padding: '11px 14px', fontFamily: 'inherit', width: '100%', boxSizing: 'border-box', marginBottom: 10 }}
+                className="picker-search"
               />
-              <div style={{ maxHeight: 280, overflowY: 'auto' }}>
-                {pickerGroups.map(g => (
-                  <div key={g.key || 'untagged'} style={{ marginBottom: 10 }}>
-                    <AreaHeader label={g.label} count={g.items.length} />
-                    {g.items.map(ex => (
+              {pickerRows.length > 0 ? (
+                <VirtualList
+                  items={pickerRows}
+                  itemHeight={pickerRowHeight}
+                  getKey={row => row.key}
+                  maxHeight={280}
+                  ariaLabel="Exercise picker"
+                  renderItem={row => row.kind === 'header' ? (
+                    <div className="picker-header">
+                      <AreaHeader label={row.label} count={row.count} style={{ margin: 0, width: '100%' }} />
+                    </div>
+                  ) : (
+                    <div className="picker-item-wrap">
                       <button
-                        key={ex.id}
                         type="button"
-                        onClick={() => void handleAdd(ex.id)}
+                        onClick={() => void handleAdd(row.ex.id)}
                         disabled={saving}
-                        style={{ width: '100%', minHeight: 44, padding: '11px 14px', borderRadius: 18, marginBottom: 5, fontSize: 13, fontWeight: 600, cursor: saving ? 'not-allowed' : 'pointer', textAlign: 'left', background: 'var(--bg-input)', border: 'none', color: 'var(--text-primary)', fontFamily: 'inherit' }}
+                        className="picker-item"
                       >
-                        <span style={{ display: 'block' }}>{ex.name}</span>
-                        <span style={{ display: 'block', fontSize: 10, color: 'var(--text-muted)', marginTop: 1 }}>
-                          {ex.default_sets} sets · {ex.default_reps}{ex.impact_areas.length > 1 ? ` · also ${ex.impact_areas.slice(1, 3).join(', ')}` : ''}
+                        <span className="picker-item-name">{row.ex.name}</span>
+                        <span className="picker-item-sub">
+                          {row.ex.default_sets} sets · {row.ex.default_reps}{row.ex.impact_areas.length > 1 ? ` · also ${row.ex.impact_areas.slice(1, 3).join(', ')}` : ''}
                         </span>
                       </button>
-                    ))}
-                  </div>
-                ))}
-                {filtered.length === 0 && <div style={{ textAlign: 'center', padding: '16px 0', color: 'var(--text-muted)', fontSize: 13 }}>No exercises found</div>}
-              </div>
-              <button type="button" onClick={() => { setShowPicker(false); setSearchQ('') }} style={{ marginTop: 8, minHeight: 44, padding: '8px 12px', background: 'transparent', border: 'none', color: 'var(--text-muted)', fontSize: 12, cursor: 'pointer' }}>
+                    </div>
+                  )}
+                />
+              ) : (
+                <div className="picker-empty">No exercises found</div>
+              )}
+              <button type="button" onClick={() => { setShowPicker(false); setSearchQ('') }} className="picker-cancel">
                 Cancel
               </button>
             </div>
@@ -397,3 +390,33 @@ export default function DayWorkout({
     </section>
   )
 }
+
+function dayWorkoutPropsEqual(prev: DayWorkoutProps, next: DayWorkoutProps): boolean {
+  if (
+    prev.day !== next.day || prev.weekStart !== next.weekStart ||
+    prev.saving !== next.saving || prev.dayDone !== next.dayDone || prev.isToday !== next.isToday ||
+    prev.expanded !== next.expanded ||
+    prev.exercises !== next.exercises ||
+    prev.today.weekStart !== next.today.weekStart || prev.today.weekday !== next.today.weekday ||
+    prev.onToggleExpand !== next.onToggleExpand || prev.onAdd !== next.onAdd ||
+    prev.onRemove !== next.onRemove || prev.onToggle !== next.onToggle ||
+    prev.onDayToggle !== next.onDayToggle || prev.onCopy !== next.onCopy ||
+    prev.onClearDay !== next.onClearDay || prev.onInspectExercise !== next.onInspectExercise
+  ) return false
+  const a = prev.slots
+  const b = next.slots
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]
+    const y = b[i]
+    if (
+      x.id !== y.id || x.completed !== y.completed || x.custom_sets !== y.custom_sets ||
+      x.custom_reps !== y.custom_reps || x.notes !== y.notes || x.sort_order !== y.sort_order ||
+      x.exercise !== y.exercise || x.weekday !== y.weekday || x.week_start !== y.week_start
+    ) return false
+  }
+  return true
+}
+
+export default memo(DayWorkout, dayWorkoutPropsEqual)

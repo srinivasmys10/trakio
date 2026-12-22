@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useLayoutEffect, useCallback, useRef } from 'react'
 import {
-  loadExerciseLibrary, addExercise, updateExercise,
+  loadExerciseLibrary, getCachedExerciseLibrary, addExercise, updateExercise,
   deleteExercise, clearExerciseCache, uploadAudio, deleteAudio,
 } from '../lib/exerciseLibrary'
 import { toErrorMessage } from '../lib/errors'
@@ -19,40 +19,69 @@ export interface UseExerciseLibraryResult {
 }
 
 export function useExerciseLibrary(): UseExerciseLibraryResult {
-  const [exercises, setExercises] = useState<ExerciseLibraryItem[]>([])
-  const [loading,   setLoading]   = useState(true)
+  const initial = getCachedExerciseLibrary()
+  const [exercises, setExercises] = useState<ExerciseLibraryItem[]>(initial ?? [])
+  const [loading,   setLoading]   = useState(initial === null)
   const [error,     setError]     = useState<string | null>(null)
   const [saving,    setSaving]    = useState(false)
   const loadIdRef                 = useRef(0)
+  const savingRef                 = useRef(0)
 
-  const fetch = useCallback(async (bust = false) => {
+  const fetch = useCallback(async (bust = false, silent = false) => {
     const loadId = ++loadIdRef.current
-    setLoading(true); setError(null)
+    if (!bust && !silent) {
+      const cached = getCachedExerciseLibrary()
+      if (cached) {
+        setExercises(cached)
+        setLoading(false)
+        setError(null)
+        return
+      }
+    }
+    if (!silent) {
+      setLoading(true)
+      setError(null)
+    }
     if (bust) clearExerciseCache()
     try {
       const items = await loadExerciseLibrary()
       if (loadIdRef.current === loadId) setExercises(items)
     } catch (e: unknown) {
-      if (loadIdRef.current === loadId) setError(toErrorMessage(e, 'Failed to load exercises'))
+      if (!silent && loadIdRef.current === loadId) {
+        setError(toErrorMessage(e, 'Failed to load exercises'))
+      }
     } finally {
-      if (loadIdRef.current === loadId) setLoading(false)
+      if (!silent && loadIdRef.current === loadId) setLoading(false)
     }
   }, [])
 
-  useEffect(() => { void fetch() }, [fetch])
+  // Layout effect: kick off the library request before first paint so it
+  // overlaps with the initial shell layout instead of waiting for an idle frame.
+  useLayoutEffect(() => {
+    void fetch()
+    return () => { loadIdRef.current += 1 }
+  }, [fetch])
 
   /** Run a mutation with consistent error reporting (errors are surfaced, not swallowed). */
   const run = useCallback(async <T,>(fn: () => Promise<T>, fallback: string): Promise<T> => {
-    setSaving(true); setError(null)
+    if (savingRef.current > 0) {
+      throw new Error('Another change is still saving. Please try again.')
+    }
+    savingRef.current += 1
+    setSaving(true)
+    setError(null)
     try {
       return await fn()
     } catch (e) {
       setError(toErrorMessage(e, fallback))
+      // Re-sync from the server in case a failed response was actually applied.
+      void fetch(true, true)
       throw e
     } finally {
-      setSaving(false)
+      savingRef.current -= 1
+      if (savingRef.current === 0) setSaving(false)
     }
-  }, [])
+  }, [fetch])
 
   const add = useCallback(async (item: NewExerciseLibraryItem, blob?: Blob | null) => {
     return run(async () => {

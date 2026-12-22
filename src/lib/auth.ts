@@ -1,7 +1,7 @@
-import { supabase } from './supabase'
+import { supabase, supabaseUrl } from './supabase'
 import { mapAuthCallbackError, mapAuthError } from './authErrors'
 import { clearLocalUserData } from './localStore'
-import { appError } from './errors'
+import { appError, toAppError } from './errors'
 import type { AuthUser } from '../types'
 import type { User } from '@supabase/supabase-js'
 
@@ -122,22 +122,35 @@ export function takeAuthCallbackError(): string | null {
 // shared device cannot see the previous user's progress or favourites.
 
 export async function signOut(): Promise<void> {
-  const { error } = await supabase.auth.signOut()
-  clearLocalUserData()
-  cachedUserId = null
+  let resultError: unknown = null
   try {
-    const { clearExerciseCache } = await import('./exerciseLibrary')
-    clearExerciseCache()
-    const { clearLastPerformedCache } = await import('./workoutPlan')
-    clearLastPerformedCache()
-  } catch { /* best-effort cache cleanup */ }
-  if (error) throw new Error(mapAuthError(error, 'generic'))
+    const { error } = await supabase.auth.signOut()
+    resultError = error
+  } catch (e: unknown) {
+    resultError = e
+  } finally {
+    // Always wipe device-local data even if the network sign-out request fails,
+    // so the next account on a shared device cannot see the previous user.
+    clearLocalUserData()
+    cachedUserId = null
+    try {
+      const { clearExerciseCache } = await import('./exerciseLibrary')
+      clearExerciseCache()
+      const { clearLastPerformedCache, clearActivityCache } = await import('./workoutPlan')
+      clearLastPerformedCache()
+      clearActivityCache()
+      const { clearWorkoutPlanCache } = await import('../hooks/useWorkoutPlan')
+      clearWorkoutPlanCache()
+    } catch { /* best-effort cache cleanup */ }
+  }
+  if (resultError) throw new Error(mapAuthError(resultError, 'generic'))
 }
 
 // ─── Get current user ─────────────────────────────────────────────────────────
 
 export async function getCurrentUser(): Promise<AuthUser | null> {
-  const { data: { user } } = await supabase.auth.getUser()
+  const { data: { user }, error } = await supabase.auth.getUser()
+  if (error) throw toAppError(error, 'Could not verify your session. Please sign in again.', 'auth')
   return user ? toAuthUser(user) : null
 }
 
@@ -145,7 +158,7 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
 
 export async function getSessionUser(): Promise<AuthUser | null> {
   const { data, error } = await supabase.auth.getSession()
-  if (error) throw error
+  if (error) throw toAppError(error, 'Could not read your session. Please sign in again.', 'auth')
   return data.session?.user ? toAuthUser(data.session.user) : null
 }
 
@@ -160,6 +173,40 @@ export function subscribeAuthUser(cb: (user: AuthUser | null) => void): () => vo
 // Uses the locally persisted session (no network round-trip) and keeps the id
 // in sync with auth state changes, so data queries never call auth.getUser().
 
+/**
+ * Synchronously reads the persisted Supabase session from localStorage.
+ * Supabase's own `getSession()` does the same local read but goes through an
+ * async lock/initialization chain; reading it here lets the first authenticated
+ * render and its data requests start immediately on reloads. Expired or
+ * malformed entries fall through to the normal async auth flow.
+ */
+export function getStoredSessionUser(): AuthUser | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    const key = `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token`
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as {
+      user?: unknown
+      expires_at?: unknown
+      access_token?: unknown
+      refresh_token?: unknown
+    } | null
+    if (!parsed || typeof parsed !== 'object') return null
+    // Mirror the fields Supabase requires on a persisted session, rejecting
+    // malformed or expired entries before trusting their user id.
+    if (typeof parsed.access_token !== 'string' || !parsed.access_token) return null
+    if (typeof parsed.refresh_token !== 'string' || !parsed.refresh_token) return null
+    if (typeof parsed.expires_at !== 'number' || !Number.isFinite(parsed.expires_at)) return null
+    if (parsed.expires_at * 1000 <= Date.now()) return null
+    const user = parsed.user as Record<string, unknown> | undefined
+    if (!user || typeof user !== 'object' || typeof user.id !== 'string' || !user.id) return null
+    return toAuthUser(user as unknown as Pick<User, 'id' | 'email' | 'user_metadata' | 'app_metadata'>)
+  } catch {
+    return null
+  }
+}
+
 let cachedUserId: string | null = null
 let inflightUserId: Promise<string> | null = null
 let authListenerAttached = false
@@ -173,14 +220,25 @@ function ensureAuthListener(): void {
 }
 
 export async function getAuthUserId(): Promise<string> {
-  if (cachedUserId) return cachedUserId
+  // Attach the listener before any early return so cached ids from the stored
+  // session are still cleared/updated by subsequent auth transitions.
   ensureAuthListener()
+  if (!cachedUserId) {
+    const stored = getStoredSessionUser()
+    if (stored) cachedUserId = stored.id
+  }
+  if (cachedUserId) return cachedUserId
   if (!inflightUserId) {
     inflightUserId = supabase.auth.getSession()
-      .then(({ data: { session } }) => {
-        if (!session?.user) throw appError('not-authenticated', 'Not authenticated')
-        cachedUserId = session.user.id
-        return session.user.id
+      .then(({ data, error }) => {
+        if (error) {
+          throw toAppError(error, 'Could not verify your session. Please sign in again.', 'auth')
+        }
+        if (!data.session?.user) {
+          throw appError('not-authenticated', 'Not authenticated')
+        }
+        cachedUserId = data.session.user.id
+        return data.session.user.id
       })
       .finally(() => { inflightUserId = null })
   }

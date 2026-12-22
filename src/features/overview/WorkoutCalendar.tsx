@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { useActivity } from '../../hooks/useActivity'
 import { useToday } from '../../hooks/useToday'
 import {
@@ -14,12 +14,11 @@ const GAP  = 3
 
 // ─── Colour scale (all theme-aware CSS tokens) ────────────────────────────────
 
-function cellColor(day: DailyActivity | undefined, inRange: boolean): string {
-  if (!inRange) return 'transparent'
-  if (!day || day.exerciseCount === 0) return 'var(--heat-none)'
-  if (day.completedCount === 0) return 'var(--heat-planned)'
-  if (day.completedCount < day.exerciseCount && !day.dayFullyDone) return 'var(--heat-partial)'
-  return 'var(--heat-done)'
+function cellLevelClass(day: DailyActivity | undefined): string {
+  if (!day || day.exerciseCount === 0) return 'heat-none'
+  if (day.completedCount === 0) return 'heat-planned'
+  if (day.completedCount < day.exerciseCount && !day.dayFullyDone) return 'heat-partial'
+  return 'heat-done'
 }
 
 function cellLabel(day: DailyActivity | undefined): string {
@@ -33,7 +32,7 @@ function cellLabel(day: DailyActivity | undefined): string {
 
 // ─── Grid builder ─────────────────────────────────────────────────────────────
 
-interface GridCell { date: string; inRange: boolean }
+interface GridCell { date: string; inRange: boolean; dateLabel: string }
 interface MonthLabel { label: string; col: number }
 
 function buildSixMonthGrid(periodEnd: Date): {
@@ -68,7 +67,7 @@ function buildSixMonthGrid(periodEnd: Date): {
     for (let r = 0; r < 7; r++) {
       const iso     = localISO(cursor)
       const inRange = cursor >= start && cursor <= end
-      week.push({ date: iso, inRange })
+      week.push({ date: iso, inRange, dateLabel: formatDateMedium(iso) })
       const mk = `${cursor.getFullYear()}-${cursor.getMonth()}`
       monthCount[mk] = (monthCount[mk] ?? 0) + 1
       cursor.setDate(cursor.getDate() + 1)
@@ -105,6 +104,89 @@ function buildSixMonthGrid(periodEnd: Date): {
   return { weeks, monthLabels, periodStart: start }
 }
 
+// ─── Memoized heatmap grid ───────────────────────────────────────────────────
+
+interface HeatmapGridProps {
+  weeks:       GridCell[][]
+  monthLabels: MonthLabel[]
+  actMap:      Map<string, DailyActivity>
+  todayISO:    string
+  onCellShow:  (target: HTMLElement, date: string) => void
+  onCellHide:  () => void
+}
+
+const heatCellFromEvent = (e: React.SyntheticEvent): HTMLElement | null => {
+  const target = e.target as HTMLElement | null
+  return (target?.closest?.('[data-heat-date]') as HTMLElement | null) ?? null
+}
+
+/**
+ * The grid is isolated in a memoized component so tooltip state changes in the
+ * parent only update the tooltip overlay instead of re-rendering ~180 cells.
+ * Cell interactions are delegated to the grid container (one set of handlers
+ * instead of five per cell).
+ */
+const HeatmapGrid = memo(function HeatmapGrid({
+  weeks, monthLabels, actMap, todayISO, onCellShow, onCellHide,
+}: HeatmapGridProps) {
+  const show = (e: React.SyntheticEvent) => {
+    const el = heatCellFromEvent(e)
+    if (el?.dataset.heatDate) onCellShow(el, el.dataset.heatDate)
+  }
+  const hide = (e: React.SyntheticEvent) => {
+    const el = heatCellFromEvent(e)
+    if (!el) return
+    const related = (e as React.MouseEvent | React.FocusEvent).relatedTarget as Node | null
+    if (related) {
+      const next = (related as HTMLElement).closest?.('[data-heat-date]')
+      if (next) return
+    }
+    onCellHide()
+  }
+
+  return (
+    <>
+      {/* Month label row */}
+      <div aria-hidden="true" className="ov-month-row">
+        {monthLabels.map((m, i) => (
+          <div key={i} className="ov-month-label" style={{ left: m.col * (CELL + GAP) }}>
+            {m.label}
+          </div>
+        ))}
+      </div>
+
+      {/* Cell grid */}
+      <div
+        className="ov-heat-grid"
+        onMouseOver={show}
+        onMouseOut={hide}
+        onFocus={show}
+        onBlur={hide}
+        onClick={show}
+      >
+        {weeks.map((week, wi) => (
+          <div key={wi} className="ov-week-col">
+            {week.map((cell) => {
+              if (!cell.inRange) return null
+              const day     = actMap.get(cell.date)
+              const isToday = cell.date === todayISO
+              return (
+                <button
+                  key={cell.date}
+                  type="button"
+                  data-heat-date={cell.date}
+                  className={`heat-cell ${cellLevelClass(day)}${isToday ? ' heat-cell-today' : ''}`}
+                  aria-label={`${cell.dateLabel}: ${cellLabel(day)}`}
+                />
+              )
+            })}
+          </div>
+        ))}
+      </div>
+    </>
+  )
+})
+
 // ─── Tooltip state ────────────────────────────────────────────────────────────
 
 interface TooltipState {
@@ -116,74 +198,123 @@ interface TooltipState {
   rightOffset: number
 }
 
+// ─── Isolated tooltip overlay ─────────────────────────────────────────────────
+
+interface CalendarTooltipHandle {
+  show: (tooltip: TooltipState) => void
+  hide: () => void
+}
+
+/**
+ * Owns tooltip state so hovering a cell only re-renders this tiny overlay,
+ * never the calendar, stats, or recent-sessions list.
+ */
+const CalendarTooltip = forwardRef<CalendarTooltipHandle>(function CalendarTooltip(_, ref) {
+  const [tooltip, setTooltip] = useState<TooltipState | null>(null)
+  useImperativeHandle(ref, () => ({
+    show: (next: TooltipState) => setTooltip(next),
+    hide: () => setTooltip(null),
+  }), [])
+  if (!tooltip) return null
+  return (
+    <div
+      aria-hidden="true"
+      className="ov-tooltip"
+      style={{
+        top:  tooltip.top,
+        left: tooltip.alignRight ? 'auto' : tooltip.left,
+        right: tooltip.alignRight ? tooltip.rightOffset : 'auto',
+        transform: tooltip.alignRight ? 'none' : 'translateX(-50%)',
+      }}
+    >
+      <strong>{tooltip.date}</strong> — {tooltip.text}
+    </div>
+  )
+})
+
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export default function WorkoutCalendar() {
+function WorkoutCalendar() {
   const todayISO = useToday()
-  const currentPeriodEnd = parseISO(todayISO)
+  const currentPeriodEnd = useMemo(() => parseISO(todayISO), [todayISO])
 
   const [periodEnd, setPeriodEnd] = useState<Date>(() => currentPeriodEnd)
-  const [tooltip,   setTooltip]   = useState<TooltipState | null>(null)
-
   const gridRef = useRef<HTMLDivElement>(null)
+  const tooltipRef = useRef<CalendarTooltipHandle>(null)
 
-  const { weeks, monthLabels, periodStart } = buildSixMonthGrid(periodEnd)
+  const { weeks, monthLabels, periodStart } = useMemo(() => buildSixMonthGrid(periodEnd), [periodEnd])
   const firstCell = weeks[0]?.[0]?.date ?? localISO(periodEnd)
   const lastWeek  = weeks[weeks.length - 1]
   const lastCell  = lastWeek?.[6]?.date ?? localISO(periodEnd)
   const { activity, loading, error, refetch } = useActivity(firstCell, lastCell)
 
-  const actMap      = new Map(activity.map(d => [d.date, d]))
-  const periodLabel = `${MONTHS_SHORT[periodStart.getMonth()]} ${periodStart.getFullYear()} – ${MONTHS_SHORT[periodEnd.getMonth()]} ${periodEnd.getFullYear()}`
+  const derived = useMemo(() => {
+    const actMap = new Map(activity.map(d => [d.date, d]))
 
-  const visibleDates = weeks.flatMap(w => w.filter(c => c.inRange).map(c => c.date))
-  const periodAct    = visibleDates
-    .map(d => actMap.get(d))
-    .filter((d): d is DailyActivity => Boolean(d))
-  const periodDays = periodAct.filter(d => d.completedCount > 0).length
-  const periodEx   = periodAct.reduce((s, d) => s + d.completedCount, 0)
+    // Visit cells in grid order (which is chronological) so we never need to
+    // copy and sort the activity list. The grid has ~180 in-range cells.
+    const periodAct: DailyActivity[] = []
+    let periodDays = 0
+    let periodEx = 0
+    for (const week of weeks) {
+      for (const cell of week) {
+        if (!cell.inRange) continue
+        const d = actMap.get(cell.date)
+        if (!d) continue
+        periodAct.push(d)
+        if (d.completedCount > 0) periodDays += 1
+        periodEx += d.completedCount
+      }
+    }
+
+    // Streak walking backwards from the anchor day (today, or the period end when viewing history).
+    const isCurrentPeriod = localISO(periodEnd) >= todayISO
+    const anchorISO = isCurrentPeriod ? todayISO : localISO(periodEnd)
+    let streak = 0
+    {
+      const cur = parseISO(anchorISO)
+      for (let i = 0; i < 400; i++) {
+        const iso = localISO(cur)
+        const d = actMap.get(iso)
+        if (!d || d.completedCount === 0) break
+        streak++
+        cur.setDate(cur.getDate() - 1)
+      }
+    }
+
+    // Longest streak inside the visible period (periodAct is already sorted).
+    let longestStreak = 0
+    {
+      let run = 0
+      let prevTime: number | null = null
+      for (const d of periodAct) {
+        if (d.completedCount > 0) {
+          const time = parseISO(d.date).getTime()
+          const diff = prevTime === null ? 1 : Math.round((time - prevTime) / 86400000)
+          run = diff === 1 ? run + 1 : 1
+          if (run > longestStreak) longestStreak = run
+          prevTime = time
+        } else {
+          run = 0
+          prevTime = null
+        }
+      }
+    }
+
+    // Most recent completed days, walking the sorted list backwards.
+    const recent: DailyActivity[] = []
+    for (let i = periodAct.length - 1; i >= 0 && recent.length < 8; i--) {
+      if (periodAct[i].completedCount > 0) recent.push(periodAct[i])
+    }
+
+    return { actMap, periodDays, periodEx, streak, longestStreak, recent, isCurrentPeriod }
+  }, [activity, weeks, periodEnd, todayISO])
+
+  const { actMap, periodDays, periodEx, streak, longestStreak, recent, isCurrentPeriod } = derived
+  const periodLabel = `${MONTHS_SHORT[periodStart.getMonth()]} ${periodStart.getFullYear()} – ${MONTHS_SHORT[periodEnd.getMonth()]} ${periodEnd.getFullYear()}`
 
   const totalDays      = periodDays
   const totalExercises = periodEx
-
-  // Streak walking backwards from the anchor day (today, or the period end when viewing history).
-  const isCurrentPeriod = localISO(periodEnd) >= todayISO
-  const anchorISO = isCurrentPeriod ? todayISO : localISO(periodEnd)
-  let streak = 0
-  {
-    const cur = parseISO(anchorISO)
-    for (let i = 0; i < 400; i++) {
-      const iso = localISO(cur)
-      const d = actMap.get(iso)
-      if (!d || d.completedCount === 0) break
-      streak++
-      cur.setDate(cur.getDate() - 1)
-    }
-  }
-
-  // Longest streak inside the visible period.
-  let longestStreak = 0
-  {
-    let run = 0
-    let prev: Date | null = null
-    for (const d of [...periodAct].sort((a, b) => a.date.localeCompare(b.date))) {
-      if (d.completedCount > 0) {
-        const dt = parseISO(d.date)
-        const diff = prev ? Math.round((dt.getTime() - prev.getTime()) / 86400000) : 1
-        run = diff === 1 ? run + 1 : 1
-        longestStreak = Math.max(longestStreak, run)
-        prev = dt
-      } else {
-        run = 0
-        prev = null
-      }
-    }
-  }
-
-  const recent = [...periodAct]
-    .filter(d => d.completedCount > 0)
-    .sort((a, b) => b.date.localeCompare(a.date))
-    .slice(0, 8)
 
   const goBack = () => setPeriodEnd(p => new Date(p.getFullYear(), p.getMonth() - 6, 1))
   const goForward = () => {
@@ -194,26 +325,23 @@ export default function WorkoutCalendar() {
     })
   }
 
-  const handleCellShow = (
-    e: React.MouseEvent<HTMLButtonElement> | React.FocusEvent<HTMLButtonElement>,
-    cell: GridCell,
-    day: DailyActivity | undefined,
-  ) => {
-    if (!cell.inRange || !gridRef.current) return
-    const cellRect      = e.currentTarget.getBoundingClientRect()
+  const handleCellShow = useCallback((target: HTMLElement, date: string) => {
+    if (!gridRef.current) return
+    const cellRect      = target.getBoundingClientRect()
     const containerRect = gridRef.current.getBoundingClientRect()
     const top       = cellRect.bottom - containerRect.top + 6
     const centrePx  = cellRect.left - containerRect.left + cellRect.width / 2
     const alignRight = centrePx > containerRect.width - 170
-    setTooltip({
-      date: formatDateMedium(cell.date),
-      text: cellLabel(day),
+    tooltipRef.current?.show({
+      date: formatDateMedium(date),
+      text: cellLabel(actMap.get(date)),
       top,
       left: centrePx,
       alignRight,
       rightOffset: gridRef.current.offsetWidth - centrePx,
     })
-  }
+  }, [actMap])
+  const handleCellHide = useCallback(() => tooltipRef.current?.hide(), [])
 
   if (loading) {
     return (
@@ -246,36 +374,36 @@ export default function WorkoutCalendar() {
       <h2 className="sr-only">Workout activity overview</h2>
 
       {/* ── Stats ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+      <div className="ov-stats">
         {[
-          { label: 'Active Days',  value: totalDays,               sub: 'in view',    color: 'var(--green)' },
-          { label: 'Exercises',    value: totalExercises,          sub: 'completed in view', color: 'var(--text-primary)' },
-          { label: 'Streak',       value: `${streak}d`,            sub: isCurrentPeriod ? 'current' : 'at period end', color: 'var(--amber)' },
-          { label: 'Best Streak',  value: `${longestStreak}d`,     sub: 'in view',    color: 'var(--green)' },
+          { label: 'Active Days',  value: totalDays,               sub: 'in view',    tone: 'green' },
+          { label: 'Exercises',    value: totalExercises,          sub: 'completed in view', tone: 'primary' },
+          { label: 'Streak',       value: `${streak}d`,            sub: isCurrentPeriod ? 'current' : 'at period end', tone: 'amber' },
+          { label: 'Best Streak',  value: `${longestStreak}d`,     sub: 'in view',    tone: 'green' },
         ].map(s => (
-          <div key={s.label} style={{ background: 'var(--surface)', borderRadius: 24, padding: '16px 18px' }}>
-            <h3 className="display" style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0, fontWeight: 500 }}>{s.label}</h3>
-            <div className="display" style={{ fontSize: 44, lineHeight: 1.05, color: s.color, marginTop: 8 }}>{s.value}</div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{s.sub}</div>
+          <div key={s.label} className="ov-stat-card">
+            <h3 className="display ov-stat-title">{s.label}</h3>
+            <div className={`display ov-stat-value ov-stat-value--${s.tone}`}>{s.value}</div>
+            <div className="ov-stat-sub">{s.sub}</div>
           </div>
         ))}
       </div>
 
       {/* ── Heatmap card ── */}
-      <section aria-label="Activity heatmap" style={{ background: 'var(--surface)', borderRadius: 24, padding: '18px 16px 16px', overflowX: 'auto' }}>
+      <section aria-label="Activity heatmap" className="ov-heatmap-card">
 
         {/* Period nav */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+        <div className="ov-period-nav">
           <button
             type="button"
             onClick={goBack}
             aria-label="Previous 6 months"
-            style={{ background: 'var(--bg-input)', border: 'none', borderRadius: '50%', color: 'var(--text-primary)', width: 44, height: 44, cursor: 'pointer', fontSize: 20, fontWeight: 700, flexShrink: 0 }}
+            className="ov-period-btn"
           >‹</button>
 
-          <div style={{ textAlign: 'center' }}>
-            <div className="display" style={{ fontSize: 16, color: 'var(--text-primary)' }}>{periodLabel}</div>
-            <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>
+          <div className="ov-period-center">
+            <div className="display ov-period-label">{periodLabel}</div>
+            <div className="ov-period-sub">
               {periodDays} active day{periodDays !== 1 ? 's' : ''} · {periodEx} exercise{periodEx !== 1 ? 's' : ''}
             </div>
           </div>
@@ -285,125 +413,57 @@ export default function WorkoutCalendar() {
             onClick={goForward}
             disabled={isCurrentPeriod}
             aria-label="Next 6 months"
-            style={{ background: isCurrentPeriod ? 'transparent' : 'var(--bg-input)', border: 'none', borderRadius: '50%', color: isCurrentPeriod ? 'var(--text-faint)' : 'var(--text-primary)', width: 44, height: 44, cursor: isCurrentPeriod ? 'default' : 'pointer', fontSize: 20, fontWeight: 700, flexShrink: 0 }}
+            className={isCurrentPeriod ? 'ov-period-btn ov-period-btn--disabled' : 'ov-period-btn'}
           >›</button>
         </div>
 
         {/* Grid — position:relative so tooltip is anchored here */}
-        <div style={{ display: 'flex', gap: GAP }}>
+        <div className="ov-grid-row">
 
           {/* Day-of-week labels */}
-          <div aria-hidden="true" style={{ display: 'flex', flexDirection: 'column', gap: GAP, paddingTop: 22, flexShrink: 0 }}>
+          <div aria-hidden="true" className="ov-day-labels">
             {DAY_LABELS.map((label, i) => (
-              <div key={i} style={{ height: CELL, fontSize: 9, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', width: 26, justifyContent: 'flex-end', paddingRight: 4 }}>
+              <div key={i} className="ov-day-label">
                 {label}
               </div>
             ))}
           </div>
 
           {/* Week columns + month labels — inside position:relative div */}
-          <div ref={gridRef} style={{ position: 'relative', flexShrink: 0 }}>
-
-            {/* Month label row */}
-            <div aria-hidden="true" style={{ position: 'relative', height: 20, marginBottom: 2 }}>
-              {monthLabels.map((m, i) => (
-                <div key={i} style={{
-                  position: 'absolute',
-                  left: m.col * (CELL + GAP),
-                  top: 0,
-                  fontSize: 10, color: 'var(--text-muted)', fontWeight: 600,
-                  whiteSpace: 'nowrap',
-                  maxWidth: 50,
-                  overflow: 'hidden',
-                }}>
-                  {m.label}
-                </div>
-              ))}
-            </div>
-
-            {/* Cell grid */}
-            <div style={{ display: 'flex', gap: GAP }}>
-              {weeks.map((week, wi) => (
-                <div key={wi} style={{ display: 'flex', flexDirection: 'column', gap: GAP }}>
-                  {week.map((cell, ri) => {
-                    const day    = actMap.get(cell.date)
-                    const color  = cellColor(day, cell.inRange)
-                    const isToday = cell.date === todayISO && cell.inRange
-                    if (!cell.inRange) {
-                      return null
-                    }
-                    return (
-                      <button
-                        key={ri}
-                        type="button"
-                        aria-label={`${formatDateMedium(cell.date)}: ${cellLabel(day)}`}
-                        onMouseEnter={e => handleCellShow(e, cell, day)}
-                        onMouseLeave={() => setTooltip(null)}
-                        onFocus={e => handleCellShow(e, cell, day)}
-                        onBlur={() => setTooltip(null)}
-                        onClick={e => handleCellShow(e, cell, day)}
-                        style={{
-                          width: CELL, height: CELL, borderRadius: '50%',
-                          background: color,
-                          border: isToday
-                            ? '2px solid var(--text-primary)'
-                            : '1px solid color-mix(in srgb, var(--text-muted) 12%, transparent)',
-                          cursor: 'pointer',
-                          flexShrink: 0, boxSizing: 'border-box',
-                          transition: 'transform 0.1s',
-                          padding: 0,
-                        }}
-                      />
-                    )
-                  })}
-                </div>
-              ))}
-            </div>
+          <div ref={gridRef} className="ov-grid">
+            <HeatmapGrid
+              weeks={weeks}
+              monthLabels={monthLabels}
+              actMap={actMap}
+              todayISO={todayISO}
+              onCellShow={handleCellShow}
+              onCellHide={handleCellHide}
+            />
 
             {/* Tooltip — positioned inside gridRef, appears just below the cell */}
-            {tooltip && (
-              <div aria-hidden="true" style={{
-                position: 'absolute',
-                top:  tooltip.top,
-                left: tooltip.alignRight ? 'auto' : tooltip.left,
-                right: tooltip.alignRight ? tooltip.rightOffset : 'auto',
-                transform: tooltip.alignRight ? 'none' : 'translateX(-50%)',
-                background: 'var(--bg-dropdown)',
-                border: '1px solid var(--border-input)',
-                borderRadius: 7,
-                padding: '5px 10px',
-                fontSize: 11,
-                color: 'var(--text-primary)',
-                pointerEvents: 'none',
-                zIndex: 100,
-                whiteSpace: 'nowrap',
-                boxShadow: 'var(--shadow)',
-              }}>
-                <strong>{tooltip.date}</strong> — {tooltip.text}
-              </div>
-            )}
+            <CalendarTooltip ref={tooltipRef} />
           </div>
         </div>
 
         {/* Legend */}
-        <div style={{ display: 'flex', gap: 14, marginTop: 14, flexWrap: 'wrap' }}>
+        <div className="ov-legend">
           {[
-            { color: 'var(--heat-none)',    label: 'No workout' },
-            { color: 'var(--heat-planned)', label: 'Planned' },
-            { color: 'var(--heat-partial)', label: 'Partial' },
-            { color: 'var(--heat-done)',    label: 'Done' },
+            { tone: 'none',    label: 'No workout' },
+            { tone: 'planned', label: 'Planned' },
+            { tone: 'partial', label: 'Partial' },
+            { tone: 'done',    label: 'Done' },
           ].map(item => (
-            <div key={item.label} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: item.color }} />
-              <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>{item.label}</span>
+            <div key={item.label} className="ov-legend-item">
+              <div aria-hidden="true" className={`ov-legend-dot ov-legend-dot--${item.tone}`} />
+              <span className="ov-legend-label">{item.label}</span>
             </div>
           ))}
         </div>
       </section>
 
       {/* ── Recent sessions ── */}
-      <section style={{ marginTop: 18 }}>
-        <h2 className="display" style={{ fontSize: 18, color: 'var(--text-primary)', margin: '6px 4px 12px' }}>
+      <section className="ov-recent">
+        <h2 className="display ov-recent-title">
           Recent Sessions
         </h2>
 
@@ -411,21 +471,26 @@ export default function WorkoutCalendar() {
           const dt  = parseISO(d.date)
           const pct = Math.round((d.completedCount / d.exerciseCount) * 100)
           return (
-            <div key={d.date} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', marginBottom: 8, background: 'var(--surface)', borderRadius: 24 }}>
-              <div style={{ flexShrink: 0, textAlign: 'center', width: 34 }}>
-                <div className="display" style={{ fontSize: 22, color: 'var(--text-primary)', lineHeight: 1 }}>{dt.getDate()}</div>
-                <div style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{MONTHS_SHORT[dt.getMonth()]}</div>
+            <div key={d.date} className="ov-recent-row">
+              <div className="ov-recent-date">
+                <div className="display ov-recent-day">{dt.getDate()}</div>
+                <div className="ov-recent-month">{MONTHS_SHORT[dt.getMonth()]}</div>
               </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                  <span style={{ fontSize: 11, color: 'var(--text-secondary)', fontWeight: 600 }}>{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getDay()]}</span>
-                  <span style={{ fontSize: 10, color: d.dayFullyDone ? 'var(--green)' : 'var(--text-muted)', fontWeight: 700 }}>{d.completedCount}/{d.exerciseCount}{d.dayFullyDone ? ' ✓' : ''}</span>
+              <div className="ov-recent-body">
+                <div className="ov-recent-top">
+                  <span className="ov-recent-weekday">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getDay()]}</span>
+                  <span className={d.dayFullyDone ? 'ov-recent-ratio ov-recent-ratio--done' : 'ov-recent-ratio'}>
+                    {d.completedCount}/{d.exerciseCount}{d.dayFullyDone && <span className="check-mark" aria-hidden="true" />}
+                  </span>
                 </div>
-                <div style={{ height: 10, background: 'var(--bg-track)', borderRadius: 999, overflow: 'hidden' }}>
-                  <div style={{ height: '100%', width: `${pct}%`, background: d.dayFullyDone ? 'var(--green)' : 'var(--amber)', borderRadius: 999, transition: 'width 0.4s' }} />
+                <div className="ov-recent-track">
+                  <div
+                    className={d.dayFullyDone ? 'ov-recent-fill ov-recent-fill--done' : 'ov-recent-fill'}
+                    style={{ width: `${pct}%` }}
+                  />
                 </div>
               </div>
-              <div style={{ flexShrink: 0, fontSize: 10, fontWeight: 700, padding: '3px 10px', borderRadius: 999, background: d.dayFullyDone ? 'var(--green)' : 'var(--amber)', color: 'var(--on-accent)', border: 'none' }}>
+              <div className={d.dayFullyDone ? 'ov-recent-badge ov-recent-badge--done' : 'ov-recent-badge'}>
                 {pct}%
               </div>
             </div>
@@ -433,8 +498,8 @@ export default function WorkoutCalendar() {
         })}
 
         {recent.length === 0 && (
-          <div style={{ textAlign: 'center', padding: '28px 0', color: 'var(--text-muted)', fontSize: 13 }}>
-            <div aria-hidden="true" style={{ fontSize: 32, marginBottom: 8 }}>💪</div>
+          <div className="ov-recent-empty">
+            <div aria-hidden="true" className="ov-recent-empty-icon">💪</div>
             No completed workouts yet.
           </div>
         )}
@@ -442,3 +507,5 @@ export default function WorkoutCalendar() {
     </div>
   )
 }
+
+export default memo(WorkoutCalendar)

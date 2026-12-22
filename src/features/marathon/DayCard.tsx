@@ -43,7 +43,7 @@ export default function DayCard({ day, done, todayISO, onToggle }: DayCardProps)
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               transition: 'background 0.18s, border-color 0.18s',
             }}>
-              {done && <span style={{ color: 'var(--on-accent)', fontSize: 14, fontWeight: 800, lineHeight: 1 }}>✓</span>}
+              {done && <span className="check-mark" aria-hidden="true" style={{ color: 'var(--on-accent)' }} />}
             </span>
           </button>
         )}
@@ -84,7 +84,7 @@ export default function DayCard({ day, done, todayISO, onToggle }: DayCardProps)
                 border: `1px solid color-mix(in srgb, ${m.color} 38%, transparent)`,
                 borderRadius: 999, padding: '3px 11px', textTransform: 'uppercase', letterSpacing: '0.05em',
               }}>
-                <span aria-hidden="true">{m.icon}</span> {m.label}
+                <span aria-hidden="true" className="emoji">{m.icon}</span> {m.label}
               </span>
               {day.session.km && (
                 <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-primary)', background: 'var(--bg-input)', borderRadius: 999, padding: '3px 11px' }}>{day.session.km} km</span>

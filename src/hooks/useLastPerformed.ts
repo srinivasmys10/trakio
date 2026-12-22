@@ -1,9 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import {
   getLastPerformedCache,
   loadAllLastPerformed,
   subscribeLastPerformed,
 } from '../lib/workoutPlan'
+import { toErrorMessage } from '../lib/errors'
 
 export interface UseLastPerformedResult {
   lastPerformed: string | null
@@ -16,12 +17,22 @@ export interface UseLastPerformedResult {
  * The map is loaded once in parallel with the initial week data, so opening
  * an exercise detail view requires no network request.
  */
+const unsubscribeNoop = () => () => {}
+const getNullCache = () => null
+
 export function useLastPerformed(exerciseId: number | null): UseLastPerformedResult {
-  const cache = useSyncExternalStore(
-    subscribeLastPerformed,
-    getLastPerformedCache,
-    () => null,
+  // Only subscribe to cache updates when a detail view is open. Otherwise
+  // recording last-performed on every checkbox toggle would re-render the
+  // entire workout planner page.
+  const subscribe = useCallback(
+    (onChange: () => void) => (exerciseId === null ? unsubscribeNoop() : subscribeLastPerformed(onChange)),
+    [exerciseId],
   )
+  const getSnapshot = useCallback(
+    () => (exerciseId === null ? null : getLastPerformedCache()),
+    [exerciseId],
+  )
+  const cache = useSyncExternalStore(subscribe, getSnapshot, getNullCache)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -30,7 +41,7 @@ export function useLastPerformed(exerciseId: number | null): UseLastPerformedRes
     loadAllLastPerformed()
       .then(() => { if (active) setError(null) })
       .catch((e: unknown) => {
-        if (active) setError(e instanceof Error ? e.message : 'Failed to load last performed')
+        if (active) setError(toErrorMessage(e, 'Failed to load last performed'))
       })
     return () => { active = false }
   }, [cache, exerciseId])

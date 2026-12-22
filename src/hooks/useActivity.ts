@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { loadActivityRange, type DailyActivity } from '../lib/workoutPlan'
+import {
+  getCachedActivityRange, loadActivityRange, type DailyActivity,
+} from '../lib/workoutPlan'
 import { toErrorMessage } from '../lib/errors'
 
 export interface UseActivityResult {
@@ -15,13 +17,21 @@ export interface UseActivityResult {
  * data from the wrong window.
  */
 export function useActivity(startISO: string, endISO: string): UseActivityResult {
-  const [activity, setActivity] = useState<DailyActivity[]>([])
-  const [loading,  setLoading]  = useState(true)
+  const initial = getCachedActivityRange(startISO, endISO)
+  const [activity, setActivity] = useState<DailyActivity[]>(initial ?? [])
+  const [loading,  setLoading]  = useState(initial === null)
   const [error,    setError]    = useState<string | null>(null)
   const requestRef              = useRef(0)
 
-  const fetch = useCallback(async () => {
+  const fetch = useCallback(async (force = false) => {
     const requestId = ++requestRef.current
+    const cached = force ? null : getCachedActivityRange(startISO, endISO)
+    if (cached) {
+      setActivity(cached)
+      setLoading(false)
+      setError(null)
+      return
+    }
     setLoading(true)
     setError(null)
     try {
@@ -37,9 +47,11 @@ export function useActivity(startISO: string, endISO: string): UseActivityResult
   }, [startISO, endISO])
 
   useEffect(() => {
-    setActivity([])
+    if (!getCachedActivityRange(startISO, endISO)) setActivity([])
     void fetch()
-  }, [fetch])
+  }, [fetch, startISO, endISO])
 
-  return { activity, loading, error, refetch: fetch }
+  const refetch = useCallback(() => fetch(true), [fetch])
+
+  return { activity, loading, error, refetch }
 }

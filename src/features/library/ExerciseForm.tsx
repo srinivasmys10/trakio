@@ -77,7 +77,7 @@ export default function ExerciseForm({ initial, saving, onSave, onCancel }: Exer
             const info = EXERCISE_TYPE_LABELS[et]
             return (
               <button key={et} type="button" aria-pressed={exType === et} onClick={() => setExType(et)} style={selBtn(exType === et, info.color)}>
-                <span aria-hidden="true">{info.icon}</span> {info.label}
+                <span aria-hidden="true" className="emoji">{info.icon}</span> {info.label}
               </button>
             )
           })}

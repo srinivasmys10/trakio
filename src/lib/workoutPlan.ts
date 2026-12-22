@@ -2,8 +2,11 @@ import { supabase } from './supabase'
 import { getAuthUserId } from './auth'
 import { rowToDayCompletion, rowToSlot } from './mappers'
 import { localISO } from './dates'
+import { runDb } from './db'
+import { appError } from './errors'
+import { DEFAULT_RETRY, withRetry } from './retry'
 import type { WorkoutSlot, NewWorkoutSlot, DayCompletion, Weekday } from '../types'
-import type { WorkoutPlanRowWithExercise } from '../types/database'
+import type { WorkoutDayCompletionRow, WorkoutPlanRowWithExercise } from '../types/database'
 
 // ─── Shared select (joined exercise) ─────────────────────────────────────────
 
@@ -18,59 +21,85 @@ const SLOT_SELECT = `
 
 export async function loadWeekWorkout(weekStart: string): Promise<WorkoutSlot[]> {
   const userId = await getAuthUserId()
-  const { data, error } = await supabase
-    .from('workout_plans')
-    .select(SLOT_SELECT)
-    .eq('user_id', userId)
-    .eq('week_start', weekStart)
-    .order('weekday').order('sort_order')
-
-  if (error) throw error
-  const rows = (data ?? []) as unknown as WorkoutPlanRowWithExercise[]
-  return rows.map(rowToSlot)
+  const data = await runDb<WorkoutPlanRowWithExercise[]>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .select(SLOT_SELECT)
+        .eq('user_id', userId)
+        .eq('week_start', weekStart)
+        .order('weekday').order('sort_order')
+      return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
+    },
+    { fallback: 'Could not load your workout plan. Please try again.' },
+  )
+  return (data ?? []).map(rowToSlot)
 }
 
 export async function loadDayCompletions(weekStart: string): Promise<DayCompletion[]> {
   const userId = await getAuthUserId()
-  const { data, error } = await supabase
-    .from('workout_day_completions')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('week_start', weekStart)
-
-  if (error) throw error
+  const data = await runDb<WorkoutDayCompletionRow[]>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_day_completions')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('week_start', weekStart)
+      return { data: (data as WorkoutDayCompletionRow[] | null) ?? [], error }
+    },
+    { fallback: 'Could not load day completions. Please try again.' },
+  )
   return (data ?? []).map(rowToDayCompletion)
 }
 
 // ─── Add slot ─────────────────────────────────────────────────────────────────
 
+async function countSlotsForDay(
+  userId: string,
+  weekStart: string,
+  weekday: string,
+): Promise<number> {
+  return runDb<number>(
+    async () => {
+      const { count, error } = await supabase
+        .from('workout_plans')
+        .select('*', { count: 'exact', head: true })
+        .eq('user_id', userId).eq('week_start', weekStart).eq('weekday', weekday)
+      return { data: count ?? 0, error }
+    },
+    { fallback: 'Could not prepare the new exercise. Please try again.' },
+  )
+}
+
 export async function addWorkoutSlot(
   slot: Omit<NewWorkoutSlot, 'sort_order'>,
-  sortOrder?: number
+  sortOrder?: number,
 ): Promise<WorkoutSlot> {
   const userId = await getAuthUserId()
   let order = sortOrder
   if (order === undefined) {
-    const { count } = await supabase
-      .from('workout_plans')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', userId).eq('week_start', slot.week_start).eq('weekday', slot.weekday)
-    order = (count ?? 0) + 1
+    order = (await countSlotsForDay(userId, slot.week_start, slot.weekday)) + 1
   }
 
-  const { data, error } = await supabase
-    .from('workout_plans')
-    .insert({
-      user_id: userId, week_start: slot.week_start, weekday: slot.weekday,
-      exercise_id: slot.exercise_id, custom_sets: slot.custom_sets ?? null,
-      custom_reps: slot.custom_reps ?? null, notes: slot.notes,
-      sort_order: order, completed: false,
-    })
-    .select(SLOT_SELECT)
-    .single()
-
-  if (error) throw error
-  return rowToSlot(data as unknown as WorkoutPlanRowWithExercise)
+  const data = await runDb<WorkoutPlanRowWithExercise>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .insert({
+          user_id: userId, week_start: slot.week_start, weekday: slot.weekday,
+          exercise_id: slot.exercise_id, custom_sets: slot.custom_sets ?? null,
+          custom_reps: slot.custom_reps ?? null, notes: slot.notes,
+          sort_order: order, completed: false,
+        })
+        .select(SLOT_SELECT)
+        .single()
+      return { data: data as unknown as WorkoutPlanRowWithExercise | null, error }
+    },
+    // INSERT: avoid retrying ambiguous network failures that could duplicate rows.
+    { fallback: 'Could not add the exercise. Please try again.', idempotent: false },
+  )
+  if (!data) throw appError('data', 'Could not add the exercise. Please try again.')
+  return rowToSlot(data)
 }
 
 // ─── Copy slots to another day / clear a day ─────────────────────────────────
@@ -80,17 +109,13 @@ export async function copyWorkoutSlots(
   source: WorkoutSlot[],
   targetWeekStart: string,
   targetWeekday: Weekday,
-  baseSortOrder?: number
+  baseSortOrder?: number,
 ): Promise<WorkoutSlot[]> {
   if (source.length === 0) return []
   const userId = await getAuthUserId()
   let base = baseSortOrder
   if (base === undefined) {
-    const { count } = await supabase
-      .from('workout_plans')
-      .select('*', { count: 'exact', head: true })
-      .eq('user_id', userId).eq('week_start', targetWeekStart).eq('weekday', targetWeekday)
-    base = count ?? 0
+    base = await countSlotsForDay(userId, targetWeekStart, targetWeekday)
   }
 
   const rows = source.map((s, i) => ({
@@ -99,27 +124,35 @@ export async function copyWorkoutSlots(
     notes: s.notes, sort_order: base + i + 1, completed: false,
   }))
 
-  const { data, error } = await supabase
-    .from('workout_plans')
-    .insert(rows)
-    .select(SLOT_SELECT)
-
-  if (error) throw error
-  const inserted = (data ?? []) as unknown as WorkoutPlanRowWithExercise[]
-  return inserted.map(rowToSlot)
+  const inserted = await runDb<WorkoutPlanRowWithExercise[]>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .insert(rows)
+        .select(SLOT_SELECT)
+      return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
+    },
+    { fallback: 'Could not copy exercises. Please try again.', idempotent: false },
+  )
+  return (inserted ?? []).map(rowToSlot)
 }
 
 /** Deletes every exercise on a day and clears that day's completion mark. */
 export async function clearWorkoutDay(weekStart: string, weekday: Weekday): Promise<void> {
   const userId = await getAuthUserId()
-  const [del] = await Promise.all([
-    supabase
-      .from('workout_plans')
-      .delete()
-      .eq('user_id', userId).eq('week_start', weekStart).eq('weekday', weekday),
+  await Promise.all([
+    runDb<null>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .delete()
+          .eq('user_id', userId).eq('week_start', weekStart).eq('weekday', weekday)
+        return { data: data as null, error }
+      },
+      { fallback: 'Could not clear the day. Please try again.' },
+    ),
     setDayCompletion(weekStart, weekday, false),
   ])
-  if (del.error) throw del.error
 }
 
 // ─── Toggle exercise completion ───────────────────────────────────────────────
@@ -127,26 +160,32 @@ export async function clearWorkoutDay(weekStart: string, weekday: Weekday): Prom
 export async function setWorkoutSlotsCompleted(
   ids: number[],
   completed: boolean,
-  completedAt = new Date().toISOString()
+  completedAt = new Date().toISOString(),
 ): Promise<void> {
   if (ids.length === 0) return
   const userId = await getAuthUserId()
   const stamp = completed ? completedAt : null
-  const { data, error } = await supabase
-    .from('workout_plans')
-    .update({ completed, completed_at: stamp })
-    .in('id', ids)
-    .eq('user_id', userId)          // defence in depth alongside RLS
-    .select('id')
-
-  if (error) throw error
-  if ((data?.length ?? 0) === 0) throw new Error('Workout slot was not found or could not be updated.')
+  const data = await runDb<Array<{ id: number }>>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .update({ completed, completed_at: stamp })
+        .in('id', ids)
+        .eq('user_id', userId)          // defence in depth alongside RLS
+        .select('id')
+      return { data: (data as Array<{ id: number }> | null) ?? [], error }
+    },
+    { fallback: 'Could not update exercise completion. Please try again.' },
+  )
+  if ((data?.length ?? 0) === 0) {
+    throw appError('not-found', 'Workout slot was not found or could not be updated.')
+  }
 }
 
 export async function toggleSlotCompletion(
   id: number,
   completed: boolean,
-  completedAt = new Date().toISOString()
+  completedAt = new Date().toISOString(),
 ): Promise<void> {
   return setWorkoutSlotsCompleted([id], completed, completedAt)
 }
@@ -157,6 +196,7 @@ type LastPerformedMap = Map<number, string>
 
 let lastPerformedCache: LastPerformedMap | null = null
 let lastPerformedInflight: Promise<LastPerformedMap> | null = null
+let lastPerformedGeneration = 0
 const lastPerformedListeners = new Set<() => void>()
 
 function notifyLastPerformed(): void {
@@ -173,10 +213,13 @@ export function subscribeLastPerformed(fn: () => void): () => void {
 }
 
 export function clearLastPerformedCache(): void {
-  if (lastPerformedCache === null) return
+  // Invalidate any in-flight load so a late response from a signed-out user
+  // cannot repopulate the cache for the next user on a shared device.
+  lastPerformedGeneration += 1
+  const hadCache = lastPerformedCache !== null
   lastPerformedCache = null
   lastPerformedInflight = null
-  notifyLastPerformed()
+  if (hadCache) notifyLastPerformed()
 }
 
 export function recordLastPerformed(exerciseId: number, at: string): void {
@@ -206,21 +249,37 @@ function buildLastPerformedMap(rows: HistoryRow[]): LastPerformedMap {
   return map
 }
 
+async function tryLoadLastPerformedRpc(): Promise<{ exercise_id: number; last_performed: string | null }[] | null> {
+  try {
+    const data = await withRetry(async () => {
+      const { data, error } = await supabase.rpc('get_exercise_last_performed')
+      if (error) throw error
+      return data
+    }, { ...DEFAULT_RETRY })
+    return Array.isArray(data) ? data : null
+  } catch {
+    // RPC unavailable (e.g. migration not applied) → use REST fallback below.
+    return null
+  }
+}
+
 async function fetchLastPerformedFallback(userId: string): Promise<HistoryRow[]> {
   // Bounded fallback used only when the aggregate RPC is unavailable: newest
   // completions first, capped so payload size cannot grow with history.
-  const { data, error } = await supabase
-    .from('workout_plans')
-    .select('exercise_id, completed_at')
-    .eq('user_id', userId)
-    .eq('completed', true)
-    .not('completed_at', 'is', null)
-    .order('completed_at', { ascending: false })
-    .limit(500)
-
-  if (error) throw error
-  const rows: HistoryRow[] = data ?? []
-  return rows
+  return runDb<HistoryRow[]>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .select('exercise_id, completed_at')
+        .eq('user_id', userId)
+        .eq('completed', true)
+        .not('completed_at', 'is', null)
+        .order('completed_at', { ascending: false })
+        .limit(500)
+      return { data: (data as HistoryRow[] | null) ?? [], error }
+    },
+    { fallback: 'Could not load last performed dates. Please try again.' },
+  )
 }
 
 /**
@@ -231,20 +290,24 @@ export async function loadAllLastPerformed(): Promise<LastPerformedMap> {
   if (lastPerformedCache) return lastPerformedCache
   if (lastPerformedInflight) return lastPerformedInflight
 
+  const generation = lastPerformedGeneration
   const request = (async () => {
-    const { data, error } = await supabase.rpc('get_exercise_last_performed')
+    const rpcRows = await tryLoadLastPerformedRpc()
     let map: LastPerformedMap
-    if (!error && Array.isArray(data)) {
+    if (rpcRows) {
       map = new Map()
-      for (const row of data as { exercise_id: number; last_performed: string | null }[]) {
+      for (const row of rpcRows) {
         if (row.last_performed) map.set(row.exercise_id, row.last_performed)
       }
     } else {
       const userId = await getAuthUserId()
       map = buildLastPerformedMap(await fetchLastPerformedFallback(userId))
     }
-    lastPerformedCache = map
-    notifyLastPerformed()
+    // Only publish if the cache was not cleared while the request was in flight.
+    if (generation === lastPerformedGeneration) {
+      lastPerformedCache = map
+      notifyLastPerformed()
+    }
     return map
   })()
 
@@ -266,25 +329,30 @@ export async function loadAllLastPerformed(): Promise<LastPerformedMap> {
 export async function setDayCompletion(
   weekStart: string,
   weekday:   Weekday,
-  completed: boolean
+  completed: boolean,
 ): Promise<DayCompletion> {
   const userId = await getAuthUserId()
-  const { data, error } = await supabase
-    .from('workout_day_completions')
-    .upsert(
-      {
-        user_id: userId,
-        week_start: weekStart,
-        weekday,
-        completed,
-        completed_at: completed ? new Date().toISOString() : null,
-      },
-      { onConflict: 'user_id,week_start,weekday' }
-    )
-    .select('*')
-    .single()
-
-  if (error) throw error
+  const data = await runDb<WorkoutDayCompletionRow>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_day_completions')
+        .upsert(
+          {
+            user_id: userId,
+            week_start: weekStart,
+            weekday,
+            completed,
+            completed_at: completed ? new Date().toISOString() : null,
+          },
+          { onConflict: 'user_id,week_start,weekday' },
+        )
+        .select('*')
+        .single()
+      return { data: data as WorkoutDayCompletionRow | null, error }
+    },
+    { fallback: 'Could not update day completion. Please try again.' },
+  )
+  if (!data) throw appError('data', 'Could not update day completion. Please try again.')
   return rowToDayCompletion(data)
 }
 
@@ -292,7 +360,7 @@ export async function setDayCompletion(
 
 export async function updateWorkoutSlot(
   id: number,
-  fields: Partial<Pick<WorkoutSlot, 'custom_sets' | 'custom_reps' | 'notes'>>
+  fields: Partial<Pick<WorkoutSlot, 'custom_sets' | 'custom_reps' | 'notes'>>,
 ): Promise<void> {
   const userId = await getAuthUserId()
   // Column allowlist: never pass arbitrary client objects through to Postgres.
@@ -301,26 +369,40 @@ export async function updateWorkoutSlot(
   if ('custom_reps' in fields) patch.custom_reps = fields.custom_reps ?? null
   if ('notes' in fields) patch.notes = fields.notes ?? ''
 
-  const { data, error } = await supabase
-    .from('workout_plans')
-    .update(patch)
-    .eq('id', id)
-    .eq('user_id', userId)
-    .select('id')
-  if (error) throw error
-  if ((data?.length ?? 0) === 0) throw new Error('Workout slot was not found or could not be updated.')
+  const data = await runDb<Array<{ id: number }>>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .update(patch)
+        .eq('id', id)
+        .eq('user_id', userId)
+        .select('id')
+      return { data: (data as Array<{ id: number }> | null) ?? [], error }
+    },
+    { fallback: 'Could not update the exercise. Please try again.' },
+  )
+  if ((data?.length ?? 0) === 0) {
+    throw appError('not-found', 'Workout slot was not found or could not be updated.')
+  }
 }
 
 export async function removeWorkoutSlot(id: number): Promise<void> {
   const userId = await getAuthUserId()
-  const { data, error } = await supabase
-    .from('workout_plans')
-    .delete()
-    .eq('id', id)
-    .eq('user_id', userId)
-    .select('id')
-  if (error) throw error
-  if ((data?.length ?? 0) === 0) throw new Error('Workout slot was not found or could not be deleted.')
+  const data = await runDb<Array<{ id: number }>>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', userId)
+        .select('id')
+      return { data: (data as Array<{ id: number }> | null) ?? [], error }
+    },
+    { fallback: 'Could not remove the exercise. Please try again.' },
+  )
+  if ((data?.length ?? 0) === 0) {
+    throw appError('not-found', 'Workout slot was not found or could not be deleted.')
+  }
 }
 
 // ─── Activity range (heatmap) ────────────────────────────────────────────────
@@ -347,35 +429,74 @@ interface ActivityRow {
   completed: boolean
 }
 
+// Activity is derived from workout slots + day completions, so a short-lived
+// cache keyed by the visible range lets tab switches render the overview
+// instantly without refetching. Any plan mutation clears it.
+const ACTIVITY_CACHE_FRESH_MS = 60_000
+const activityCache = new Map<string, { data: DailyActivity[]; loadedAt: number }>()
+let activityGeneration = 0
+
+function activityKey(startISO: string, endISO: string): string {
+  return `${startISO}|${endISO}`
+}
+
+export function clearActivityCache(): void {
+  activityGeneration += 1
+  activityCache.clear()
+}
+
+export function getCachedActivityRange(startISO: string, endISO: string): DailyActivity[] | null {
+  const key = activityKey(startISO, endISO)
+  const hit = activityCache.get(key)
+  if (!hit) return null
+  if (Date.now() - hit.loadedAt >= ACTIVITY_CACHE_FRESH_MS) {
+    activityCache.delete(key)
+    return null
+  }
+  return hit.data
+}
+
 /**
  * Loads activity for an explicit visible date range (inclusive, ISO dates).
  * Both bounds are applied server-side so rows grow with the window, not with
  * all history.
  */
 export async function loadActivityRange(startISO: string, endISO: string): Promise<DailyActivity[]> {
+  const key = activityKey(startISO, endISO)
+  const cached = getCachedActivityRange(startISO, endISO)
+  if (cached) return cached
+  const generation = activityGeneration
   const userId = await getAuthUserId()
 
-  const [planResult, dayResult] = await Promise.all([
-    supabase
-      .from('workout_plans')
-      .select('week_start, weekday, completed')
-      .eq('user_id', userId)
-      .gte('week_start', startISO)
-      .lte('week_start', endISO),
-    supabase
-      .from('workout_day_completions')
-      .select('week_start, weekday, completed')
-      .eq('user_id', userId)
-      .gte('week_start', startISO)
-      .lte('week_start', endISO),
+  const [planRows, dayRows] = await Promise.all([
+    runDb<ActivityRow[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .select('week_start, weekday, completed')
+          .eq('user_id', userId)
+          .gte('week_start', startISO)
+          .lte('week_start', endISO)
+        return { data: (data as ActivityRow[] | null) ?? [], error }
+      },
+      { fallback: 'Could not load activity. Please try again.' },
+    ),
+    runDb<ActivityRow[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_day_completions')
+          .select('week_start, weekday, completed')
+          .eq('user_id', userId)
+          .gte('week_start', startISO)
+          .lte('week_start', endISO)
+        return { data: (data as ActivityRow[] | null) ?? [], error }
+      },
+      { fallback: 'Could not load activity. Please try again.' },
+    ),
   ])
-
-  if (planResult.error) throw planResult.error
-  if (dayResult.error) throw dayResult.error
 
   const activityMap = new Map<string, { scheduled: number; completed: number; dayDone: boolean }>()
 
-  const planRows: ActivityRow[] = planResult.data ?? []
   for (const row of planRows) {
     const date = weekdayDate(row.week_start, row.weekday)
     if (date < startISO || date > endISO) continue
@@ -387,7 +508,6 @@ export async function loadActivityRange(startISO: string, endISO: string): Promi
     })
   }
 
-  const dayRows: ActivityRow[] = dayResult.data ?? []
   for (const row of dayRows) {
     const date = weekdayDate(row.week_start, row.weekday)
     if (date < startISO || date > endISO) continue
@@ -395,10 +515,14 @@ export async function loadActivityRange(startISO: string, endISO: string): Promi
     activityMap.set(date, { ...existing, dayDone: row.completed })
   }
 
-  return Array.from(activityMap.entries()).map(([date, v]) => ({
+  const result = Array.from(activityMap.entries()).map(([date, v]) => ({
     date,
     exerciseCount:  v.scheduled,
     completedCount: v.completed,
     dayFullyDone:   v.dayDone,
   }))
+  if (activityGeneration === generation) {
+    activityCache.set(key, { data: result, loadedAt: Date.now() })
+  }
+  return result
 }

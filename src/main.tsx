@@ -3,14 +3,47 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import App from './App'
+import { getStoredSessionUser } from './lib/auth'
+import { prefetchInitialData } from './lib/prefetch'
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Root element not found')
 
-createRoot(root).render(
-  <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
-  </StrictMode>,
-)
+function mount() {
+  createRoot(root!).render(
+    <StrictMode>
+      <BrowserRouter>
+        <App />
+      </BrowserRouter>
+    </StrictMode>,
+  )
+}
+
+// With a persisted session, kick off the planner's data before the first
+// render so the initial commit has real content instead of a loading shell.
+// Never block the UI for long: if the network is slow, mount after a short
+// budget and let the hooks show their loading state as usual.
+// Wait for the self-hosted variable fonts used on first paint (and the
+// initial data prefetch) under a short budget. Rendering once the fonts are
+// decoded avoids a second full-page layout/relayout when they swap in.
+const fontsReady = () => {
+  const fonts = typeof document !== 'undefined' ? document.fonts : undefined
+  if (!fonts) return Promise.resolve()
+  return Promise.all([
+    fonts.load('400 16px "DM Sans"'),
+    fonts.load('700 16px "DM Sans"'),
+    fonts.load('600 16px "Oswald"'),
+    fonts.load('400 16px "DM Mono"'),
+    fonts.load('500 16px "DM Mono"'),
+  ]).then(() => fonts.ready).then(() => undefined)
+}
+// Kick off the initial data requests in parallel with the first render; they
+// populate the hooks' module caches and de-duplicate with the hooks' own
+// requests. Wait only briefly for them (enough for a fast connection to fill
+// the caches before first paint) so slow networks still render immediately.
+const prefetch = getStoredSessionUser() ? prefetchInitialData() : Promise.resolve()
+const timeout = new Promise<void>(resolve => { setTimeout(resolve, 120) })
+void Promise.race([
+  Promise.all([fontsReady().catch(() => undefined), prefetch]),
+  timeout,
+]).then(mount, mount)

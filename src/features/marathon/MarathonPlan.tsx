@@ -198,7 +198,7 @@ function MarathonPlanView({ plan }: { plan: MarathonPlanDefinition }) {
                 <div style={{ height: '100%', width: `${weekPct}%`, background: 'var(--green)', borderRadius: 999, transition: 'width 0.3s' }} />
               </div>
               <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', flexShrink: 0 }}>
-                {weekDone}/{weekSessions.length} sessions {weekPct === 100 ? '✓' : ''}
+                {weekDone}/{weekSessions.length} sessions {weekPct === 100 && <span className="check-mark" aria-hidden="true" />}
               </span>
             </div>
 

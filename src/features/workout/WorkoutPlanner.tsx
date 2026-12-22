@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import WorkoutCalendar from '../overview/WorkoutCalendar'
 import WeekPlanTab from './WeekPlanTab'
@@ -38,7 +38,10 @@ export default function WorkoutPlanner() {
   const todayDate = parseISO(todayISO)
   const todayWeekStart = localISO(mondayOf(todayDate))
   const todayWeekday = WEEKDAYS[weekdayIndex(todayDate)]
-  const today = { weekStart: todayWeekStart, weekday: todayWeekday }
+  const today = useMemo(
+    () => ({ weekStart: todayWeekStart, weekday: todayWeekday }),
+    [todayWeekStart, todayWeekday],
+  )
 
   const rawWeek = searchParams.get('week')
   const weekStart = rawWeek && isValidISODate(rawWeek)
@@ -68,6 +71,7 @@ export default function WorkoutPlanner() {
   }, [patchParams])
 
   const [detailEditItem, setDetailEditItem] = useState<ExerciseLibraryItem | null>(null)
+
 
   const openExercise = useCallback((ex: ExerciseLibraryItem) => {
     setDetailEditItem(null)
@@ -122,7 +126,8 @@ export default function WorkoutPlanner() {
   }, [update])
 
   const handlePlanExercise = async (ex: ExerciseLibraryItem) => {
-    await addSlot({ weekStart: todayWeekStart, weekday: todayWeekday, exerciseId: ex.id })
+    const added = await addSlot({ weekStart: todayWeekStart, weekday: todayWeekday, exerciseId: ex.id })
+    if (!added) throw new Error('Another change is still saving. Please try again.')
     patchParams(p => {
       p.set('week', todayWeekStart)
       p.set('tab', 'plan')
@@ -130,10 +135,10 @@ export default function WorkoutPlanner() {
     })
   }
 
-  const retryWeek = () => {
+  const retryWeek = useCallback(() => {
     if (planError) void refetchPlan()
     if (libError) void refetchLib()
-  }
+  }, [planError, libError, refetchPlan, refetchLib])
 
   const onTabKeyDown = (e: React.KeyboardEvent, current: Tab) => {
     const idx = TABS.findIndex(([id]) => id === current)
@@ -195,7 +200,7 @@ export default function WorkoutPlanner() {
           <div
             role="tablist"
             aria-label="Workout planner sections"
-            style={{ display: 'flex', gap: 6, marginBottom: 18, overflowX: 'auto' }}
+            className="wp-tabs"
           >
             {TABS.map(([t, label]) => (
               <button
@@ -208,7 +213,7 @@ export default function WorkoutPlanner() {
                 tabIndex={tab === t ? 0 : -1}
                 onClick={() => setTab(t)}
                 onKeyDown={e => onTabKeyDown(e, t)}
-                style={{ flex: 1, minHeight: 44, padding: '12px 8px', borderRadius: 999, fontSize: 13, fontWeight: 700, cursor: 'pointer', border: 'none', fontFamily: 'inherit', transition: 'background 0.2s, color 0.2s', whiteSpace: 'nowrap', background: tab === t ? 'var(--green)' : 'var(--surface)', color: tab === t ? 'var(--on-accent)' : 'var(--text-secondary)' }}
+                className={tab === t ? 'wp-tab wp-tab--active' : 'wp-tab'}
               >
                 {label}
               </button>
@@ -225,25 +230,27 @@ export default function WorkoutPlanner() {
 
             {/* ── Week Plan ── */}
             {tab === 'plan' && (
-              <WeekPlanTab
-                weekStart={weekStart}
-                onWeekStartChange={setWeekStart}
-                today={today as { weekStart: string; weekday: Weekday }}
-                slots={slots}
-                dayCompletions={dayCompletions}
-                exercises={exercises}
-                loading={planLoading || libLoading}
-                error={planError ?? libError}
-                saving={planSaving}
-                onRetry={retryWeek}
-                onAddSlot={addSlot}
-                onToggleCompleted={toggleCompleted}
-                onMarkDayDone={markDayDone}
-                onRemoveSlot={removeSlot}
-                onCopySlots={copySlots}
-                onClearDay={clearDay}
-                onOpenExercise={openExercise}
-              />
+              <div>
+                <WeekPlanTab
+                  weekStart={weekStart}
+                  onWeekStartChange={setWeekStart}
+                  today={today as { weekStart: string; weekday: Weekday }}
+                  slots={slots}
+                  dayCompletions={dayCompletions}
+                  exercises={exercises}
+                  loading={planLoading || libLoading}
+                  error={planError ?? libError}
+                  saving={planSaving}
+                  onRetry={retryWeek}
+                  onAddSlot={addSlot}
+                  onToggleCompleted={toggleCompleted}
+                  onMarkDayDone={markDayDone}
+                  onRemoveSlot={removeSlot}
+                  onCopySlots={copySlots}
+                  onClearDay={clearDay}
+                  onOpenExercise={openExercise}
+                />
+              </div>
             )}
 
             {/* ── Exercise Library ── */}

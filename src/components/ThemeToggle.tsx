@@ -28,7 +28,7 @@ export default function ThemeToggle({ theme, onToggle }: ThemeToggleProps) {
         flexShrink:   0,
       }}
     >
-      <span aria-hidden="true">{theme === 'dark' ? '☀️' : '🌙'}</span>
+      <span aria-hidden="true" className="emoji">{theme === 'dark' ? '☀️' : '🌙'}</span>
     </button>
   )
 }

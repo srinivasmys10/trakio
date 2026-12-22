@@ -2,6 +2,7 @@ import { supabase, supabaseUrl } from './supabase'
 import { getAuthUserId } from './auth'
 import { isBucketAudioUrl, rowToExercise } from './mappers'
 import { appError } from './errors'
+import { runDb } from './db'
 import type { ExerciseLibraryItem, NewExerciseLibraryItem } from '../types'
 import type { ExerciseLibraryRow } from '../types/database'
 
@@ -9,8 +10,18 @@ import type { ExerciseLibraryRow } from '../types/database'
 
 let _cache: ExerciseLibraryItem[] | null = null
 let _inflight: Promise<ExerciseLibraryItem[]> | null = null
+let _generation = 0
 
-export function clearExerciseCache(): void { _cache = null; _inflight = null }
+export function clearExerciseCache(): void {
+  // Bump so an older in-flight load cannot repopulate the cleared cache or
+  // clobber the request started after this clear.
+  _generation += 1
+  _cache = null
+  _inflight = null
+}
+
+/** Synchronous read of the already-loaded library (null when not loaded). */
+export function getCachedExerciseLibrary(): ExerciseLibraryItem[] | null { return _cache }
 
 // ─── Read (paginated) ─────────────────────────────────────────────────────────
 
@@ -21,30 +32,35 @@ export async function loadExerciseLibrary(limit = LIBRARY_PAGE_SIZE, offset = 0)
   if (offset === 0 && _inflight) return _inflight
 
   const load = async () => {
-    const { data, error } = await supabase
-      .from('exercise_library')
-      .select('*')
-      .order('exercise_type')
-      .order('sort_order')
-      .range(offset, offset + limit - 1)
-
-    if (error) throw error
-    const rows: ExerciseLibraryRow[] = data ?? []
-    return rows.map(rowToExercise)
+    const rows = await runDb<ExerciseLibraryRow[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('exercise_library')
+          .select('*')
+          .order('exercise_type')
+          .order('sort_order')
+          .range(offset, offset + limit - 1)
+        return { data: (data as ExerciseLibraryRow[] | null) ?? [], error }
+      },
+      { fallback: 'Could not load the exercise library. Please try again.' },
+    )
+    return (rows ?? []).map(rowToExercise)
   }
 
   if (offset > 0) return load()
 
-  _inflight = load().then((items) => {
-    _cache = items
-    _inflight = null
+  const generation = _generation
+  const request: Promise<ExerciseLibraryItem[]> = load().then((items) => {
+    if (_generation === generation) _cache = items
+    if (_inflight === request) _inflight = null
     return items
   }).catch((e) => {
-    _inflight = null
+    if (_inflight === request) _inflight = null
     throw e
   })
+  _inflight = request
 
-  return _inflight
+  return request
 }
 
 // ─── Audio upload to Supabase Storage ─────────────────────────────────────────
@@ -76,11 +92,18 @@ export async function uploadAudio(blob: Blob): Promise<string> {
   const userId = await getAuthUserId()
   const path = `${userId}/${crypto.randomUUID()}.${audioExtension(blob)}`
 
-  const { error } = await supabase.storage
-    .from('exercise-audio')
-    .upload(path, blob, { contentType: baseType || 'audio/webm', upsert: false })
-
-  if (error) throw new Error('Could not upload the audio recording. Please try again.')
+  await runDb<null>(
+    async () => {
+      const { data, error } = await supabase.storage
+        .from('exercise-audio')
+        .upload(path, blob, { contentType: baseType || 'audio/webm', upsert: false })
+      return { data: data as null, error }
+    },
+    {
+      fallback: 'Could not upload the audio recording. Please try again.',
+      idempotent: false,
+    },
+  )
 
   const { data } = supabase.storage.from('exercise-audio').getPublicUrl(path)
   return data.publicUrl
@@ -94,8 +117,13 @@ export async function deleteAudio(url: string): Promise<void> {
   if (parts.length < 2) return
   const path = decodeURIComponent(parts[1].split('?')[0])
   if (!path.startsWith(`${userId}/`)) return
-  const { error } = await supabase.storage.from('exercise-audio').remove([path])
-  if (error) throw error
+  await runDb<null>(
+    async () => {
+      const { data, error } = await supabase.storage.from('exercise-audio').remove([path])
+      return { data: data as null, error }
+    },
+    { fallback: 'Could not delete the audio recording. Please try again.' },
+  )
 }
 
 // ─── Column allowlist ────────────────────────────────────────────────────────
@@ -119,49 +147,66 @@ function toWritableFields(item: Partial<NewExerciseLibraryItem>): Record<string,
 
 export async function addExercise(item: NewExerciseLibraryItem): Promise<ExerciseLibraryItem> {
   const userId = await getAuthUserId()
-  const { data, error } = await supabase
-    .from('exercise_library')
-    .insert({ ...toWritableFields(item), created_by: userId })
-    .select('*')
-    .single()
-
-  if (error) throw new Error('Could not save the exercise. Please try again.')
+  const data = await runDb<ExerciseLibraryRow>(
+    async () => {
+      const { data, error } = await supabase
+        .from('exercise_library')
+        .insert({ ...toWritableFields(item), created_by: userId })
+        .select('*')
+        .single()
+      return { data: data as ExerciseLibraryRow | null, error }
+    },
+    { fallback: 'Could not save the exercise. Please try again.', idempotent: false },
+  )
+  if (!data) throw appError('data', 'Could not save the exercise. Please try again.')
   clearExerciseCache()
-  return rowToExercise(data as ExerciseLibraryRow)
+  return rowToExercise(data)
 }
 
 // ─── Update ───────────────────────────────────────────────────────────────────
 
 export async function updateExercise(
   id: number,
-  fields: Partial<NewExerciseLibraryItem>
+  fields: Partial<NewExerciseLibraryItem>,
 ): Promise<ExerciseLibraryItem> {
   const userId = await getAuthUserId()
-  const { data, error } = await supabase
-    .from('exercise_library')
-    .update(toWritableFields(fields))
-    .eq('id', id)
-    .eq('created_by', userId)
-    .select('*')
-    .single()
-
-  if (error) throw new Error('Could not update the exercise. You can only edit exercises you created.')
+  const data = await runDb<ExerciseLibraryRow>(
+    async () => {
+      const { data, error } = await supabase
+        .from('exercise_library')
+        .update(toWritableFields(fields))
+        .eq('id', id)
+        .eq('created_by', userId)
+        .select('*')
+        .single()
+      return { data: data as ExerciseLibraryRow | null, error }
+    },
+    { fallback: 'Could not update the exercise. You can only edit exercises you created.' },
+  )
+  if (!data) throw appError('data', 'Could not update the exercise. You can only edit exercises you created.')
   clearExerciseCache()
-  return rowToExercise(data as ExerciseLibraryRow)
+  return rowToExercise(data)
 }
 
 // ─── Delete ───────────────────────────────────────────────────────────────────
 
 export async function deleteExercise(id: number, audioUrl?: string | null): Promise<void> {
   const userId = await getAuthUserId()
-  const { data, error } = await supabase
-    .from('exercise_library')
-    .delete()
-    .eq('id', id)
-    .eq('created_by', userId)
-    .select('id')
-  if (error) throw new Error('Could not delete the exercise. You can only delete exercises you created.')
-  if ((data?.length ?? 0) === 0) throw appError('forbidden', 'You can only delete exercises you created.')
+  const data = await runDb<Array<{ id: number }>>(
+    async () => {
+      const { data, error } = await supabase
+        .from('exercise_library')
+        .delete()
+        .eq('id', id)
+        .eq('created_by', userId)
+        .select('id')
+      return { data: (data as Array<{ id: number }> | null) ?? [], error }
+    },
+    { fallback: 'Could not delete the exercise. You can only delete exercises you created.' },
+  )
+  if ((data?.length ?? 0) === 0) {
+    throw appError('forbidden', 'You can only delete exercises you created.')
+  }
 
   if (audioUrl) {
     try { await deleteAudio(audioUrl) } catch { /* best-effort cleanup; row is already gone */ }

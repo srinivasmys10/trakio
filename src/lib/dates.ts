@@ -79,8 +79,8 @@ export function weekdayToDate(weekStart: string, weekday: string): string {
 
 /** Day of month + short month, e.g. "14 Sep". */
 export function formatDayMonth(iso: string): string {
-  const d = parseISO(iso)
-  return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`
+  const [, m, d] = iso.split('-')
+  return `${Number(d)} ${MONTHS_SHORT[Number(m) - 1]}`
 }
 
 /** Long date, e.g. "Sun 4 Apr 2027". */
@@ -92,8 +92,8 @@ export function formatDateFull(iso: string): string {
 
 /** Short date with year, e.g. "14 Sep 2026". */
 export function formatDateMedium(iso: string): string {
-  const d = parseISO(iso)
-  return `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`
+  const [y, m, d] = iso.split('-')
+  return `${Number(d)} ${MONTHS_SHORT[Number(m) - 1]} ${y}`
 }
 
 /** Whole days from today to `iso` (negative when in the past). */

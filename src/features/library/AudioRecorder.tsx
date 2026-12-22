@@ -192,7 +192,7 @@ export default function AudioRecorder({ existingUrl, onRecorded, onClear }: Audi
         <div style={{ marginBottom: 8 }}>
           <audio src={safeExistingUrl} controls style={{ width: '100%', height: 36 }} />
           <button type="button" onClick={clearRecording} style={{ ...btnBase, marginTop: 6, background: 'color-mix(in srgb, var(--red) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', color: 'var(--red)' }}>
-            <span aria-hidden="true">🗑</span> Remove recording
+            <span aria-hidden="true" className="emoji">🗑</span> Remove recording
           </button>
         </div>
       )}
@@ -202,7 +202,7 @@ export default function AudioRecorder({ existingUrl, onRecorded, onClear }: Audi
         <div style={{ marginBottom: 8 }}>
           <audio src={blobUrl} controls style={{ width: '100%', height: 36 }} />
           <button type="button" onClick={clearRecording} style={{ ...btnBase, marginTop: 6, background: 'color-mix(in srgb, var(--red) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', color: 'var(--red)' }}>
-            <span aria-hidden="true">🗑</span> Re-record
+            <span aria-hidden="true" className="emoji">🗑</span> Re-record
           </button>
         </div>
       )}
@@ -227,7 +227,7 @@ export default function AudioRecorder({ existingUrl, onRecorded, onClear }: Audi
               Recording {fmt(elapsed)}
             </span>
             <button type="button" onClick={stopRecording} style={{ ...btnBase, marginLeft: 'auto', background: 'var(--red)', color: '#fff', minHeight: 44, padding: '7px 14px' }}>
-              <span aria-hidden="true">■</span> Stop
+              <span aria-hidden="true" className="emoji">■</span> Stop
             </button>
           </div>
           <canvas ref={canvasRef} aria-hidden="true" width={260} height={36} style={{ width: '100%', height: 36, display: 'block', borderRadius: 18, background: 'color-mix(in srgb, var(--green) 8%, transparent)' }} />
@@ -236,7 +236,7 @@ export default function AudioRecorder({ existingUrl, onRecorded, onClear }: Audi
 
       {state === 'error' && (
         <div role="alert" style={{ fontSize: 12, color: 'var(--red)' }}>
-          <div style={{ marginBottom: 8 }}><span aria-hidden="true">⚠</span> {errMsg}</div>
+          <div style={{ marginBottom: 8 }}><span aria-hidden="true" className="emoji">⚠</span> {errMsg}</div>
           <button
             type="button"
             onClick={() => { setState('idle'); setErrMsg('') }}

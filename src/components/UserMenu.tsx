@@ -159,7 +159,7 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
               borderRadius: 5, padding: '2px 8px',
               fontSize: 10, color: 'var(--text-muted)', fontWeight: 600,
             }}>
-              <span aria-hidden="true">{providerIcon}</span> {user.provider === 'google' ? 'Google' : 'Email'} account
+              <span aria-hidden="true" className="emoji">{providerIcon}</span> {user.provider === 'google' ? 'Google' : 'Email'} account
             </div>
           </div>
 

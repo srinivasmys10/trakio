@@ -379,7 +379,7 @@ export default function AuthGate() {
                 gap: 8,
                 alignItems: 'flex-start',
               }}>
-                <span aria-hidden="true">✓</span>
+                <span aria-hidden="true"><span className="check-mark" /></span>
                 {successMsg}
               </div>
             )}

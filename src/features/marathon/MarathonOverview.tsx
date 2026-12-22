@@ -52,7 +52,7 @@ export default function MarathonOverview({ weeks, completed, todayISO, onSelectW
                     }}
                   >
                     <div aria-hidden="true" style={{ fontSize: 12, fontWeight: 800, color: isCurrent || allDone ? 'var(--on-accent)' : 'var(--text-primary)' }}>
-                      {allDone ? '✓' : `W${week.weekNum}`}
+                      {allDone ? <span className="check-mark" aria-hidden="true" /> : `W${week.weekNum}`}
                     </div>
                     <div aria-hidden="true" style={{ fontSize: 9, color: isCurrent || allDone ? 'color-mix(in srgb, var(--on-accent) 75%, transparent)' : 'var(--text-muted)', marginTop: 2 }}>
                       {week.weeklyKm} km

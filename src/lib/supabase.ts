@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { fetchWithTimeout, DEFAULT_REQUEST_TIMEOUT_MS } from './http'
 
 export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string
@@ -8,6 +9,11 @@ if (!supabaseUrl || !supabaseKey) {
 }
 
 export const supabase = createClient(supabaseUrl, supabaseKey, {
+  // Abort stalled requests instead of hanging the UI forever; data-layer
+  // retries then run with backoff on timeout/network failures.
+  global: {
+    fetch: (input, init) => fetchWithTimeout(input, init, DEFAULT_REQUEST_TIMEOUT_MS),
+  },
   auth: {
     // PKCE binds the OAuth callback to a verifier in this browser, preventing
     // login CSRF / session fixation via crafted token fragments.

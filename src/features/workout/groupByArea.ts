@@ -10,6 +10,8 @@ const AREA_ORDER = [
   'core', 'abs', 'obliques', 'lower back', 'glutes', 'quads', 'hamstrings', 'calves', 'hip flexors',
 ]
 
+const AREA_RANK = new Map<string, number>(AREA_ORDER.map((area, i) => [area, i]))
+
 export const areaKey = (ex: ExerciseLibraryItem): string => (ex.impact_areas[0] ?? '').trim().toLowerCase()
 
 export const areaLabel = (k: string): string =>
@@ -25,12 +27,13 @@ export function groupByArea<T>(items: T[], get: (t: T) => ExerciseLibraryItem): 
   const map = new Map<string, T[]>()
   for (const it of items) {
     const k = areaKey(get(it))
-    map.set(k, [...(map.get(k) ?? []), it])
+    const group = map.get(k)
+    // Push in place: spreading the previous array on every item made this
+    // quadratic for areas with many exercises.
+    if (group) group.push(it)
+    else map.set(k, [it])
   }
-  const rank = (k: string) => {
-    const i = AREA_ORDER.indexOf(k)
-    return i === -1 ? AREA_ORDER.length : i
-  }
+  const rank = (k: string) => AREA_RANK.get(k) ?? AREA_ORDER.length
   return [...map.entries()]
     .sort(([a], [b]) => {
       if (!a) return 1

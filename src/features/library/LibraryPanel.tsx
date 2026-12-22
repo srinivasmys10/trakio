@@ -1,18 +1,13 @@
-import { useId, useState } from 'react'
+import { memo, useCallback, useId, useMemo, useState } from 'react'
 import ExerciseForm from './ExerciseForm'
 import Card from '../../components/Card'
+import VirtualList from '../../components/VirtualList'
 import AreaHeader from '../workout/AreaHeader'
 import { groupByArea } from '../workout/groupByArea'
 import {
   EXERCISE_TYPES, EXERCISE_TYPE_LABELS, exerciseTypeInfo,
   type ExerciseLibraryItem, type NewExerciseLibraryItem, type ExerciseType,
 } from '../../types'
-
-const inputStyle: React.CSSProperties = {
-  background: 'var(--bg-input)', border: '1px solid var(--border-input)',
-  borderRadius: 16, color: 'var(--text-primary)', fontSize: 16,
-  padding: '11px 14px', fontFamily: 'inherit', width: '100%', boxSizing: 'border-box',
-}
 
 interface LibraryPanelProps {
   exercises:     ExerciseLibraryItem[]
@@ -24,7 +19,70 @@ interface LibraryPanelProps {
   onRemove:      (id: number, audioUrl?: string | null) => Promise<void>
 }
 
-export default function LibraryPanel({
+type LibRow =
+  | { kind: 'header'; key: string; label: string; count: number }
+  | { kind: 'exercise'; key: string; ex: ExerciseLibraryItem }
+
+const HEADER_HEIGHT = 42
+const EXERCISE_HEIGHT = 72
+const libRowHeight = (row: LibRow) => (row.kind === 'header' ? HEADER_HEIGHT : EXERCISE_HEIGHT)
+
+interface ExerciseRowProps {
+  ex:        ExerciseLibraryItem
+  canManage: boolean
+  onOpen:    (ex: ExerciseLibraryItem) => void
+  onEdit:    (ex: ExerciseLibraryItem) => void
+  onDelete:  (ex: ExerciseLibraryItem) => void
+}
+
+const ExerciseRow = memo(function ExerciseRow({
+  ex, canManage, onOpen, onEdit, onDelete,
+}: ExerciseRowProps) {
+  const info = exerciseTypeInfo(ex.exercise_type)
+  return (
+    <div className="lib-row-wrap">
+      <div className="lib-row-card">
+        <button
+          type="button"
+          onClick={() => onOpen(ex)}
+          aria-label={`Open ${ex.name}`}
+          className="lib-row-main"
+        >
+          <span aria-hidden="true" className="lib-row-icon">{info.icon}</span>
+          <span className="lib-row-text">
+            <span className="lib-row-name">{ex.name}</span>
+            <span className="lib-row-meta">
+              <span className="lib-row-type" style={{ color: info.color }}>{info.label}</span>
+              <span className="lib-row-sets">{ex.default_sets} sets · {ex.default_reps}</span>
+              {ex.audio_url && <span className="lib-row-audio"><span aria-hidden="true" className="emoji">🎙</span> audio</span>}
+            </span>
+          </span>
+        </button>
+        <div className="lib-row-actions">
+          {canManage && (
+            <>
+              <button
+                type="button"
+                onClick={() => onEdit(ex)}
+                aria-label={`Edit ${ex.name}`}
+                className="lib-icon-btn lib-edit-btn"
+              >✏</button>
+              <button
+                type="button"
+                onClick={() => onDelete(ex)}
+                aria-label={`Delete ${ex.name}`}
+                className="lib-icon-btn lib-delete-btn"
+              >🗑</button>
+            </>
+          )}
+          <span aria-hidden="true" className="lib-row-chevron">›</span>
+        </div>
+      </div>
+    </div>
+  )
+})
+
+function LibraryPanel({
   exercises, saving, currentUserId, onOpen, onAdd, onUpdate, onRemove,
 }: LibraryPanelProps) {
   const [showForm,   setShowForm]   = useState(false)
@@ -34,71 +92,63 @@ export default function LibraryPanel({
   const [actionErr,  setActionErr]  = useState('')
   const searchId = useId()
 
-  const visible = exercises.filter(ex => {
-    const q = searchQ.trim().toLowerCase()
-    const typeOk   = filterType === 'all' || ex.exercise_type === filterType
-    const searchOk = !q || ex.name.toLowerCase().includes(q) || ex.impact_areas.some(a => a.toLowerCase().includes(q))
-    return typeOk && searchOk
-  })
+  // Precompute one lower-cased search string per exercise so each keystroke
+  // only does a single includes() per row (no per-row allocation or Map lookup).
+  const searchText = useMemo(
+    () => exercises.map(ex => `${ex.name}\n${ex.impact_areas.join('\n')}`.toLowerCase()),
+    [exercises],
+  )
 
-  const renderEx = (ex: ExerciseLibraryItem) => {
-    const info = exerciseTypeInfo(ex.exercise_type)
-    const canManage = !!currentUserId && ex.created_by === currentUserId
-    return (
-      <div
-        key={ex.id}
-        style={{ background: 'var(--surface)', borderRadius: 22, marginBottom: 8, overflow: 'hidden', display: 'flex', alignItems: 'center', gap: 4, padding: '4px 8px 4px 0' }}
-      >
-        <button
-          type="button"
-          onClick={() => onOpen(ex)}
-          aria-label={`Open ${ex.name}`}
-          style={{
-            flex: 1, minWidth: 0, minHeight: 56, padding: '10px 12px', display: 'flex', alignItems: 'center',
-            gap: 10, background: 'none', border: 'none', textAlign: 'left', cursor: 'pointer', color: 'inherit',
-            fontFamily: 'inherit',
-          }}
-        >
-          <span aria-hidden="true" style={{ fontSize: 16, flexShrink: 0 }}>{info.icon}</span>
-          <span style={{ flex: 1, minWidth: 0 }}>
-            <span style={{ display: 'block', fontSize: 13, fontWeight: 700, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ex.name}</span>
-            <span style={{ display: 'flex', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 10, fontWeight: 700, color: info.color, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{info.label}</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{ex.default_sets} sets · {ex.default_reps}</span>
-              {ex.audio_url && <span style={{ fontSize: 10, color: 'var(--amber)' }}><span aria-hidden="true">🎙</span> audio</span>}
-            </span>
-          </span>
-        </button>
-        <div style={{ display: 'flex', gap: 4, flexShrink: 0, alignItems: 'center' }}>
-          {canManage && (
-            <>
-              <button
-                type="button"
-                onClick={() => { setEditItem(ex); setShowForm(false); setActionErr('') }}
-                aria-label={`Edit ${ex.name}`}
-                style={{ width: 44, height: 44, background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 999, color: 'var(--blue)', fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-              >✏</button>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!window.confirm(`Delete "${ex.name}"? This removes it from all workout plans.`)) return
-                  setActionErr('')
-                  try { await onRemove(ex.id, ex.audio_url) }
-                  catch (e: unknown) { setActionErr(e instanceof Error ? e.message : 'Could not delete exercise') }
-                }}
-                aria-label={`Delete ${ex.name}`}
-                style={{ width: 44, height: 44, background: 'color-mix(in srgb, var(--red) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', borderRadius: 999, color: 'var(--red)', fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-              >🗑</button>
-            </>
-          )}
-          <span aria-hidden="true" style={{ color: 'var(--text-muted)', fontSize: 14, width: 16, textAlign: 'center' }}>›</span>
+  const visible = useMemo(() => {
+    const q = searchQ.trim().toLowerCase()
+    if (filterType === 'all' && !q) return exercises
+    return exercises.filter((ex, i) => {
+      if (filterType !== 'all' && ex.exercise_type !== filterType) return false
+      return !q || searchText[i].includes(q)
+    })
+  }, [exercises, filterType, searchQ, searchText])
+
+  const rows = useMemo<LibRow[]>(() => {
+    const out: LibRow[] = []
+    for (const group of groupByArea(visible, ex => ex)) {
+      out.push({ kind: 'header', key: `h:${group.key || 'untagged'}`, label: group.label, count: group.items.length })
+      for (const ex of group.items) out.push({ kind: 'exercise', key: `e:${ex.id}`, ex })
+    }
+    return out
+  }, [visible])
+
+  const handleEdit = useCallback((ex: ExerciseLibraryItem) => {
+    setEditItem(ex); setShowForm(false); setActionErr('')
+  }, [])
+
+  const handleDelete = useCallback(async (ex: ExerciseLibraryItem) => {
+    if (!window.confirm(`Delete "${ex.name}"? This removes it from all workout plans.`)) return
+    setActionErr('')
+    try { await onRemove(ex.id, ex.audio_url) }
+    catch (e: unknown) { setActionErr(e instanceof Error ? e.message : 'Could not delete exercise') }
+  }, [onRemove])
+
+  const renderRow = useCallback((row: LibRow) => {
+    if (row.kind === 'header') {
+      return (
+        <div className="lib-group-header">
+          <AreaHeader label={row.label} count={row.count} style={{ margin: 0, width: '100%' }} />
         </div>
-      </div>
+      )
+    }
+    return (
+      <ExerciseRow
+        ex={row.ex}
+        canManage={!!currentUserId && row.ex.created_by === currentUserId}
+        onOpen={onOpen}
+        onEdit={handleEdit}
+        onDelete={handleDelete}
+      />
     )
-  }
+  }, [currentUserId, onOpen, handleEdit, handleDelete])
 
   return (
-    <div style={{ maxWidth: 680, margin: '0 auto' }}>
+    <div className="lib-panel">
       {/* Search */}
       <label htmlFor={searchId} className="sr-only">Search exercises</label>
       <input
@@ -108,16 +158,16 @@ export default function LibraryPanel({
         onChange={e => setSearchQ(e.target.value)}
         placeholder="Search exercises or muscle groups…"
         autoComplete="off"
-        style={{ ...inputStyle, marginBottom: 10 }}
+        className="lib-search"
       />
 
       {/* Type filter + Add */}
-      <div role="group" aria-label="Filter by exercise type" style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
+      <div role="group" aria-label="Filter by exercise type" className="lib-filter-bar">
         <button
           type="button"
           aria-pressed={filterType === 'all'}
           onClick={() => setFilterType('all')}
-          style={{ minHeight: 44, padding: '6px 12px', borderRadius: 999, fontSize: 11, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: `1.5px solid ${filterType === 'all' ? 'var(--text-secondary)' : 'var(--border)'}`, background: filterType === 'all' ? 'color-mix(in srgb, var(--text-secondary) 12%, transparent)' : 'var(--surface)', color: filterType === 'all' ? 'var(--text-secondary)' : 'var(--text-muted)' }}
+          className="lib-filter-btn lib-filter-all"
         >All</button>
         {EXERCISE_TYPES.map(et => {
           const info   = EXERCISE_TYPE_LABELS[et]
@@ -130,16 +180,17 @@ export default function LibraryPanel({
               aria-label={`Filter by ${info.label}`}
               title={info.label}
               onClick={() => setFilterType(et)}
-              style={{ minWidth: 44, minHeight: 44, padding: '6px 12px', borderRadius: 999, fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', border: `1.5px solid ${active ? info.color : 'var(--border)'}`, background: active ? `color-mix(in srgb, ${info.color} 14%, transparent)` : 'var(--surface)', color: active ? info.color : 'var(--text-muted)' }}
+              className="lib-filter-btn lib-filter-type"
+              style={{ '--type-color': info.color } as React.CSSProperties}
             >
-              <span aria-hidden="true">{info.icon}</span>
+              <span aria-hidden="true" className="emoji">{info.icon}</span>
             </button>
           )
         })}
         <button
           type="button"
           onClick={() => { setShowForm(true); setEditItem(null); setActionErr('') }}
-          style={{ marginLeft: 'auto', minHeight: 44, padding: '8px 16px', borderRadius: 999, fontSize: 12, fontWeight: 700, border: 'none', background: 'var(--green)', color: 'var(--on-accent)', cursor: 'pointer', fontFamily: 'inherit' }}
+          className="lib-new-btn"
         >+ New Exercise</button>
       </div>
 
@@ -166,21 +217,25 @@ export default function LibraryPanel({
         </Card>
       )}
 
-      <div role="status" style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
+      <div role="status" className="lib-count">
         {visible.length} exercise{visible.length !== 1 ? 's' : ''}
       </div>
 
-      {groupByArea(visible, ex => ex).map(g => (
-        <div key={g.key || 'untagged'} style={{ marginBottom: 8 }}>
-          <AreaHeader label={g.label} count={g.items.length} />
-          {g.items.map(renderEx)}
-        </div>
-      ))}
-      {visible.length === 0 && (
-        <div style={{ textAlign: 'center', padding: '24px 0', color: 'var(--text-muted)', fontSize: 13 }}>
+      {rows.length > 0 ? (
+        <VirtualList
+          items={rows}
+          itemHeight={libRowHeight}
+          getKey={row => row.key}
+          renderItem={renderRow}
+          ariaLabel="Exercise library"
+        />
+      ) : (
+        <div className="lib-empty">
           No exercises match your search.
         </div>
       )}
     </div>
   )
 }
+
+export default memo(LibraryPanel)

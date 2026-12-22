@@ -125,7 +125,7 @@ export default function ExerciseDetail({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {tags.map(tag => (
                 <span key={tag.key} className="exercise-pill">
-                  <span aria-hidden="true">{tag.icon}</span> {tag.label}
+                  <span aria-hidden="true" className="emoji">{tag.icon}</span> {tag.label}
                 </span>
               ))}
             </div>
@@ -210,7 +210,7 @@ export default function ExerciseDetail({
                   <div style={{
                     fontSize: 10, fontWeight: 700, color: 'var(--text-muted)',
                     textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 6,
-                  }}><span aria-hidden="true">🎙</span> Audio Cue</div>
+                  }}><span aria-hidden="true" className="emoji">🎙</span> Audio Cue</div>
                   <audio src={safeAudioUrl} controls style={{ width: '100%', height: 36 }} />
                 </div>
               )}
@@ -241,7 +241,7 @@ export default function ExerciseDetail({
         <aside className="exercise-detail-side" aria-label="Exercise actions">
           <div className="exercise-side-card">
             <h3 className="exercise-side-title">
-              <span aria-hidden="true">📅</span> Last performed
+              <span aria-hidden="true" className="emoji">📅</span> Last performed
             </h3>
             <p
               className="exercise-side-text"
@@ -273,7 +273,7 @@ export default function ExerciseDetail({
                   color: planState === 'done' ? 'var(--green)' : undefined,
                 }}
               >
-                <span aria-hidden="true">{planState === 'done' ? '✓' : '+'}</span>
+                <span aria-hidden="true">{planState === 'done' ? <span className="check-mark" /> : '+'}</span>
                 {planState === 'saving' ? 'Adding…' : planState === 'done' ? 'Added to today' : 'Plan this exercise'}
               </button>
             )}

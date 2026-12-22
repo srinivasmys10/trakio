@@ -1,20 +1,22 @@
 # Trakio — Architecture
 
 > A mobile-first training companion with two features: a flexible weekly
-> **Workout Planner** (with an exercise library) and a 26-week sub-3:30
-> **Marathon Plan**. Built as a static React SPA that talks directly to Supabase.
+> **Workout Planner** (with a shared exercise library and optional voice cues)
+> and a **Marathon Plan** with per-plan progress. Built as a static React SPA
+> that talks directly to Supabase.
 
 ---
 
 ## 1. Scope
 
-| Feature | Route | Persistence |
+| Feature | Routes | Persistence |
 |---|---|---|
-| **Workout Planner** — week plan, per-day completion, 6-month activity heatmap, exercise library with optional voice cues | `/` and `/workout` | Relational Supabase tables (`workout_plans`, `workout_day_completions`, `exercise_library`) |
-| **Marathon Plan** — 26-week sub-3:30 plan with week view and all-weeks overview | `/marathon` | `localStorage` (`marathon_completed_v1`) |
+| **Workout Planner** — week plan, per-exercise and per-day completion, six-month activity heatmap, shared exercise library with optional voice cues | `/`, `/workout` | Supabase tables `workout_plans`, `workout_day_completions`, `exercise_library`; audio in Supabase Storage |
+| **Marathon Plan** — 26-week sub-3:30 plan with week view and all-weeks overview | `/marathon`, `/marathon/:planId` | `localStorage` under `trakio_marathon_v2_{planId}` as ISO dates |
 
 Authentication is required for all routes. The legacy 14K plan, gym splits,
-dashboard, recovery and nutrition pages, and the meal planner have been removed.
+dashboard, recovery and nutrition pages, and the meal planner have been
+removed.
 
 ---
 
@@ -26,7 +28,8 @@ dashboard, recovery and nutrition pages, and the meal planner have been removed.
 | Language | TypeScript 5.9 (strict project references) |
 | Build | Vite 8 + `@vitejs/plugin-react` + React Compiler (Babel preset) |
 | Styling | Plain CSS custom properties + inline style objects (no CSS framework) |
-| Backend | Supabase: Postgres, Auth (email/password + Google OAuth), Storage |
+| Backend | Supabase: Postgres, Auth (email/password + optional Google OAuth with PKCE), Storage |
+| Testing | Vitest (`src/**/*.test.ts`) |
 | Linting | ESLint 9 flat config, `typescript-eslint`, React Hooks/Refresh plugins |
 | Hosting | Static build (`dist/`) with `public/_redirects` SPA fallback |
 
@@ -34,60 +37,154 @@ dashboard, recovery and nutrition pages, and the meal planner have been removed.
 
 ## 3. Repository map
 
-```
+```text
 trakio/
-├── index.html                 # fonts, viewport/safe-area meta, #root
+├── index.html                 # fonts, viewport/safe-area meta, theme-color
 ├── vite.config.ts             # React + React Compiler
+├── vitest.config.ts           # Vitest (node environment)
 ├── public/_redirects          # SPA fallback → /index.html
+├── supabase/
+│   └── migrations/            # baseline schema/RLS, completion timestamp, indexes
 ├── src/
 │   ├── main.tsx               # StrictMode > BrowserRouter > App
-│   ├── App.tsx                # auth gate, app shell, routes
+│   ├── App.tsx                # auth gate, shell, routes, feature registry
 │   ├── index.css              # design tokens (dark + light), base + detail styles
-│   ├── types/index.ts         # shared TypeScript types & UI constants
+│   ├── types/
+│   │   ├── index.ts           # domain types, UI constants, exercise metadata
+│   │   └── database.ts        # Postgres row shapes used by mappers
 │   ├── data/
-│   │   └── marathonPlan.ts    # 26-week marathon plan data
-│   ├── lib/
-│   │   ├── supabase.ts        # Supabase client
+│   │   └── marathonPlan.ts    # plan definitions, phases, sessions, registry
+│   ├── lib/                   # data access + pure helpers (no React imports)
+│   │   ├── supabase.ts        # Supabase client (PKCE, fetch timeout wrapper)
+│   │   ├── http.ts            # fetchWithTimeout
+│   │   ├── retry.ts           # backoff + jitter, retry classification
+│   │   ├── db.ts              # runDb: retry + safe error mapping
+│   │   ├── errors.ts          # safe user-facing errors, AppError
+│   │   ├── authErrors.ts      # auth/OAuth error sanitization
 │   │   ├── auth.ts            # sign-up / sign-in / Google / sign-out
-│   │   ├── exerciseLibrary.ts # exercise_library CRUD + audio upload
+│   │   ├── localStore.ts      # typed localStorage helpers + sign-out cleanup
+│   │   ├── dates.ts           # local-time ISO date/week helpers
+│   │   ├── mappers.ts         # DB row → domain mappers + URL validation
+│   │   ├── marathonProgress.ts# per-plan, date-keyed progress storage
+│   │   ├── exerciseLibrary.ts # exercise_library CRUD + audio upload/delete
 │   │   └── workoutPlan.ts     # workout slots, day completions, heatmap
 │   ├── hooks/
 │   │   ├── useAuth.ts
 │   │   ├── useTheme.ts
+│   │   ├── useToday.ts
 │   │   ├── useExerciseLibrary.ts
 │   │   ├── useLastPerformed.ts
-│   │   └── useWorkoutPlan.ts
-│   ├── components/
+│   │   ├── useWorkoutPlan.ts
+│   │   ├── useActivity.ts
+│   │   └── useMarathonProgress.ts
+│   ├── components/            # shared shell components
 │   │   ├── AuthGate.tsx
-│   │   ├── AudioRecorder.tsx
-│   │   ├── BodyDiagram.tsx    # front/back muscle diagram for exercise detail
 │   │   ├── Card.tsx
-│   │   ├── ExerciseDetail.tsx # exercise detail view (library)
+│   │   ├── ErrorBoundary.tsx
 │   │   ├── ThemeToggle.tsx
 │   │   ├── UserMenu.tsx
-│   │   ├── WeekPicker.tsx
-│   │   └── WorkoutCalendar.tsx
+│   │   └── WeekPicker.tsx
+│   ├── features/
+│   │   ├── workout/
+│   │   │   ├── WorkoutPlanner.tsx  # tabs, URL state, detail/edit orchestration
+│   │   │   ├── WeekPlanTab.tsx     # week nav, progress chart, day list
+│   │   │   ├── DayWorkout.tsx      # one day: add/copy/clear/complete
+│   │   │   ├── AreaHeader.tsx
+│   │   │   └── groupByArea.ts
+│   │   ├── library/
+│   │   │   ├── LibraryPanel.tsx    # search, filter, grouped list, CRUD
+│   │   │   ├── ExerciseDetail.tsx  # detail, favourite, plan, owner actions
+│   │   │   ├── ExerciseForm.tsx
+│   │   │   ├── AudioRecorder.tsx
+│   │   │   └── BodyDiagram.tsx
+│   │   ├── overview/
+│   │   │   └── WorkoutCalendar.tsx # heatmap, stats, recent sessions
+│   │   └── marathon/
+│   │       ├── MarathonPlan.tsx    # plan resolution, tabs, URL state
+│   │       ├── WeekNav.tsx
+│   │       ├── DayCard.tsx
+│   │       ├── MarathonOverview.tsx
+│   │       └── phaseColors.ts
 │   └── pages/
-│       ├── WorkoutPlanner.tsx # tabs: Overview, Week Plan, Library
-│       └── MarathonPlan.tsx
+│       ├── WorkoutPlanner.tsx # re-export from features/workout
+│       └── MarathonPlan.tsx   # re-export from features/marathon
 └── dist/                      # local production build (gitignored)
 ```
 
-Dependency direction is one-way: `pages → components / hooks → lib → supabase-js`
-and `pages → data`. `lib/` never imports React.
+Dependency direction is one-way:
+
+```text
+pages → features → components / hooks → lib → supabase-js
+features → data
+```
+
+`lib/` never imports React. `pages/` are thin route entry points that re-export
+the feature components, so route-level code splitting can lazy-load each
+feature without coupling pages to implementation details.
 
 ---
 
 ## 4. Shell and routing
 
-- `App` calls `useAuth()`. While loading it shows a splash; signed-out users get
-  `AuthGate`; signed-in users get the `Shell`.
-- `Shell` renders a sticky header with contextual branding, `ThemeToggle`,
-  `UserMenu`, the page content (max-width 1120 for the exercise detail layout;
-  normal pages constrain themselves to 680), and a floating bottom nav with
-  **Workout** and **Marathon**.
-- Routes: `/` and `/workout` → `WorkoutPlanner`; `/marathon` → `MarathonPlan`;
-  catch-all → `WorkoutPlanner`.
+`App` calls `useAuth()`. While loading it shows a splash; signed-out users get
+`AuthGate`; signed-in users get the shell. The shell is remounted with
+`key={user.id}` so switching accounts cannot reuse the previous user's state.
+
+### Feature registry
+
+`FEATURES` in `App.tsx` is the single source for navigation, route targets and
+the contextual header title:
+
+```ts
+{ id: 'workout',  label: 'Workout',  path: '/workout',  title: 'Workout Planner' }
+{ id: 'marathon', label: 'Marathon', path: '/marathon', title: 'Marathon Plan' }
+```
+
+Adding a feature means adding one registry entry and one route; the header and
+bottom navigation update from the registry.
+
+### Routes and URL state
+
+| Route | Component | URL state |
+|---|---|---|
+| `/` | `WorkoutPlanner` | same query params as `/workout` |
+| `/workout/*` | `WorkoutPlanner` | `?tab=overview\|plan\|library`, `?week=YYYY-MM-DD`, `?exercise=<id>` |
+| `/marathon/:planId?` | `MarathonPlan` | `?tab=week\|overview`, `?week=<1…N>` |
+| `*` | `WorkoutPlanner` | catch-all |
+
+Workout URL rules:
+
+- `tab` defaults to `plan`; unknown values fall back to `plan`.
+- `week` is validated as a real ISO date and normalised to that date's Monday.
+  Invalid or missing values use the current local week.
+- `exercise` is accepted only when it is a positive integer and resolves to a
+  loaded library item. Stale ids are removed from the URL once the library has
+  loaded.
+- Tab changes clear `exercise` so a detail view cannot linger over a different
+  tab.
+
+Marathon URL rules:
+
+- `planId` is resolved through `getMarathonPlan`; unknown or missing ids fall
+  back to `sub-3-30`.
+- `tab` defaults to `week`.
+- `week` must be an integer within `1…plan.weeks.length`; otherwise the current
+  week is used. Selecting the current week removes the parameter.
+
+Both pages use `useSearchParams` with `replace` where appropriate, so browser
+back/forward restores tabs and weeks and a reload lands on the same view.
+
+### Shell semantics and accessibility
+
+- Skip link to `#main-content`.
+- Header contains the page `<h1>` and the theme/user controls.
+- `<main id="main-content" tabIndex={-1}>` is the skip-link target.
+- Bottom `<nav aria-label="Primary">` buttons use `aria-current="page"` for the
+  active feature.
+- Route content is wrapped in `ErrorBoundary` and `Suspense`; lazy route chunks
+  show a polite loading status.
+- Page content is constrained to `680px` for normal views and `1120px` for the
+  exercise detail layout; the shell itself is capped at `1120px`.
 
 ---
 
@@ -95,104 +192,370 @@ and `pages → data`. `lib/` never imports React.
 
 ### 5.1 Authentication
 
-`lib/auth.ts` exposes `signUpWithEmail`, `signInWithEmail`, `signInWithGoogle`,
-`signOut`, `getCurrentUser`. `hooks/useAuth.ts` owns the reactive session state.
-Usernames are stored in `user_profiles` for email-or-username login. Passwords
-are handled entirely by Supabase Auth.
+`lib/auth.ts` exposes:
 
-### 5.2 Workout Planner (`/workout`)
+- `signUpWithEmail(email, password, displayName?, username?)`
+- `signInWithEmail(email, password)`
+- `signInWithGoogle()`
+- `signOut()`
+- `getCurrentUser()` (network `auth.getUser`)
+- `getSessionUser()` / `subscribeAuthUser()` for `useAuth`
+- `getAuthUserId()` — cached local-session id used by data queries
 
-Three tabs:
+Sign-in is **email-only**. Username-to-email lookup was removed because it
+required an unauthenticated read of `user_profiles`, which exposed PII and
+created an account-enumeration oracle. Usernames are optional sign-up metadata
+(`^[a-z0-9_]{3,30}$`, normalised to lower case) and are stored in
+`user_profiles`.
 
-1. **Overview** — GitHub-style 6-month activity heatmap (`WorkoutCalendar`).
-2. **Week Plan** — week navigator (`WeekPicker`), weekly progress capsule chart
-   and seven collapsible `DayWorkout` cards. Supports adding exercises from the
-   library, per-exercise and whole-day completion, selecting/copying exercises
-   to another day or today, and clearing a day. The **i** info button on any
-   exercise slot opens the same `ExerciseDetail` view used by the library.
-3. **Library** — searchable, type-filtered exercise list with CRUD. Creating or
-   editing an exercise supports an optional in-browser voice note
-   (`MediaRecorder`) uploaded to Supabase Storage. Opening an exercise shows
-   `ExerciseDetail`: back link, tag pills, favourite toggle, title, front/back
-   muscle diagram with primary/secondary legend, numbered "How to do it" steps,
-   audio cue, and a "Last performed" card that reads the prefetched latest
-   completed timestamp for the exercise, plus "Plan this exercise" (adds it to
-   today and jumps to Week Plan). Last-performed timestamps are loaded once for
-   all exercises alongside the initial week data (`get_exercise_last_performed`
-   RPC, with a REST fallback) and cached in memory, so opening a detail view
-   makes no extra network request.
+The profile row is created server-side by the `on_auth_user_created` trigger
+(`handle_new_user`, `security definer`). The client never performs an
+unauthenticated profile insert, and uniqueness is enforced by a unique index on
+`lower(username)`, so there is no check-then-insert race.
 
-### 5.3 Marathon Plan (`/marathon`)
+Google OAuth uses Supabase's PKCE flow, binds the callback to a verifier in the
+same browser, and redirects to `window.location.origin`. No offline access or
+consent prompt is requested, so no Google refresh token is stored. Callback
+errors (`?error=…`) are mapped to safe messages by `authErrors.ts` and stripped
+from the address bar by `takeAuthCallbackError()`.
 
-`data/marathonPlan.ts` declares 26 weeks across six phases and assembles
-`MARATHON_PLAN`, with `RACE_DATE = 2027-04-04` and `PLAN_START_DATE`. Completion
-is stored locally in `localStorage` under `marathon_completed_v1` as a set of
-`w{week}d{day}` keys. The page provides a week view with expandable day cards,
-an all-weeks overview grid, overall progress, and a race countdown.
+`signOut()` clears the Supabase session and always wipes device-local user data
+and in-memory caches in a `finally` block, even if the network sign-out fails.
+Raw Supabase/Postgres error messages are never shown; `authErrors.ts` maps them
+to generic, context-specific messages.
+
+### 5.2 Workout Planner
+
+`features/workout/WorkoutPlanner.tsx` is the orchestrator. It owns URL state,
+tab keyboard navigation, the exercise detail/edit flow and the shared data
+hooks:
+
+- `useWorkoutPlan(weekStart)` — slots, day completions, mutations, optimistic
+  updates and silent resync after failures.
+- `useExerciseLibrary()` — library list plus add/update/remove and audio upload.
+- `useLastPerformed(selectedExerciseId)` — latest completion date from a
+  prefetched cache.
+- `useToday()` — local ISO date that refreshes at midnight and on tab focus.
+
+Tabs:
+
+1. **Overview** — `features/overview/WorkoutCalendar.tsx` renders a GitHub-style
+   six-month heatmap. Period navigation changes the visible window; cells show
+   no workout / planned / partial / done states and expose a labelled tooltip on
+   hover, focus or tap. The tab also shows active days, completed exercises,
+   current and best streak, and recent sessions.
+2. **Week Plan** — `WeekPlanTab` renders previous/next week buttons, a
+   `WeekPicker` dialog, a capsule-chart week-progress card and seven
+   collapsible `DayWorkout` cards. Days expand by default only for today.
+   `DayWorkout` supports adding from the library, per-exercise completion,
+   whole-day completion/uncompletion, copying selected exercises to another day
+   or today, clearing a day, and opening the exercise detail view.
+3. **Library** — `features/library/LibraryPanel.tsx` provides search by name or
+   impact area, exercise-type filters, area-grouped results, and add/edit/delete
+   actions. Edit and delete controls appear only for exercises created by the
+   current user.
+
+Exercise detail is shared between the planner and library. It includes a back
+link, type/area/dose pills, a favourite toggle, title, front/back muscle
+diagram, numbered instructions, a validated audio cue, a “last performed” card,
+and “Plan this exercise” (adds it to today and navigates to the Week Plan).
+Favourites are device-local.
+
+Last-performed timestamps are loaded once for all exercises alongside the
+initial week data. The preferred path is the `get_exercise_last_performed()`
+aggregate RPC; if the RPC is unavailable (for example, migrations have not been
+applied), a bounded REST fallback reads at most 500 recent completions. The
+result is cached in memory and exposed through `useSyncExternalStore`, so
+opening a detail view makes no extra network request.
+
+### 5.3 Exercise library and audio
+
+`lib/exerciseLibrary.ts` owns the library data layer:
+
+- Paginated reads (`LIBRARY_PAGE_SIZE = 200`) with an in-memory cache and
+  in-flight de-duplication.
+- Column allowlist on writes (name, description, type, impact areas, sets,
+  reps, audio URL, sort order) with length/value clamps.
+- Owner-scoped update/delete (`id` + `created_by = current user`) plus an
+  affected-row check.
+- Audio upload validation: non-empty, maximum 5 MB, MIME allow-list
+  (`audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg`, `audio/wav`).
+- Upload path `{userId}/{uuid}.{ext}` with `upsert: false`, so one user can
+  never overwrite another user's recording.
+- Audio deletion only when the URL points into our bucket and the current
+  user's folder; cleanup is best-effort after the row is deleted.
+
+`features/library/AudioRecorder.tsx` records up to 90 seconds with
+`MediaRecorder`, draws a theme-aware waveform, reports friendly microphone
+errors, and enforces the same size limit before handing the blob to the form.
+`ExerciseDetail` and `AudioRecorder` only play audio whose URL passes
+`isBucketAudioUrl()`; avatars are similarly restricted to known HTTPS identity
+provider hosts by `safeAvatarUrl()`.
+
+### 5.4 Marathon Plan
+
+`data/marathonPlan.ts` declares phases and sessions, then assembles
+`MARATHON_PLAN` (26 weeks) with:
+
+- `PLAN_START_DATE = 2026-10-05` (Monday)
+- `RACE_DATE = 2027-04-04`
+- `TOTAL_WEEKS`
+- `SESSION_META` — theme-aware icon/colour/label metadata per session type
+
+Plans are exposed through a registry so additional plans can be added without
+touching page components:
+
+```ts
+interface MarathonPlanDefinition {
+  id: string
+  name: string
+  description: string
+  startDate: string
+  raceDate: string
+  weeks: MarathonWeek[]
+}
+```
+
+`DEFAULT_MARATHON_PLAN_ID = 'sub-3-30'`; `MARATHON_PLANS` maps ids to
+definitions; `getMarathonPlan(planId)` resolves a plan or falls back to the
+default.
+
+`features/marathon/MarathonPlan.tsx` resolves the plan, keys the view by plan
+id so progress initialises from the correct storage key, and renders:
+
+- race header with countdown and plan metadata,
+- overall progress,
+- Week View (`WeekNav`, week progress, `DayCard` per day, “Jump to current
+  week”),
+- All Weeks (`MarathonOverview` grid with per-week progress and week selection),
+- pace reference and plan dates.
+
+Progress is date-keyed (`YYYY-MM-DD`) and stored per plan under
+`trakio_marathon_v2_{planId}`. The plan id is sanitised before use in a storage
+key. Reads and writes validate ISO dates and filter against the plan's valid
+dates, so switching plans or editing a plan definition cannot resurrect
+out-of-plan entries. Only non-rest, non-race sessions are toggleable. The hook
+is mounted once per resolved plan, so state cannot leak between plans.
 
 ---
 
-## 6. Supabase data contract
+## 6. Supabase data contract and security
 
-**Per-user** (RLS restricted to `user_id = auth.uid()`):
+### Migrations
 
-- `user_profiles` — `id` (→ `auth.users.id`), `username`, `email`
-- `workout_plans` — exercise slots: `user_id`, `week_start`, `weekday`,
-  `exercise_id`, `custom_sets`, `custom_reps`, `notes`, `sort_order`,
-  `completed`, `completed_at`, `created_at`. The `completed_at` column is added
-  by `supabase/migrations/20261222000000_add_workout_slot_completed_at.sql` and
-  is written when a slot is toggled complete (cleared when uncompleted).
-- `workout_day_completions` — `user_id`, `week_start`, `weekday`, `completed`,
-  `completed_at` (unique per user/week/day)
+Apply in filename order:
 
-**Migrations** (`supabase/migrations/`):
-- `20261222000000_add_workout_slot_completed_at.sql` adds `workout_plans.completed_at` and backfills it.
-- `20261222000001_add_performance_indexes.sql` adds indexes for week-plan, heatmap and last-performed queries plus the `get_exercise_last_performed()` RPC.
+1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS, signup trigger,
+   storage bucket and storage policies. Written to be safe on both fresh and
+   existing deployments (`create table if not exists`, `add column if not
+   exists`, policies dropped and re-created).
+2. `20261222000000_add_workout_slot_completed_at.sql` — adds
+   `workout_plans.completed_at` and backfills it from day completions, then
+   from `created_at`.
+3. `20261222000001_add_performance_indexes.sql` — indexes for week plans,
+   heatmap and last-performed queries, plus the
+   `get_exercise_last_performed()` RPC.
 
-**Performance notes:** per-user data queries resolve the user id from the local
-Supabase session (`getAuthUserId` in `lib/auth.ts`, cached and synced with auth
-events) instead of calling `auth.getUser()` over the network. Independent
-queries/mutations run in parallel, and slot/day completion updates are optimistic
-in the UI.
+The migrations are not applied automatically by the client; see the README
+rollout checklist.
 
-**Shared exercise library** (read/write for authenticated users):
+### `user_profiles` — per-user
 
-- `exercise_library` — `id`, `name`, `description`, `exercise_type`,
-  `impact_areas` (text[]), `default_sets`, `default_reps`, `audio_url`,
-  `sort_order`, `created_at`
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | primary key, references `auth.users(id)` on delete cascade |
+| `username` | `text` | nullable, unique case-insensitively |
+| `created_at` | `timestamptz` | default `now()` |
 
-**Storage:** public bucket `exercise-audio` for uploaded voice cues.
+- **No email column.** Emails live only in Supabase Auth.
+- RLS: authenticated users can select and update only their own row
+  (`id = auth.uid()`).
+- Unique partial index on `lower(username)` where username is not null.
+- `on_auth_user_created` trigger inserts the profile from sign-up metadata.
+- Grants: `select`, `update` to `authenticated` (no insert/delete from clients).
 
-Removed tables no longer referenced by the client: `training_progress`,
-`gym_splits`, `gym_exercises`, `meal_library`, `meal_library_ingredients`,
-`meal_plans`.
+### `exercise_library` — shared read, owner-only write
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `bigint` identity | primary key |
+| `name` | `text` | not null |
+| `description` | `text` | default `''` |
+| `exercise_type` | `text` | default `'other'`; unknown values map to `other` client-side |
+| `impact_areas` | `text[]` | default `'{}'` |
+| `default_sets` | `integer` | default `3` |
+| `default_reps` | `text` | default `'10'` |
+| `audio_url` | `text` | nullable; validated before playback |
+| `sort_order` | `integer` | default `0` |
+| `created_by` | `text` | owner id, default `auth.uid()::text` |
+| `created_at` | `timestamptz` | default `now()` |
+
+- RLS: any authenticated user can `select`; `insert`, `update` and `delete`
+  require `created_by = auth.uid()::text`.
+- Rows created before ownership tracking have `created_by = null` and are
+  read-only.
+- Indexes on `created_by` and `(exercise_type, sort_order)`.
+
+### `workout_plans` — per-user exercise slots
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `bigint` identity | primary key |
+| `user_id` | `text` | not null, default `auth.uid()::text` |
+| `week_start` | `text` | ISO Monday date |
+| `weekday` | `text` | `Monday`…`Sunday` |
+| `exercise_id` | `bigint` | references `exercise_library(id)` on delete cascade |
+| `custom_sets` | `integer` | nullable |
+| `custom_reps` | `text` | nullable |
+| `notes` | `text` | default `''` |
+| `sort_order` | `integer` | default `0` |
+| `completed` | `boolean` | default `false` |
+| `completed_at` | `timestamptz` | set when completed, cleared when uncompleted |
+| `created_at` | `timestamptz` | default `now()` |
+
+- RLS: all operations require `user_id = auth.uid()::text`.
+- `user_id` is `text` (not `uuid`) to match the `auth.uid()::text` RLS
+  expressions and the existing data.
+- Indexes support week lookup, completed history and per-exercise history.
+
+### `workout_day_completions` — per-user day state
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `bigint` identity | primary key |
+| `user_id` | `text` | not null, default `auth.uid()::text` |
+| `week_start` | `text` | ISO Monday date |
+| `weekday` | `text` | `Monday`…`Sunday` |
+| `completed` | `boolean` | default `false` |
+| `completed_at` | `timestamptz` | nullable |
+
+- RLS: all operations require `user_id = auth.uid()::text`.
+- Unique index on `(user_id, week_start, weekday)`, used by upserts.
+- Un-completing upserts `completed: false` rather than deleting, so callers
+  always receive a canonical row id.
+
+### Storage
+
+Bucket `exercise-audio`:
+
+- public read,
+- 5 MB file-size limit,
+- allowed MIME types: `audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg`,
+  `audio/wav`,
+- object paths `{userId}/{uuid}.{ext}`,
+- insert/update/delete policies require
+  `(storage.foldername(name))[1] = auth.uid()::text`.
+
+The client validates size and MIME type before upload, uses `upsert: false`,
+and only deletes objects inside its own folder. Storage policies remain the
+authoritative control.
+
+### Client-side hardening
+
+- Every per-user query and mutation includes `user_id` / `created_by` filters
+  in addition to RLS.
+- Update/delete operations use `.select('id')` and throw when no row was
+  affected, so a silent RLS rejection cannot be mistaken for success.
+- Write payloads pass through column allowlists; arbitrary objects are never
+  forwarded to Postgres.
+- Database rows are mapped through `lib/mappers.ts`, which tolerates missing
+  relations and unknown enum values.
+- Raw Postgres/PostgREST errors are mapped to safe messages by `lib/errors.ts`
+  and `lib/authErrors.ts`.
+- Audio and avatar URLs are validated against the storage bucket / known HTTPS
+  identity-provider hosts before being rendered.
+
+### Removed tables
+
+No longer referenced by the client: `training_progress`, `gym_splits`,
+`gym_exercises`, `meal_library`, `meal_library_ingredients`, `meal_plans`.
 
 ---
 
 ## 7. UI and design system
 
-- All colours, radii, shadows and fonts are CSS variables in `src/index.css`.
-  Dark is the default; light is applied via `:root[data-theme="light"]`.
-- Palette: black canvas, charcoal surfaces, lime `#b9f94f` primary accent,
-  orange/red secondary accents. The exercise detail view keeps this palette
-  (amber primary / green secondary muscle highlights).
-- Type: Oswald (display), DM Sans (body and exercise detail headings), DM Mono
-  (dates/pace).
-- Layout is mobile-first; the exercise detail page expands to a two-column
-  layout (main card + side cards) on desktop.
+All colours, radii, shadows and fonts are CSS variables in `src/index.css`.
+Dark is the default; light is applied via `:root[data-theme="light"]` and
+`color-scheme` is set per theme.
+
+- **Palette:** black canvas, charcoal surfaces, lime primary accent, with
+  orange/red secondary accents. The light theme uses darker, higher-contrast
+  accent values so text and controls remain readable on white.
+- **Type:** Oswald (display), DM Sans (body), DM Mono (dates/pace).
+- **Focus:** the global `outline: none` was removed. `:focus-visible` draws a
+  two-pixel `--focus-ring` outline with an offset on buttons, links, inputs,
+  selects, textareas and `[tabindex]` elements.
+- **Inputs:** form controls use 16px text to prevent iOS Safari from zooming on
+  focus.
+- **Touch targets:** primary controls use at least 44px height/width.
+- **Reduced motion:** a `prefers-reduced-motion: reduce` block disables smooth
+  scrolling, transitions and animations.
+- **Safe areas:** header, bottom navigation and auth controls respect
+  `env(safe-area-inset-*)`.
+- **Theme chrome:** `useTheme` updates `<meta name="theme-color">` to match the
+  active theme.
+- **Semantics:** clickable actions are `<button>` elements (not clickable
+  divs); forms use real labels; headings follow the page hierarchy; tabs use
+  `role="tablist"`/`role="tab"`/`role="tabpanel"` with arrow/Home/End keyboard
+  navigation and roving `tabIndex`; loading and status text use `role="status"`
+  / `aria-live`; errors use `role="alert"` and offer Retry where applicable.
+- **Dialogs:** `WeekPicker` is a `role="dialog"` with a labelled close action,
+  Escape/outside-click dismissal, initial focus and a responsive width capped
+  to the viewport.
+- **Layout:** mobile-first; the exercise detail view expands to a two-column
+  layout (main card + side card) on desktop.
 
 ---
 
-## 8. Date conventions
+## 8. Date and time conventions
 
-- Workout Planner uses Monday ISO week starts (`YYYY-MM-DD`) computed in local
-  time (`localISO`, `mondayOf`, `parseISO` in `WeekPicker`/`WorkoutPlanner`).
-- Marathon Plan uses a fixed start (Monday 5 Oct 2026) and race date
-  (4 Apr 2027), with day indices 0–6 (Monday–Sunday).
+`lib/dates.ts` is the single source of date helpers; components do not
+re-implement local-time arithmetic.
+
+- All calendar dates are local-time ISO strings (`YYYY-MM-DD`) produced by
+  `localISO` and parsed by `parseISO`.
+- Workout weeks are Monday-based: `mondayOf`, `currentMondayISO`,
+  `addWeeks`, `weekdayIndex`, `weekdayName`, `weekdayToDate`.
+- `isValidISODate` rejects impossible dates such as `2026-02-30` and malformed
+  values; URL and storage inputs are validated with it.
+- Formatting helpers: `formatWeekRange`, `formatDayMonth`, `formatDateFull`,
+  `formatDateMedium`; `daysUntil` powers the marathon countdown.
+- `useToday()` keeps “today” stable during render and refreshes it at local
+  midnight and when the tab becomes visible.
+- The marathon plan uses a fixed Monday start (`2026-10-05`) and race date
+  (`2027-04-04`); day indices are 0–6 (Monday–Sunday).
+- Marathon progress is date-keyed and validated on read and write, rather than
+  keyed by week/day position.
 
 ---
 
-## 9. Scripts and environment
+## 9. Reliability and error handling
+
+- Every Supabase data call goes through `runDb` (`src/lib/db.ts`), which
+  retries transient failures (network, timeout, 408/425/429/5xx) up to three
+  attempts with exponential backoff and jitter. Non-idempotent inserts opt out
+  of ambiguous retries and only retry explicit pre-commit rejections
+  (429/503), so a retry cannot duplicate rows.
+- `src/lib/supabase.ts` installs a 15-second fetch timeout
+  (`src/lib/http.ts`); stalled requests abort and become retryable instead of
+  hanging the UI.
+- `src/lib/errors.ts` maps raw database/network failures to safe user-facing
+  messages and tags them with an `AppError` code. Schema details never reach
+  the UI.
+- Hooks use request/save counters to ignore stale responses, clear previous
+  week data before loading a new week, and silently re-sync server state after
+  a failed mutation while preserving the visible error.
+- Mutations are optimistic where safe and reconciled with canonical server
+  rows; failures trigger a resync so local state cannot drift.
+- Sign-out clears device-local data and caches even when the network sign-out
+  fails. In-flight last-performed loads are invalidated so a late response
+  cannot repopulate a cache for the next account.
+- `ErrorBoundary` catches render errors in route content; lazy routes show a
+  polite loading fallback.
+
+---
+
+## 10. Scripts, environment and deployment
 
 ```bash
 npm install
@@ -200,17 +563,47 @@ npm run dev       # Vite dev server
 npm run build     # tsc -b && vite build → dist/
 npm run preview   # serve production build
 npm run lint      # eslint .
+npm test          # vitest run
 ```
 
-`.env` requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`;
-`src/lib/supabase.ts` throws at import time if either is missing.
+- Node.js `^20.19.0` or `>=22.12.0` is required by Vite 8.
+- `.env` requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`;
+  `src/lib/supabase.ts` throws at import time if either is missing. Use
+  `.env.example` as the template. Never put a service-role key in the client.
+- Deploy the static `dist/` output. `public/_redirects` provides the SPA
+  fallback; other hosts need an equivalent rewrite to `index.html`.
+- Environment variables are injected at build time.
+- Apply migrations and configure Auth providers/redirect URLs in Supabase as
+  described in the README; the app has no edge functions to deploy.
 
 ---
 
-## 10. Local persistence keys
+## 11. Local persistence keys
 
-| Key | Owner | Purpose |
-|---|---|---|
-| `run14k_theme` | `useTheme` | `dark` \| `light` |
-| `marathon_completed_v1` | `MarathonPlan` | JSON array of completed marathon day keys |
-| `trakio_exercise_favourites_v1` | `ExerciseDetail` | JSON array of favourited exercise ids |
+| Key | Owner | Purpose | Sign-out |
+|---|---|---|---|
+| `run14k_theme` | `useTheme` | `dark` \| `light` | preserved |
+| `trakio_exercise_favourites_v1` | `ExerciseDetail` | JSON array of favourited exercise ids | removed |
+| `trakio_marathon_v2_{planId}` | `useMarathonProgress` | JSON array of completed ISO dates for one plan | removed |
+| `marathon_completed_v1` | legacy | old week/day-keyed marathon progress | removed, never read |
+
+All access goes through `lib/localStore.ts`, which validates parsed values and
+swallows quota/privacy errors. Marathon plan ids are sanitised before being
+used in storage keys.
+
+---
+
+## 12. Manual verification
+
+The following require a real Supabase project and browser and are not covered
+by the unit suite:
+
+- Apply migrations in order and verify the signup trigger creates a profile.
+- Two-user RLS check: shared library reads, owner-only library writes,
+  per-user workout isolation.
+- Audio upload acceptance and rejection (oversize, wrong MIME, wrong folder).
+- Email confirmation, email sign-in, Google PKCE sign-in, sign-out cleanup.
+- Keyboard navigation, focus visibility, light/dark themes, reduced motion and
+  narrow mobile layout.
+
+See the README checklist for the step-by-step version.
