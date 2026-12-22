@@ -4,7 +4,7 @@ export interface AuthUser {
   id: string
   email?: string | undefined
   name?: string | undefined  // from user_metadata.full_name (Google)
-  avatarUrl?: string | undefined  // from user_metadata.avatar_url  (Google)
+  avatarUrl?: string | undefined  // from user_metadata.avatar_url  (Google, validated before render)
   provider: string              // 'email' | 'google'
 }
 
@@ -54,14 +54,31 @@ export const EXERCISE_TYPES: ExerciseType[] = [
   'upper_body', 'lower_body', 'core', 'cardio', 'full_body', 'flexibility', 'other',
 ]
 
-export const EXERCISE_TYPE_LABELS: Record<ExerciseType, { label: string; icon: string; color: string; border: string; bg: string }> = {
-  upper_body: { label: 'Upper Body', icon: '💪', color: 'var(--blue)', border: 'rgba(255,255,255,0.35)', bg: 'rgba(255,255,255,0.08)' },
-  lower_body: { label: 'Lower Body', icon: '🦵', color: 'var(--purple)', border: 'rgba(255,154,31,0.35)', bg: 'rgba(255,154,31,0.08)' },
-  core: { label: 'Core', icon: '🎯', color: 'var(--amber)', border: 'rgba(255,154,31,0.35)', bg: 'rgba(255,154,31,0.08)' },
-  cardio: { label: 'Cardio', icon: '🏃', color: 'var(--red)', border: 'rgba(248,113,113,0.35)', bg: 'rgba(248,113,113,0.08)' },
-  full_body: { label: 'Full Body', icon: '⚡', color: 'var(--yellow)', border: 'rgba(250,204,21,0.35)', bg: 'rgba(250,204,21,0.08)' },
-  flexibility: { label: 'Flexibility', icon: '🧘', color: 'var(--green)', border: 'rgba(185,249,79,0.35)', bg: 'rgba(185,249,79,0.08)' },
+export interface ExerciseTypeInfo {
+  label: string
+  icon: string
+  color: string
+  border: string
+  bg: string
+}
+
+export const EXERCISE_TYPE_LABELS: Record<ExerciseType, ExerciseTypeInfo> = {
+  upper_body: { label: 'Upper Body', icon: '💪', color: 'var(--blue)', border: 'color-mix(in srgb, var(--blue) 35%, transparent)', bg: 'color-mix(in srgb, var(--blue) 8%, transparent)' },
+  lower_body: { label: 'Lower Body', icon: '🦵', color: 'var(--purple)', border: 'color-mix(in srgb, var(--purple) 35%, transparent)', bg: 'color-mix(in srgb, var(--purple) 8%, transparent)' },
+  core: { label: 'Core', icon: '🎯', color: 'var(--amber)', border: 'color-mix(in srgb, var(--amber) 35%, transparent)', bg: 'color-mix(in srgb, var(--amber) 8%, transparent)' },
+  cardio: { label: 'Cardio', icon: '🏃', color: 'var(--red)', border: 'color-mix(in srgb, var(--red) 35%, transparent)', bg: 'color-mix(in srgb, var(--red) 8%, transparent)' },
+  full_body: { label: 'Full Body', icon: '⚡', color: 'var(--yellow)', border: 'color-mix(in srgb, var(--yellow) 35%, transparent)', bg: 'color-mix(in srgb, var(--yellow) 8%, transparent)' },
+  flexibility: { label: 'Flexibility', icon: '🧘', color: 'var(--green)', border: 'color-mix(in srgb, var(--green) 35%, transparent)', bg: 'color-mix(in srgb, var(--green) 8%, transparent)' },
   other: { label: 'Other', icon: '🏅', color: 'var(--text-muted)', border: 'var(--border)', bg: 'var(--surface)' },
+}
+
+export function isExerciseType(v: unknown): v is ExerciseType {
+  return typeof v === 'string' && (EXERCISE_TYPES as string[]).includes(v)
+}
+
+/** Safe label lookup: unknown DB values fall back to `other` instead of crashing render. */
+export function exerciseTypeInfo(type: string | null | undefined): ExerciseTypeInfo {
+  return isExerciseType(type) ? EXERCISE_TYPE_LABELS[type] : EXERCISE_TYPE_LABELS.other
 }
 
 export interface ExerciseLibraryItem {
@@ -72,12 +89,13 @@ export interface ExerciseLibraryItem {
   impact_areas: string[]      // e.g. ['chest','triceps']
   default_sets: number
   default_reps: string        // e.g. "8-12" or "30 sec"
-  audio_url: string | null    // Supabase Storage public URL
+  audio_url: string | null    // Supabase Storage public URL (validated before playback)
   sort_order: number
+  created_by: string | null   // owner user id (null for legacy rows)
   created_at: string
 }
 
-export type NewExerciseLibraryItem = Omit<ExerciseLibraryItem, 'id' | 'created_at'>
+export type NewExerciseLibraryItem = Omit<ExerciseLibraryItem, 'id' | 'created_at' | 'created_by'>
 
 export interface WorkoutSlot {
   id: number
@@ -102,5 +120,5 @@ export interface DayCompletion {
   week_start: string
   weekday: Weekday
   completed: boolean
-  completed_at: string
+  completed_at: string | null
 }

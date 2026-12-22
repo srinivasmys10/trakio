@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
 import { useTheme } from './hooks/useTheme'
@@ -5,33 +6,36 @@ import { signOut } from './lib/auth'
 import AuthGate     from './components/AuthGate'
 import ThemeToggle  from './components/ThemeToggle'
 import UserMenu     from './components/UserMenu'
-import WorkoutPlanner from './pages/WorkoutPlanner'
-import MarathonPlan   from './pages/MarathonPlan'
-import type { NavId, NavItem } from './types'
+import ErrorBoundary from './components/ErrorBoundary'
+import type { NavItem, Theme } from './types'
 
-// ─── Nav config ───────────────────────────────────────────────────────────────
+const WorkoutPlanner = lazy(() => import('./pages/WorkoutPlanner'))
+const MarathonPlan   = lazy(() => import('./pages/MarathonPlan'))
 
-const AUTH_NAV: NavItem[] = [
-  { id: 'workout',  label: 'Workout',  icon: '💪' },
-  { id: 'marathon', label: 'Marathon', icon: '🏁' },
-]
+// ─── Feature registry (drives nav, routes and header title) ───────────────────
 
-const NAV_TO_PATH: Record<NavId, string> = {
-  workout:  '/workout',
-  marathon: '/marathon',
+interface FeatureDef extends NavItem {
+  path:  string
+  title: string
 }
 
-const PATH_TO_NAV: Record<string, NavId> = {
-  '/':         'workout',
-  '/workout':  'workout',
-  '/marathon': 'marathon',
+const FEATURES: FeatureDef[] = [
+  { id: 'workout',  label: 'Workout',  icon: '💪', path: '/workout',  title: 'Workout Planner' },
+  { id: 'marathon', label: 'Marathon', icon: '🏁', path: '/marathon', title: 'Marathon Plan' },
+]
+
+const AUTH_NAV: NavItem[] = FEATURES.map(({ id, label, icon }) => ({ id, label, icon }))
+
+function featureForPath(pathname: string): FeatureDef {
+  if (pathname === '/marathon' || pathname.startsWith('/marathon/')) return FEATURES[1]
+  return FEATURES[0]
 }
 
 // ─── Shared Shell ─────────────────────────────────────────────────────────────
 
 interface ShellProps {
   nav:      NavItem[]
-  theme:    'dark' | 'light'
+  theme:    Theme
   onToggle: () => void
   user:     { id: string; email?: string; name?: string; avatarUrl?: string; provider: string }
   children: React.ReactNode
@@ -40,34 +44,40 @@ interface ShellProps {
 function Shell({ nav, theme, onToggle, user, children }: ShellProps) {
   const navigate  = useNavigate()
   const { pathname } = useLocation()
-  const activeId  = PATH_TO_NAV[pathname] ?? 'workout'
+  const active    = featureForPath(pathname)
 
   return (
     <div style={{ background: 'var(--bg)', minHeight: '100dvh', paddingBottom: 104 }}>
+      <a href="#main-content" className="skip-link">Skip to content</a>
+
       {/* ── Header ── */}
       <header style={{
         background: 'var(--bg-header)',
         padding: 'max(12px, env(safe-area-inset-top)) 16px 10px',
         position: 'sticky', top: 0, zIndex: 100,
+        borderBottom: '1px solid var(--border)',
       }}>
         <div style={{ maxWidth: 1120, margin: '0 auto' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
 
             {/* ── Branding ── */}
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <div aria-hidden="true" style={{
                   width: 42, height: 42, borderRadius: '50%', flexShrink: 0,
                   background: 'var(--green)', color: 'var(--on-accent)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                   fontSize: 19,
                 }}>
-                  {activeId === 'marathon' ? '🏁' : '💪'}
+                  {active.icon}
                 </div>
-                <div>
-                  <div className="display" style={{ fontSize: 20, lineHeight: 1.1, color: 'var(--text-primary)' }}>
-                    {activeId === 'marathon' ? 'Marathon Plan' : 'Workout Planner'}
-                  </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <h1 className="display" style={{
+                    fontSize: 20, lineHeight: 1.1, color: 'var(--text-primary)',
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                  }}>
+                    {active.title}
+                  </h1>
                 </div>
               </div>
             </div>
@@ -82,12 +92,12 @@ function Shell({ nav, theme, onToggle, user, children }: ShellProps) {
       </header>
 
       {/* ── Page content ── */}
-      <main style={{ maxWidth: 1120, margin: '0 auto', padding: '20px 16px 8px' }}>
+      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1120, margin: '0 auto', padding: '20px 16px 8px' }}>
         {children}
       </main>
 
       {/* ── Bottom nav — floating pill bar ── */}
-      <nav style={{
+      <nav aria-label="Primary" style={{
         position: 'fixed', left: 12, right: 12,
         bottom: 'max(12px, env(safe-area-inset-bottom))',
         maxWidth: 480, margin: '0 auto',
@@ -97,22 +107,25 @@ function Shell({ nav, theme, onToggle, user, children }: ShellProps) {
         zIndex: 100, backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)',
       }}>
         {nav.map((item) => {
-          const active = activeId === item.id
+          const isActive = active.id === item.id
+          const def = FEATURES.find(f => f.id === item.id)
           return (
             <button
               key={item.id}
-              onClick={() => navigate(NAV_TO_PATH[item.id])}
+              type="button"
+              aria-current={isActive ? 'page' : undefined}
+              onClick={() => navigate(def?.path ?? '/workout')}
               style={{
-                flex: active ? 1.5 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                gap: 7, padding: '11px 10px', borderRadius: 999,
-                background: active ? 'var(--green)' : 'transparent',
-                color: active ? 'var(--on-accent)' : 'var(--text-secondary)',
-                border: 'none', cursor: 'pointer', transition: 'all 0.2s',
+                flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                gap: 7, padding: '11px 10px', minHeight: 44, borderRadius: 999,
+                background: isActive ? 'var(--green)' : 'transparent',
+                color: isActive ? 'var(--on-accent)' : 'var(--text-secondary)',
+                border: 'none', cursor: 'pointer', transition: 'background 0.2s, color 0.2s',
                 fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap',
               }}
             >
-              <span style={{ fontSize: 17, lineHeight: 1 }}>{item.icon}</span>
-              {active && <span>{item.label}</span>}
+              <span aria-hidden="true" style={{ fontSize: 17, lineHeight: 1 }}>{item.icon}</span>
+              <span>{item.label}</span>
             </button>
           )
         })}
@@ -125,18 +138,30 @@ function Shell({ nav, theme, onToggle, user, children }: ShellProps) {
 
 type AuthUserShape = NonNullable<ReturnType<typeof useAuth>['user']>
 
+function PageFallback() {
+  return (
+    <div role="status" aria-live="polite" style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)', fontSize: 13 }}>
+      Loading…
+    </div>
+  )
+}
+
 function TrainingApp({ user }: { user: AuthUserShape }) {
   const { theme, toggleTheme } = useTheme()
 
   return (
     <Shell nav={AUTH_NAV} theme={theme} onToggle={toggleTheme} user={user}>
-      <Routes>
-        <Route path="/"         element={<WorkoutPlanner />} />
-        <Route path="/workout"  element={<WorkoutPlanner />} />
-        <Route path="/marathon" element={<MarathonPlan />} />
-        {/* Catch-all → Workout Planner */}
-        <Route path="*"         element={<WorkoutPlanner />} />
-      </Routes>
+      <ErrorBoundary>
+        <Suspense fallback={<PageFallback />}>
+          <Routes>
+            <Route path="/"          element={<WorkoutPlanner />} />
+            <Route path="/workout/*" element={<WorkoutPlanner />} />
+            <Route path="/marathon/:planId?" element={<MarathonPlan />} />
+            {/* Catch-all → Workout Planner */}
+            <Route path="*"          element={<WorkoutPlanner />} />
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
     </Shell>
   )
 }
@@ -150,7 +175,12 @@ function AuthPage() {
   return (
     <div style={{ position: 'relative' }}>
       {/* Floating theme toggle top-right */}
-      <div style={{ position: 'fixed', top: 16, right: 20, zIndex: 200 }}>
+      <div style={{
+        position: 'fixed',
+        top: 'max(16px, env(safe-area-inset-top))',
+        right: 'max(20px, env(safe-area-inset-right))',
+        zIndex: 200,
+      }}>
         <ThemeToggle theme={theme} onToggle={toggleTheme} />
       </div>
       <AuthGate />
@@ -165,9 +195,9 @@ export default function App() {
 
   // Show auth loading splash
   if (authLoading) return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100dvh', gap: 12, background: 'var(--bg)' }}>
-      <div style={{ width: 44, height: 44, borderRadius: '50%', background: 'var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>🏃</div>
-      <div style={{ fontSize: 14, color: 'var(--text-muted)', fontWeight: 500 }}>Loading…</div>
+    <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100dvh', gap: 12, background: 'var(--bg)' }}>
+      <div aria-hidden="true" style={{ width: 44, height: 44, borderRadius: '50%', background: 'var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>🏃</div>
+      <div style={{ fontSize: 14, color: 'var(--text-secondary)', fontWeight: 500 }}>Loading…</div>
     </div>
   )
 

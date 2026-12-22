@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   loadWeekWorkout, loadDayCompletions,
   addWorkoutSlot, toggleSlotCompletion, setWorkoutSlotsCompleted,
@@ -6,6 +6,8 @@ import {
   copyWorkoutSlots, clearWorkoutDay,
   recordLastPerformed, clearLastPerformedCache,
 } from '../lib/workoutPlan'
+import { deriveDayCompletion } from '../lib/mappers'
+import { toErrorMessage } from '../lib/errors'
 import type { WorkoutSlot, DayCompletion, Weekday } from '../types'
 
 export interface UseWorkoutPlanResult {
@@ -14,8 +16,9 @@ export interface UseWorkoutPlanResult {
   loading:         boolean
   error:           string | null
   saving:          boolean
+  clearError:      () => void
   addSlot:         (params: { weekStart: string; weekday: string; exerciseId: number; sets?: number | null; reps?: string | null; notes?: string }) => Promise<void>
-  toggleCompleted: (id: number, completed: boolean, weekday: Weekday, weekStart: string, allSlots: WorkoutSlot[]) => Promise<void>
+  toggleCompleted: (id: number, completed: boolean, weekday: Weekday, weekStart: string) => Promise<void>
   markDayDone:     (weekStart: string, weekday: Weekday, completed: boolean) => Promise<void>
   updateSlot:      (id: number, fields: { custom_sets?: number | null; custom_reps?: string | null; notes?: string }) => Promise<void>
   removeSlot:      (id: number) => Promise<void>
@@ -31,32 +34,81 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
   const [error,          setError]          = useState<string | null>(null)
   const [saving,         setSaving]         = useState(false)
 
+  // Refs hold the latest state synchronously so async actions never read a
+  // stale render snapshot (and can be cancelled when the week changes).
+  const slotsRef       = useRef<WorkoutSlot[]>([])
+  const dayRef         = useRef<DayCompletion[]>([])
+  const requestRef     = useRef(0)
+
+  const applySlots = useCallback((updater: (prev: WorkoutSlot[]) => WorkoutSlot[]) => {
+    setSlots(prev => {
+      const next = updater(prev)
+      slotsRef.current = next
+      return next
+    })
+  }, [])
+
+  const applyDays = useCallback((updater: (prev: DayCompletion[]) => DayCompletion[]) => {
+    setDayCompletions(prev => {
+      const next = updater(prev)
+      dayRef.current = next
+      return next
+    })
+  }, [])
+
   const fetch = useCallback(async () => {
+    const requestId = ++requestRef.current
     setLoading(true); setError(null)
     try {
       const [s, d] = await Promise.all([
         loadWeekWorkout(weekStart),
         loadDayCompletions(weekStart),
       ])
+      if (requestRef.current !== requestId) return // a newer week request superseded this one
+      slotsRef.current = s
+      dayRef.current = d
       setSlots(s)
       setDayCompletions(d)
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Failed to load workout plan')
-    } finally { setLoading(false) }
+      if (requestRef.current !== requestId) return
+      setError(toErrorMessage(e, 'Failed to load workout plan'))
+    } finally {
+      if (requestRef.current === requestId) setLoading(false)
+    }
   }, [weekStart])
 
-  useEffect(() => { void fetch() }, [fetch])
+  useEffect(() => {
+    // Clear the previous week immediately so stale slots never flash under the
+    // new week header while the request is in flight.
+    slotsRef.current = []
+    dayRef.current = []
+    setSlots([])
+    setDayCompletions([])
+    void fetch()
+  }, [fetch])
+
+  /** Run a mutation with consistent loading/error handling and server resync on failure. */
+  const run = useCallback(async <T,>(fn: () => Promise<T>, fallback: string): Promise<T> => {
+    setSaving(true)
+    setError(null)
+    try {
+      return await fn()
+    } catch (e) {
+      setError(toErrorMessage(e, fallback))
+      void fetch()
+      throw e
+    } finally {
+      setSaving(false)
+    }
+  }, [fetch])
 
   const addSlot = useCallback(async ({ weekStart: ws, weekday, exerciseId, sets, reps, notes }: {
     weekStart: string; weekday: string; exerciseId: number; sets?: number | null; reps?: string | null; notes?: string
   }) => {
-    setSaving(true)
-    try {
-      // When adding to the currently loaded week we already know the day's
-      // next sort order, so skip the extra count round-trip.
+    await run(async () => {
       const sameWeek = ws === weekStart
       const nextOrder = sameWeek
-        ? slots
+        ? slotsRef.current
             .filter(s => s.weekday === weekday)
             .reduce((max, s) => Math.max(max, s.sort_order), 0) + 1
         : undefined
@@ -65,151 +117,136 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
         exercise_id: exerciseId,
         custom_sets: sets ?? null, custom_reps: reps ?? null, notes: notes ?? '',
       }, nextOrder)
-      setSlots(prev => [...prev, created])
-    } finally { setSaving(false) }
-  }, [slots, weekStart])
+      if (sameWeek) applySlots(prev => [...prev, created])
+    }, 'Could not add exercise')
+  }, [run, weekStart, applySlots])
 
   // Toggle an exercise complete/incomplete, then auto-complete/uncomplete the day
-  const toggleCompleted = useCallback(async (
-    id: number, completed: boolean, weekday: Weekday, ws: string, allSlots: WorkoutSlot[]
-  ) => {
-    const now  = new Date().toISOString()
-    const slot = allSlots.find(s => s.id === id)
+  const toggleCompleted = useCallback(async (id: number, completed: boolean, weekday: Weekday, ws: string) => {
+    const current = slotsRef.current
+    const slot = current.find(s => s.id === id)
+    if (!slot) return
 
-    // Compute and apply the optimistic state before touching the network.
-    const updatedSlots = allSlots.map(s => s.id === id ? { ...s, completed } : s)
-    const daySlots     = updatedSlots.filter(s => s.weekday === weekday && s.week_start === ws)
-    const allDone      = daySlots.length > 0 && daySlots.every(s => s.completed)
+    const now = new Date().toISOString()
+    const updatedSlots = current.map(s => s.id === id ? { ...s, completed } : s)
+    const allDone = deriveDayCompletion(
+      updatedSlots.filter(s => s.weekday === weekday && s.week_start === ws)
+    )
 
-    setSlots(prev => prev.map(s => s.id === id ? { ...s, completed } : s))
-    setDayCompletions(prev => {
-      const filtered = prev.filter(d => !(d.weekday === weekday && d.week_start === ws))
-      if (allDone) {
-        return [...filtered, {
-          id: Date.now(), user_id: '', week_start: ws, weekday,
-          completed: true, completed_at: now,
-        }]
-      }
-      return filtered
-    })
-    if (slot && completed) recordLastPerformed(slot.exercise_id, now)
+    // Optimistic UI
+    applySlots(() => updatedSlots)
+    if (allDone) {
+      applyDays(prev => [
+        ...prev.filter(d => !(d.weekday === weekday && d.week_start === ws)),
+        { id: -Date.now(), user_id: slot.user_id, week_start: ws, weekday, completed: true, completed_at: now },
+      ])
+    }
+    if (completed) recordLastPerformed(slot.exercise_id, now)
 
-    setSaving(true)
-    try {
-      // Both writes are independent → one round-trip in parallel.
-      await Promise.all([
+    await run(async () => {
+      const [, dayRow] = await Promise.all([
         toggleSlotCompletion(id, completed, now),
         setDayCompletion(ws, weekday, allDone),
       ])
-      if (slot && !completed) clearLastPerformedCache()
-    } catch (e) {
-      setSlots(allSlots)
-      clearLastPerformedCache()
-      void fetch()
-      throw e
-    } finally { setSaving(false) }
-  }, [fetch])
+      // Replace the optimistic day row with the canonical server row.
+      applyDays(prev => [
+        ...prev.filter(d => !(d.weekday === weekday && d.week_start === ws)),
+        dayRow,
+      ])
+      if (!completed) clearLastPerformedCache()
+    }, 'Could not update exercise')
+  }, [run, applySlots, applyDays])
 
-  // Manually toggle the whole day (regardless of individual exercises)
+  // Manually toggle the whole day. Completion and un-completion are symmetric:
+  // both the day row and every slot on the day are updated together.
   const markDayDone = useCallback(async (ws: string, weekday: Weekday, completed: boolean) => {
     const now = new Date().toISOString()
-    const daySlots = slots.filter(s => s.weekday === weekday && s.week_start === ws)
-    const openSlots = completed ? daySlots.filter(s => !s.completed) : []
+    const daySlots = slotsRef.current.filter(s => s.weekday === weekday && s.week_start === ws)
+    if (daySlots.length === 0) return
+    const daySlotIds = daySlots.map(s => s.id)
 
-    // Optimistic UI update.
-    setDayCompletions(prev => {
-      const filtered = prev.filter(d => !(d.weekday === weekday && d.week_start === ws))
-      if (completed) {
-        return [...filtered, {
-          id: Date.now(), user_id: '', week_start: ws, weekday,
-          completed: true, completed_at: now,
-        }]
-      }
-      return filtered
-    })
-    if (openSlots.length > 0) {
-      setSlots(prev => prev.map(s => s.weekday === weekday && s.week_start === ws
-        ? { ...s, completed: true }
-        : s))
-      for (const s of openSlots) recordLastPerformed(s.exercise_id, now)
+    applySlots(prev => prev.map(s =>
+      s.weekday === weekday && s.week_start === ws ? { ...s, completed } : s
+    ))
+    if (completed) {
+      applyDays(prev => [
+        ...prev.filter(d => !(d.weekday === weekday && d.week_start === ws)),
+        { id: -Date.now(), user_id: daySlots[0].user_id, week_start: ws, weekday, completed: true, completed_at: now },
+      ])
+      for (const s of daySlots) recordLastPerformed(s.exercise_id, now)
     }
 
-    setSaving(true)
-    try {
-      // Day completion + one bulk update for every open slot in parallel.
-      await Promise.all([
+    await run(async () => {
+      const [dayRow] = await Promise.all([
         setDayCompletion(ws, weekday, completed),
-        setWorkoutSlotsCompleted(openSlots.map(s => s.id), true, now),
+        setWorkoutSlotsCompleted(daySlotIds, completed, now),
       ])
-    } catch (e) {
-      clearLastPerformedCache()
-      void fetch()
-      throw e
-    } finally { setSaving(false) }
-  }, [slots, fetch])
+      applyDays(prev => [
+        ...prev.filter(d => !(d.weekday === weekday && d.week_start === ws)),
+        dayRow,
+      ])
+      if (!completed) clearLastPerformedCache()
+    }, 'Could not update day')
+  }, [run, applySlots, applyDays])
 
   const updateSlot = useCallback(async (id: number, fields: { custom_sets?: number | null; custom_reps?: string | null; notes?: string }) => {
-    setSaving(true)
-    try {
+    await run(async () => {
       await updateWorkoutSlot(id, fields)
-      setSlots(prev => prev.map(s => s.id === id ? { ...s, ...fields } : s))
-    } finally { setSaving(false) }
-  }, [])
+      applySlots(prev => prev.map(s => s.id === id ? { ...s, ...fields } : s))
+    }, 'Could not update exercise')
+  }, [run, applySlots])
 
   const removeSlot = useCallback(async (id: number) => {
-    const removed = slots.find(s => s.id === id)
-    setSlots(prev => prev.filter(s => s.id !== id))
-    setSaving(true)
-    try {
+    const removed = slotsRef.current.find(s => s.id === id)
+    applySlots(prev => prev.filter(s => s.id !== id))
+    await run(async () => {
       await removeWorkoutSlot(id)
       if (removed?.completed) clearLastPerformedCache()
-    } catch (e) {
-      void fetch()
-      clearLastPerformedCache()
-      throw e
-    } finally { setSaving(false) }
-  }, [slots, fetch])
+    }, 'Could not remove exercise')
+  }, [run, applySlots])
 
   // Copy exercises to another day (possibly in another week, e.g. "today")
   const copySlots = useCallback(async (slotIds: number[], targetWeekStart: string, targetWeekday: Weekday) => {
-    const source = slots.filter(s => slotIds.includes(s.id)).sort((a, b) => a.sort_order - b.sort_order)
+    const source = slotsRef.current
+      .filter(s => slotIds.includes(s.id))
+      .sort((a, b) => a.sort_order - b.sort_order)
     if (source.length === 0) return 0
-    const base = targetWeekStart === weekStart
-      ? slots
-          .filter(s => s.weekday === targetWeekday && s.week_start === targetWeekStart)
-          .reduce((max, s) => Math.max(max, s.sort_order), 0)
-      : undefined
-    setSaving(true)
-    try {
-      const [created] = await Promise.all([
+
+    return run(async () => {
+      const base = targetWeekStart === weekStart
+        ? slotsRef.current
+            .filter(s => s.weekday === targetWeekday && s.week_start === targetWeekStart)
+            .reduce((max, s) => Math.max(max, s.sort_order), 0)
+        : undefined
+      const [created, dayRow] = await Promise.all([
         copyWorkoutSlots(source, targetWeekStart, targetWeekday, base),
         setDayCompletion(targetWeekStart, targetWeekday, false),
       ])
       if (targetWeekStart === weekStart) {
-        setSlots(prev => [...prev, ...created])
-        setDayCompletions(prev => prev.filter(d => !(d.weekday === targetWeekday && d.week_start === targetWeekStart)))
+        applySlots(prev => [...prev, ...created])
+        applyDays(prev => [
+          ...prev.filter(d => !(d.weekday === targetWeekday && d.week_start === targetWeekStart)),
+          dayRow,
+        ])
       }
       return created.length
-    } finally { setSaving(false) }
-  }, [slots, weekStart])
+    }, 'Could not copy exercises')
+  }, [run, weekStart, applySlots, applyDays])
 
   // Delete all exercises for a day
   const clearDay = useCallback(async (ws: string, weekday: Weekday) => {
-    setSlots(prev => prev.filter(s => !(s.weekday === weekday && s.week_start === ws)))
-    setDayCompletions(prev => prev.filter(d => !(d.weekday === weekday && d.week_start === ws)))
-    setSaving(true)
-    try {
+    applySlots(prev => prev.filter(s => !(s.weekday === weekday && s.week_start === ws)))
+    applyDays(prev => prev.filter(d => !(d.weekday === weekday && d.week_start === ws)))
+    await run(async () => {
       await clearWorkoutDay(ws, weekday)
       clearLastPerformedCache()
-    } catch (e) {
-      void fetch()
-      clearLastPerformedCache()
-      throw e
-    } finally { setSaving(false) }
-  }, [fetch])
+    }, 'Could not clear day')
+  }, [run, applySlots, applyDays])
+
+  const clearError = useCallback(() => setError(null), [])
 
   return {
-    slots, dayCompletions, loading, error, saving,
+    slots, dayCompletions, loading, error, saving, clearError,
     addSlot, toggleCompleted, markDayDone, updateSlot, removeSlot, copySlots, clearDay,
     refetch: fetch,
   }

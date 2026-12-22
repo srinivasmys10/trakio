@@ -5,7 +5,7 @@ export default function Card({ children, style = {}, accent }: CardProps) {
     <div
       style={{
         background: 'var(--surface)',
-        border: `1px solid ${accent ? `${accent}44` : 'var(--border)'}`,
+        border: `1px solid ${accent ? `color-mix(in srgb, ${accent} 35%, transparent)` : 'var(--border)'}`,
         borderRadius: 24,
         padding: 18,
         marginBottom: 14,

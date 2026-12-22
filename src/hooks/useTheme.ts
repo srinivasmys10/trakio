@@ -1,8 +1,6 @@
 import { useState, useEffect } from 'react'
-
-export type Theme = 'dark' | 'light'
-
-const STORAGE_KEY = 'run14k_theme'
+import type { Theme } from '../types'
+import { LS_KEYS, readString, writeString } from '../lib/localStore'
 
 function applyTheme(theme: Theme) {
   if (theme === 'light') {
@@ -10,20 +8,21 @@ function applyTheme(theme: Theme) {
   } else {
     document.documentElement.removeAttribute('data-theme')
   }
+  // Keep the browser UI chrome consistent with the active theme.
+  const meta = document.querySelector('meta[name="theme-color"]')
+  if (meta) meta.setAttribute('content', theme === 'light' ? '#eef0e8' : '#000000')
 }
 
 export function useTheme(): { theme: Theme; toggleTheme: () => void } {
   const [theme, setTheme] = useState<Theme>(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY) as Theme | null
-      if (saved === 'light' || saved === 'dark') return saved
-    } catch { /* ignore */ }
+    const saved = readString(LS_KEYS.theme)
+    if (saved === 'light' || saved === 'dark') return saved
     return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
   })
 
   useEffect(() => {
     applyTheme(theme)
-    try { localStorage.setItem(STORAGE_KEY, theme) } catch { /* ignore */ }
+    writeString(LS_KEYS.theme, theme)
   }, [theme])
 
   const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark')

@@ -39,7 +39,7 @@ export default function BodyDiagram({ areas }: BodyDiagramProps) {
   const primaryArea   = areas[0]?.trim() ?? ''
   const secondaryList = areas.slice(1).map(a => a.trim()).filter(Boolean)
 
-  const primaryKey   = primaryArea ? canonicalArea(primaryArea) : ''
+  const primaryKey    = primaryArea ? canonicalArea(primaryArea) : ''
   const secondaryKeys = new Set(secondaryList.map(canonicalArea))
 
   const fillFor = (region: string): string | null => {
@@ -86,12 +86,16 @@ export default function BodyDiagram({ areas }: BodyDiagramProps) {
     </g>
   )
 
+  const ariaLabel = areas.length > 0
+    ? `Muscle diagram highlighting ${areas.map(titleCase).join(', ')}`
+    : 'Muscle diagram showing front and back of the body'
+
   return (
     <div>
       <svg
         viewBox="0 0 310 316"
         role="img"
-        aria-label="Muscle diagram showing front and back of the body"
+        aria-label={ariaLabel}
         style={{ width: '100%', height: 'auto', display: 'block' }}
       >
         {/* ── FRONT ── */}
@@ -177,7 +181,7 @@ export default function BodyDiagram({ areas }: BodyDiagramProps) {
       {/* ── Legend ── */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 4 }}>
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-          <span style={{ width: 13, height: 13, borderRadius: '50%', background: 'var(--amber)', flexShrink: 0, marginTop: 2 }} />
+          <span aria-hidden="true" style={{ width: 13, height: 13, borderRadius: '50%', background: 'var(--amber)', flexShrink: 0, marginTop: 2 }} />
           <span style={{ fontSize: 13, lineHeight: 1.35, color: 'var(--text-primary)' }}>
             <strong style={{ fontWeight: 700 }}>Primary</strong>{' '}
             <span style={{ color: 'var(--text-secondary)' }}>{primaryArea ? titleCase(primaryArea) : 'Not specified'}</span>
@@ -185,7 +189,7 @@ export default function BodyDiagram({ areas }: BodyDiagramProps) {
         </div>
         {secondaryList.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-            <span style={{ width: 13, height: 13, borderRadius: '50%', background: 'var(--green)', flexShrink: 0, marginTop: 2 }} />
+            <span aria-hidden="true" style={{ width: 13, height: 13, borderRadius: '50%', background: 'var(--green)', flexShrink: 0, marginTop: 2 }} />
             <span style={{ fontSize: 13, lineHeight: 1.35, color: 'var(--text-primary)' }}>
               <strong style={{ fontWeight: 700 }}>Secondary</strong>{' '}
               <span style={{ color: 'var(--text-secondary)' }}>{secondaryList.map(titleCase).join(', ')}</span>

@@ -20,18 +20,23 @@
   --border-input:  rgba(255,255,255,0.14);
   --border-subtle: rgba(255,255,255,0.04);
   --text-primary:  #ffffff;
-  --text-secondary:rgba(255,255,255,0.68);
-  --text-muted:    rgba(255,255,255,0.42);
-  --text-faint:    rgba(255,255,255,0.20);
-  --checkbox-off:  rgba(255,255,255,0.28);
+  --text-secondary:rgba(255,255,255,0.78);
+  --text-muted:    rgba(255,255,255,0.62);
+  --text-faint:    rgba(255,255,255,0.45);
+  --checkbox-off:  rgba(255,255,255,0.4);
   --overlay-dark:  rgba(0,0,0,0.35);
   --green:         #b9f94f;   /* lime  — done / primary accent */
   --blue:          #ffffff;   /* white — selection / neutral highlight */
   --amber:         #ff9a1f;   /* orange */
   --red:           #ff6b5e;
-  --purple:        #ff9a1f;
-  --yellow:        #b9f94f;
+  --purple:        #c58cff;
+  --yellow:        #e8c547;
   --on-accent:     #0b0b0b;   /* text on lime / white pills */
+  --heat-none:     rgba(255,255,255,0.10);
+  --heat-planned:  rgba(255,154,31,0.55);
+  --heat-partial:  rgba(255,255,255,0.85);
+  --heat-done:     #b9f94f;
+  --focus-ring:    #b9f94f;
   --radius-card:   24px;
   --radius-pill:   999px;
   --shadow:        0 10px 30px rgba(0,0,0,0.5);
@@ -56,18 +61,23 @@
   --border-input:  rgba(0,0,0,0.16);
   --border-subtle: rgba(0,0,0,0.05);
   --text-primary:  #0b0b0b;
-  --text-secondary:rgba(0,0,0,0.65);
-  --text-muted:    rgba(0,0,0,0.42);
-  --text-faint:    rgba(0,0,0,0.2);
-  --checkbox-off:  rgba(0,0,0,0.28);
+  --text-secondary:rgba(0,0,0,0.72);
+  --text-muted:    rgba(0,0,0,0.62);
+  --text-faint:    rgba(0,0,0,0.45);
+  --checkbox-off:  rgba(0,0,0,0.4);
   --overlay-dark:  rgba(0,0,0,0.05);
-  --green:         #4d9a00;
+  --green:         #2f7a00;   /* ≥5:1 with white text and on white */
   --blue:          #0b0b0b;
-  --amber:         #e07b00;
-  --red:           #d93a2b;
-  --purple:        #e07b00;
-  --yellow:        #4d9a00;
+  --amber:         #a85a00;
+  --red:           #c2321f;
+  --purple:        #6d3b9e;
+  --yellow:        #8a6d00;
   --on-accent:     #ffffff;
+  --heat-none:     rgba(0,0,0,0.08);
+  --heat-planned:  #a85a00;
+  --heat-partial:  #6b6b6b;
+  --heat-done:     #2f7a00;
+  --focus-ring:    #2f7a00;
   --shadow:        0 8px 24px rgba(0,0,0,0.10);
   color-scheme: light;
 }
@@ -98,22 +108,64 @@ textarea,
 input[type="text"],
 input[type="email"],
 input[type="password"],
-input[type="number"] {
+input[type="number"],
+input[type="search"],
+select {
   font-family: inherit;
   background: var(--bg-input);
   border: 1px solid var(--border-input);
   border-radius: 16px;
   color: var(--text-primary);
-  font-size: 13px;
+  /* 16px prevents iOS Safari from auto-zooming the viewport on focus. */
+  font-size: 16px;
   padding: 11px 14px;
-  outline: none;
   transition: border-color 0.2s;
 }
 textarea { resize: vertical; width: 100%; min-height: 90px; }
-textarea:focus,
-input:focus { border-color: var(--green); }
 
-button { cursor: pointer; font-family: inherit; border: none; outline: none; }
+button { cursor: pointer; font-family: inherit; border: none; background: none; color: inherit; }
+
+/* ─── Focus visibility (WCAG 2.4.7) — never remove focus without a replacement ─ */
+:focus:not(:focus-visible) { outline: none; }
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+[role="button"]:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible { border-color: var(--focus-ring); }
+
+/* ─── Utility classes ─────────────────────────────────────────────────────── */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.skip-link {
+  position: absolute; left: 12px; top: -60px; z-index: 500;
+  background: var(--green); color: var(--on-accent);
+  padding: 10px 16px; border-radius: 999px; font-weight: 700; font-size: 13px;
+  transition: top 0.15s;
+}
+.skip-link:focus { top: max(12px, env(safe-area-inset-top)); }
+.tap { min-width: 44px; min-height: 44px; }
+
+/* ─── Reduced motion (WCAG 2.3.3) ─────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
 
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(6px); }
@@ -144,7 +196,8 @@ button { cursor: pointer; font-family: inherit; border: none; outline: none; }
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 4px;
+  padding: 10px 6px;
+  min-height: 44px;
   margin-bottom: 16px;
   background: transparent;
   border: none;

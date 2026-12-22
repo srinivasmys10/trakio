@@ -1,49 +1,35 @@
 import { useState, useEffect } from 'react'
-import { supabase } from '../lib/supabase'
-import type { AuthUser, AuthState } from '../types'
-
-// ─── Map a raw Supabase user object to our AuthUser shape ─────────────────────
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function toAuthUser(raw: any): AuthUser {
-  const meta = raw.user_metadata ?? {}
-  return {
-    id:        raw.id,
-    email:     raw.email ?? undefined,
-    name:      meta.full_name ?? meta.name ?? undefined,
-    avatarUrl: meta.avatar_url ?? meta.picture ?? undefined,
-    provider:  raw.app_metadata?.provider ?? 'email',
-  }
-}
+import { getSessionUser, subscribeAuthUser } from '../lib/auth'
+import type { AuthState, AuthUser } from '../types'
 
 /**
  * Subscribes to Supabase Auth state changes.
- * Returns { user, loading }:
- *   - loading = true during the initial session check
- *   - user    = null  when signed out, AuthUser when signed in
- *
- * Automatically reflects sign-in / sign-out / Google OAuth redirect.
+ * All Supabase access lives in lib/auth.ts so the hook is a thin React layer.
  */
 export function useAuth(): AuthState {
   const [user,    setUser]    = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
 
   useEffect(() => {
-    // 1. Check the existing session on mount (handles OAuth redirect returns too)
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setUser(session?.user ? toAuthUser(session.user) : null)
+    let active = true
+
+    // 1. Existing session (handles page reloads and the PKCE redirect return)
+    getSessionUser()
+      .then((u) => { if (active) { setUser(u); setLoading(false) } })
+      .catch(() => { if (active) { setUser(null); setLoading(false) } })
+
+    // 2. Future auth transitions. onAuthStateChange also fires INITIAL_SESSION
+    //    and token refreshes, so a failed initial check still resolves loading.
+    const unsubscribe = subscribeAuthUser((u) => {
+      if (!active) return
+      setUser(u)
       setLoading(false)
     })
 
-    // 2. Subscribe to all future auth state transitions
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        setUser(session?.user ? toAuthUser(session.user) : null)
-        setLoading(false)
-      }
-    )
-
-    return () => subscription.unsubscribe()
+    return () => {
+      active = false
+      unsubscribe()
+    }
   }, [])
 
   return { user, loading }
