@@ -4,7 +4,7 @@ import { isBucketAudioUrl, rowToExercise } from './mappers'
 import { appError } from './errors'
 import { runDb } from './db'
 import type { ExerciseLibraryItem, NewExerciseLibraryItem } from '../types'
-import type { ExerciseLibraryRow } from '../types/database'
+import type { ExerciseLibraryRow } from '../types/rows'
 
 // ─── Cache ────────────────────────────────────────────────────────────────────
 
@@ -37,6 +37,7 @@ export async function loadExerciseLibrary(limit = LIBRARY_PAGE_SIZE, offset = 0)
         const { data, error } = await supabase
           .from('exercise_library')
           .select('*')
+          .is('archived_at', null)
           .order('exercise_type')
           .order('sort_order')
           .range(offset, offset + limit - 1)
@@ -188,17 +189,20 @@ export async function updateExercise(
   return rowToExercise(data)
 }
 
-// ─── Delete ───────────────────────────────────────────────────────────────────
+// ─── Delete (archive) ─────────────────────────────────────────────────────────
+// Deleting hides the exercise from the library without removing it from plans
+// that already reference it. Audio is kept for those existing slots.
 
-export async function deleteExercise(id: number, audioUrl?: string | null): Promise<void> {
+export async function deleteExercise(id: number): Promise<void> {
   const userId = await getAuthUserId()
   const data = await runDb<Array<{ id: number }>>(
     async () => {
       const { data, error } = await supabase
         .from('exercise_library')
-        .delete()
+        .update({ archived_at: new Date().toISOString() })
         .eq('id', id)
         .eq('created_by', userId)
+        .is('archived_at', null)
         .select('id')
       return { data: (data as Array<{ id: number }> | null) ?? [], error }
     },
@@ -206,10 +210,6 @@ export async function deleteExercise(id: number, audioUrl?: string | null): Prom
   )
   if ((data?.length ?? 0) === 0) {
     throw appError('forbidden', 'You can only delete exercises you created.')
-  }
-
-  if (audioUrl) {
-    try { await deleteAudio(audioUrl) } catch { /* best-effort cleanup; row is already gone */ }
   }
   clearExerciseCache()
 }

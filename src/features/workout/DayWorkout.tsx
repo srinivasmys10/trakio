@@ -1,9 +1,12 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import AreaHeader from './AreaHeader'
+import ExerciseCountPicker from './ExerciseCountPicker'
+import FocusPicker from './FocusPicker'
 import VirtualList from '../../components/VirtualList'
 import { groupByArea } from './groupByArea'
 import { formatDayMonth, weekdayToDate } from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
+import { buildFocusLabel, type BuildFocusId } from '../../lib/workoutBuilder'
 import {
   WEEKDAYS, exerciseTypeInfo,
   type ExerciseLibraryItem, type Weekday, type WorkoutSlot,
@@ -29,6 +32,7 @@ interface DayWorkoutProps {
   today:             { weekStart: string; weekday: Weekday }
   onToggleExpand:    () => void
   onAdd:             (exerciseId: number) => Promise<boolean>
+  onBuildDay:        (focus: BuildFocusId, count: number) => Promise<number>
   onRemove:          (id: number) => Promise<void>
   onToggle:          (id: number, completed: boolean) => Promise<void>
   onDayToggle:       (completed: boolean) => Promise<void>
@@ -39,9 +43,11 @@ interface DayWorkoutProps {
 
 function DayWorkout({
   day, slots, exercises, saving, weekStart, dayDone, isToday, expanded, today,
-  onToggleExpand, onAdd, onRemove, onToggle, onDayToggle, onCopy, onClearDay, onInspectExercise,
+  onToggleExpand, onAdd, onBuildDay, onRemove, onToggle, onDayToggle, onCopy, onClearDay, onInspectExercise,
 }: DayWorkoutProps) {
   const [showPicker, setShowPicker] = useState(false)
+  const [showBuilder, setShowBuilder] = useState(false)
+  const [builderCount, setBuilderCount] = useState(4)
   const [searchQ,    setSearchQ]    = useState('')
   const [selectedRaw, setSelected]  = useState<Set<number>>(new Set())
   const [notice,     setNotice]     = useState<{ text: string; error?: boolean } | null>(null)
@@ -129,6 +135,20 @@ function DayWorkout({
       setSearchQ('')
     } catch (e: unknown) {
       setNotice({ text: toErrorMessage(e, 'Could not add exercise'), error: true })
+    }
+  }
+
+  const handleBuild = async (focus: BuildFocusId) => {
+    try {
+      const added = await onBuildDay(focus, builderCount)
+      if (added === 0) {
+        setNotice({ text: `No new exercises found for ${buildFocusLabel(focus)}`, error: true })
+        return
+      }
+      setShowBuilder(false)
+      setNotice({ text: `Added ${added} exercise${added !== 1 ? 's' : ''} for ${buildFocusLabel(focus)}` })
+    } catch (e: unknown) {
+      setNotice({ text: toErrorMessage(e, 'Could not build your workout'), error: true })
     }
   }
 
@@ -328,15 +348,48 @@ function DayWorkout({
             </div>
           ))}
 
-          {/* Add exercise picker */}
-          {!showPicker ? (
-            <button
-              type="button"
-              onClick={() => setShowPicker(true)}
-              className="day-add-btn"
-            >
-              <span aria-hidden="true" className="emoji">💪</span> Add exercise
-            </button>
+          {/* Add exercise picker / workout builder */}
+          {showBuilder ? (
+            <div className="builder-card">
+              <div className="builder-card-title">
+                <span aria-hidden="true" className="emoji">✨</span> Build my day
+              </div>
+              <p className="builder-card-hint">
+                Choose how many exercises and a focus for {day}; matching exercises will be added automatically.
+              </p>
+              <ExerciseCountPicker
+                idPrefix={`builder-${day}`}
+                value={builderCount}
+                onChange={setBuilderCount}
+                disabled={saving}
+              />
+              <div className="builder-label">Focus</div>
+              <FocusPicker onPick={focus => void handleBuild(focus)} disabled={saving} />
+              <button
+                type="button"
+                onClick={() => setShowBuilder(false)}
+                className="picker-cancel"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : !showPicker ? (
+            <div className="day-add-actions">
+              <button
+                type="button"
+                onClick={() => { setShowBuilder(true); setShowPicker(false); setSearchQ('') }}
+                className="day-add-btn"
+              >
+                <span aria-hidden="true" className="emoji">✨</span> Build my day
+              </button>
+              <button
+                type="button"
+                onClick={() => { setShowPicker(true); setShowBuilder(false) }}
+                className="day-add-btn"
+              >
+                <span aria-hidden="true" className="emoji">💪</span> Add exercise
+              </button>
+            </div>
           ) : (
             <div className="picker-card">
               <label className="sr-only" htmlFor={`picker-search-${day}`}>Search exercises</label>
@@ -399,6 +452,7 @@ function dayWorkoutPropsEqual(prev: DayWorkoutProps, next: DayWorkoutProps): boo
     prev.exercises !== next.exercises ||
     prev.today.weekStart !== next.today.weekStart || prev.today.weekday !== next.today.weekday ||
     prev.onToggleExpand !== next.onToggleExpand || prev.onAdd !== next.onAdd ||
+    prev.onBuildDay !== next.onBuildDay ||
     prev.onRemove !== next.onRemove || prev.onToggle !== next.onToggle ||
     prev.onDayToggle !== next.onDayToggle || prev.onCopy !== next.onCopy ||
     prev.onClearDay !== next.onClearDay || prev.onInspectExercise !== next.onInspectExercise

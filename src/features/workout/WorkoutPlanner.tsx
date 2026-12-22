@@ -93,7 +93,8 @@ export default function WorkoutPlanner() {
   } = useExerciseLibrary()
   const {
     slots, dayCompletions, loading: planLoading, error: planError, saving: planSaving,
-    addSlot, toggleCompleted, markDayDone, removeSlot, copySlots, clearDay, refetch: refetchPlan,
+    addSlot, addSlots, toggleCompleted, markDayDone, removeSlot, copySlots, clearDay,
+    refetch: refetchPlan,
   } = useWorkoutPlan(weekStart)
   const {
     lastPerformed, loading: lastPerformedLoading, error: lastPerformedError,
@@ -188,7 +189,7 @@ export default function WorkoutPlanner() {
             onBack={closeExercise}
             onEdit={() => setDetailEditItem(selectedExercise)}
             onDelete={async () => {
-              await remove(selectedExercise.id, selectedExercise.audio_url)
+              await remove(selectedExercise.id)
               closeExercise()
             }}
             onPlan={handlePlanExercise}
@@ -243,6 +244,7 @@ export default function WorkoutPlanner() {
                   saving={planSaving}
                   onRetry={retryWeek}
                   onAddSlot={addSlot}
+                  onAddSlots={addSlots}
                   onToggleCompleted={toggleCompleted}
                   onMarkDayDone={markDayDone}
                   onRemoveSlot={removeSlot}

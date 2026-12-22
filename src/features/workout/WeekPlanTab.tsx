@@ -1,7 +1,11 @@
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import WeekPicker from '../../components/WeekPicker'
 import DayWorkout from './DayWorkout'
+import ExerciseCountPicker from './ExerciseCountPicker'
+import FocusPicker from './FocusPicker'
 import { addWeeks, formatWeekRange } from '../../lib/dates'
+import { toErrorMessage } from '../../lib/errors'
+import { buildFocusLabel, buildWorkout, type BuildFocusId } from '../../lib/workoutBuilder'
 import {
   WEEKDAYS,
   type DayCompletion, type ExerciseLibraryItem, type Weekday, type WorkoutSlot,
@@ -19,6 +23,7 @@ interface WeekPlanTabProps {
   saving:             boolean
   onRetry:            () => void
   onAddSlot:          (params: { weekStart: string; weekday: string; exerciseId: number; sets?: number | null; reps?: string | null; notes?: string }) => Promise<boolean>
+  onAddSlots:         (days: Array<{ weekday: Weekday; exerciseIds: number[] }>) => Promise<WorkoutSlot[]>
   onToggleCompleted:  (id: number, completed: boolean, weekday: Weekday, weekStart: string) => Promise<void>
   onMarkDayDone:      (weekStart: string, weekday: Weekday, completed: boolean) => Promise<void>
   onRemoveSlot:       (id: number) => Promise<void>
@@ -29,10 +34,22 @@ interface WeekPlanTabProps {
 
 function WeekPlanTab({
   weekStart, onWeekStartChange, today, slots, dayCompletions, exercises,
-  loading, error, saving, onRetry, onAddSlot, onToggleCompleted,
+  loading, error, saving, onRetry, onAddSlot, onAddSlots, onToggleCompleted,
   onMarkDayDone, onRemoveSlot, onCopySlots, onClearDay, onOpenExercise,
 }: WeekPlanTabProps) {
   const [showPicker, setShowPicker] = useState(false)
+  const [showWeekBuilder, setShowWeekBuilder] = useState(false)
+  const [weekBuilderCount, setWeekBuilderCount] = useState(4)
+  const [weekBuilderDays, setWeekBuilderDays] = useState<Set<Weekday>>(
+    () => new Set<Weekday>(['Monday', 'Wednesday', 'Friday']),
+  )
+  const [weekNotice, setWeekNotice] = useState<{ text: string; error?: boolean } | null>(null)
+
+  useEffect(() => {
+    if (!weekNotice) return
+    const t = setTimeout(() => setWeekNotice(null), 3200)
+    return () => clearTimeout(t)
+  }, [weekNotice])
 
   // Which days are expanded. Default: today (if viewing the current week), else all collapsed.
   const todayWeekStart = today.weekStart
@@ -80,6 +97,7 @@ function WeekPlanTab({
     const result = {} as Record<Weekday, {
       onToggleExpand: () => void
       onAdd: (exerciseId: number) => Promise<boolean>
+      onBuildDay: (focus: BuildFocusId, count: number) => Promise<number>
       onCopy: (slotIds: number[], targetWeekStart: string, targetWeekday: Weekday) => Promise<number>
       onClearDay: () => Promise<void>
       onInspectExercise: (exerciseId: number) => void
@@ -90,6 +108,14 @@ function WeekPlanTab({
       result[day] = {
         onToggleExpand: () => toggleDay(day),
         onAdd: exerciseId => onAddSlot({ weekStart, weekday: day, exerciseId }),
+        onBuildDay: async (focus, count) => {
+          const existingIds = slotsByDay[day].map(s => s.exercise_id)
+          const picked = buildWorkout(exercises, focus, { existingIds, limit: count })
+          if (picked.length === 0) return 0
+          const created = await onAddSlots([{ weekday: day, exerciseIds: picked.map(p => p.id) }])
+          if (created.length === 0) throw new Error('Another change is still saving. Please try again.')
+          return created.length
+        },
         onCopy: onCopySlots,
         onClearDay: () => onClearDay(weekStart, day),
         onInspectExercise: id => {
@@ -101,7 +127,53 @@ function WeekPlanTab({
       }
     }
     return result
-  }, [toggleDay, weekStart, onAddSlot, onCopySlots, onClearDay, exercises, onOpenExercise, onToggleCompleted, onMarkDayDone])
+  }, [
+    toggleDay, weekStart, onAddSlot, onAddSlots, onCopySlots, onClearDay,
+    exercises, onOpenExercise, onToggleCompleted, onMarkDayDone, slotsByDay,
+  ])
+
+  const toggleBuilderDay = useCallback((day: Weekday) => {
+    setWeekBuilderDays(prev => {
+      const next = new Set(prev)
+      if (next.has(day)) next.delete(day)
+      else next.add(day)
+      return next
+    })
+  }, [])
+
+  const handleBuildWeek = async (focus: BuildFocusId) => {
+    if (weekBuilderDays.size === 0) {
+      setWeekNotice({ text: 'Select at least one day to build.', error: true })
+      return
+    }
+    const usage = new Map<number, number>()
+    const plan: Array<{ weekday: Weekday; exerciseIds: number[] }> = []
+    for (const day of WEEKDAYS) {
+      if (!weekBuilderDays.has(day)) continue
+      const existingIds = slotsByDay[day].map(s => s.exercise_id)
+      const picked = buildWorkout(exercises, focus, {
+        existingIds, usage, limit: weekBuilderCount,
+      })
+      if (picked.length === 0) continue
+      for (const ex of picked) usage.set(ex.id, (usage.get(ex.id) ?? 0) + 1)
+      plan.push({ weekday: day, exerciseIds: picked.map(ex => ex.id) })
+    }
+    const plannedTotal = plan.reduce((n, entry) => n + entry.exerciseIds.length, 0)
+    if (plannedTotal === 0) {
+      setWeekNotice({ text: `No new exercises found for ${buildFocusLabel(focus)}`, error: true })
+      return
+    }
+    try {
+      const created = await onAddSlots(plan)
+      if (created.length === 0) throw new Error('Another change is still saving. Please try again.')
+      setShowWeekBuilder(false)
+      setWeekNotice({
+        text: `Added ${created.length} exercise${created.length !== 1 ? 's' : ''} to ${plan.length} day${plan.length !== 1 ? 's' : ''} for ${buildFocusLabel(focus)}`,
+      })
+    } catch (e: unknown) {
+      setWeekNotice({ text: toErrorMessage(e, 'Could not build your week'), error: true })
+    }
+  }
 
   return (
     <>
@@ -207,12 +279,71 @@ function WeekPlanTab({
           <div className="week-tools">
             <button
               type="button"
+              onClick={() => { setShowWeekBuilder(v => !v); setWeekNotice(null) }}
+              aria-expanded={showWeekBuilder}
+              className="week-build-btn"
+            >
+              <span aria-hidden="true" className="emoji">✨</span> Build my week
+            </button>
+            <button
+              type="button"
               onClick={() => setExpandedDays(allExpanded ? new Set() : new Set<Weekday>(WEEKDAYS))}
               className="week-expand-btn"
             >
               {allExpanded ? 'Collapse all' : 'Expand all'}
             </button>
           </div>
+
+          {showWeekBuilder && (
+            <div className="builder-card builder-card--week">
+              <div className="builder-card-title">
+                <span aria-hidden="true" className="emoji">✨</span> Build my week
+              </div>
+              <p className="builder-card-hint">
+                Choose days, how many exercises per day and a focus; matching exercises are added with variety across the week.
+              </p>
+              <div className="builder-label">Days</div>
+              <div role="group" aria-label="Days to build" className="builder-day-grid">
+                {WEEKDAYS.map(d => (
+                  <button
+                    key={d}
+                    type="button"
+                    aria-pressed={weekBuilderDays.has(d)}
+                    aria-label={d}
+                    onClick={() => toggleBuilderDay(d)}
+                    className={weekBuilderDays.has(d) ? 'builder-day-btn builder-day-btn--active' : 'builder-day-btn'}
+                  >
+                    {d.slice(0, 3)}
+                  </button>
+                ))}
+              </div>
+              <ExerciseCountPicker
+                idPrefix="week-builder"
+                value={weekBuilderCount}
+                onChange={setWeekBuilderCount}
+                disabled={saving}
+                label="How many exercises per day?"
+              />
+              <div className="builder-label">Focus</div>
+              <FocusPicker onPick={focus => void handleBuildWeek(focus)} disabled={saving} />
+              <button
+                type="button"
+                onClick={() => setShowWeekBuilder(false)}
+                className="picker-cancel"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {weekNotice && (
+            <div
+              role={weekNotice.error ? 'alert' : 'status'}
+              className={weekNotice.error ? 'day-notice day-notice--error' : 'day-notice'}
+            >
+              {weekNotice.error ? '⚠ ' : <><span className="check-mark" aria-hidden="true" /> </>}{weekNotice.text}
+            </div>
+          )}
 
           {WEEKDAYS.map(day => {
             const handlers = dayHandlers[day]
@@ -232,6 +363,7 @@ function WeekPlanTab({
                 onCopy={handlers.onCopy}
                 onClearDay={handlers.onClearDay}
                 onAdd={handlers.onAdd}
+                onBuildDay={handlers.onBuildDay}
                 onRemove={onRemoveSlot}
                 onInspectExercise={handlers.onInspectExercise}
                 onToggle={handlers.onToggle}
