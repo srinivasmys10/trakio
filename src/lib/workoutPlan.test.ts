@@ -14,8 +14,8 @@ vi.mock('./supabase', () => ({
 vi.mock('./auth', () => ({ getAuthUserId: authIdMock }))
 
 import {
-  addWorkoutSlot, clearActivityCache, clearLastPerformedCache, getLastPerformedCache,
-  loadActivityRange, loadAllLastPerformed, loadWeekWorkout,
+  addWorkoutSlot, addWorkoutSlots, clearActivityCache, clearLastPerformedCache,
+  getLastPerformedCache, loadActivityRange, loadAllLastPerformed, loadWeekWorkout,
   recordLastPerformed, setDayCompletion, setWorkoutSlotsCompleted,
 } from './workoutPlan'
 
@@ -168,6 +168,40 @@ describe('addWorkoutSlot', () => {
     expect(slot.id).toBe(1)
     expect(insertRecovered.insert).toHaveBeenCalledWith(expect.objectContaining({ sort_order: 5 }))
     expect(supabaseMock.from).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('addWorkoutSlots', () => {
+  it('inserts all generated exercises in a single request with explicit day order', async () => {
+    const q = query({ data: [slotRow, { ...slotRow, id: 2, sort_order: 2 }], error: null })
+    supabaseMock.from.mockReturnValueOnce(q)
+
+    const slots = await addWorkoutSlots('2026-10-05', [
+      { weekday: 'Monday', exerciseId: 7, sortOrder: 1 },
+      { weekday: 'Monday', exerciseId: 8, sortOrder: 2 },
+    ])
+    expect(slots).toHaveLength(2)
+    expect(supabaseMock.from).toHaveBeenCalledTimes(1)
+    expect(q.insert).toHaveBeenCalledWith([
+      expect.objectContaining({
+        user_id: 'user-1', week_start: '2026-10-05', weekday: 'Monday',
+        exercise_id: 7, sort_order: 1,
+      }),
+      expect.objectContaining({
+        user_id: 'user-1', week_start: '2026-10-05', weekday: 'Monday',
+        exercise_id: 8, sort_order: 2,
+      }),
+    ])
+    const rows = (q.insert as ReturnType<typeof vi.fn>).mock.calls[0][0] as Array<Record<string, unknown>>
+    for (const row of rows) {
+      expect(row).not.toHaveProperty('completed')
+      expect(row).not.toHaveProperty('completed_at')
+    }
+  })
+
+  it('skips the database call when there is nothing to add', async () => {
+    await expect(addWorkoutSlots('2026-10-05', [])).resolves.toEqual([])
+    expect(supabaseMock.from).not.toHaveBeenCalled()
   })
 })
 

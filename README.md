@@ -2,9 +2,10 @@
 
 A mobile-first training companion with two focused features:
 
-- **Workout Planner** — plan a Monday-based week, track per-exercise and per-day
-  completion, review a six-month activity heatmap, and maintain a shared
-  exercise library with optional voice cues.
+- **Workout Planner** — plan a Monday-based week, build a day or the week from
+  a focus like full body, upper/lower body, biceps or triceps, track
+  per-exercise and per-day completion, review a six-month activity heatmap, and
+  maintain a shared exercise library with optional voice cues.
 - **Marathon Plan** — follow a 26-week sub-3:30 marathon plan with a week view,
   an all-weeks overview, per-plan progress and a race countdown.
 

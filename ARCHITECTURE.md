@@ -69,6 +69,7 @@ trakio/
 │   │   ├── favourites.ts      # server favourites + legacy localStorage import
 │   │   ├── marathonProgress.ts# server per-plan, date-keyed progress + legacy import
 │   │   ├── exerciseLibrary.ts # exercise_library CRUD + audio upload/delete
+│   │   ├── workoutBuilder.ts  # focus-based day/week exercise selection
 │   │   └── workoutPlan.ts     # workout slots, day completions, heatmap
 │   ├── hooks/
 │   │   ├── useAuth.ts
@@ -251,7 +252,13 @@ Tabs:
    collapsible `DayWorkout` cards. Days expand by default only for today.
    `DayWorkout` supports adding from the library, per-exercise completion,
    whole-day completion/uncompletion, copying selected exercises to another day
-   or today, clearing a day, and opening the exercise detail view.
+   or today, clearing a day, and opening the exercise detail view. Each expanded
+   day has a **Build my day** action and the week has **Build my week**: choose
+   how many exercises to add, then pick a focus (full body, upper/lower body,
+   biceps, triceps, chest, back, shoulders, core, cardio) and
+   `lib/workoutBuilder.ts` selects matching, balanced
+   exercises (skipping ones already on the day; the week builder prefers
+   least-used exercises so days differ) and inserts them in one request.
 3. **Library** — `features/library/LibraryPanel.tsx` provides search by name or
    impact area, exercise-type filters, area-grouped results, and add/edit/delete
    actions. Edit and delete controls appear only for exercises created by the

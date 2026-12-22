@@ -102,6 +102,49 @@ export async function addWorkoutSlot(
   return rowToSlot(data)
 }
 
+// ─── Bulk add slots (workout builder) ────────────────────────────────────────
+
+export interface NewWorkoutSlotEntry {
+  weekday: Weekday
+  exerciseId: number
+  sortOrder: number
+}
+
+/**
+ * Inserts multiple generated exercises in one request. Used by "Build my
+ * day/week"; callers supply explicit per-day sort orders so one round trip
+ * creates the whole selection.
+ */
+export async function addWorkoutSlots(
+  weekStart: string,
+  entries: NewWorkoutSlotEntry[],
+): Promise<WorkoutSlot[]> {
+  if (entries.length === 0) return []
+  const userId = await getAuthUserId()
+  const rows = entries.map(entry => ({
+    user_id: userId,
+    week_start: weekStart,
+    weekday: entry.weekday,
+    exercise_id: entry.exerciseId,
+    custom_sets: null,
+    custom_reps: null,
+    notes: '',
+    sort_order: entry.sortOrder,
+  }))
+
+  const inserted = await runDb<WorkoutPlanRowWithExercise[]>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .insert(rows)
+        .select(SLOT_SELECT)
+      return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
+    },
+    { fallback: 'Could not add the exercises. Please try again.', idempotent: false },
+  )
+  return (inserted ?? []).map(rowToSlot)
+}
+
 // ─── Copy slots to another day / clear a day ─────────────────────────────────
 
 /** Copies the given slots to a target week + weekday. Copies start uncompleted. */

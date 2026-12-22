@@ -2,11 +2,12 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react
 import { addWeeks } from '../lib/dates'
 import {
   loadWeekWorkout, loadDayCompletions,
-  addWorkoutSlot, toggleSlotCompletion, setWorkoutSlotsCompleted,
+  addWorkoutSlot, addWorkoutSlots, toggleSlotCompletion, setWorkoutSlotsCompleted,
   setDayCompletion, updateWorkoutSlot, removeWorkoutSlot,
   copyWorkoutSlots, clearWorkoutDay,
   recordLastPerformed, clearLastPerformedCache, clearActivityCache,
 } from '../lib/workoutPlan'
+import type { NewWorkoutSlotEntry } from '../lib/workoutPlan'
 import { deriveDayCompletion } from '../lib/mappers'
 import { toErrorMessage } from '../lib/errors'
 import type { WorkoutSlot, DayCompletion, Weekday } from '../types'
@@ -146,6 +147,7 @@ export interface UseWorkoutPlanResult {
   saving:          boolean
   clearError:      () => void
   addSlot:         (params: { weekStart: string; weekday: string; exerciseId: number; sets?: number | null; reps?: string | null; notes?: string }) => Promise<boolean>
+  addSlots:        (days: Array<{ weekday: Weekday; exerciseIds: number[] }>) => Promise<WorkoutSlot[]>
   toggleCompleted: (id: number, completed: boolean, weekday: Weekday, weekStart: string) => Promise<void>
   markDayDone:     (weekStart: string, weekday: Weekday, completed: boolean) => Promise<void>
   updateSlot:      (id: number, fields: { custom_sets?: number | null; custom_reps?: string | null; notes?: string }) => Promise<void>
@@ -352,6 +354,33 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
     return true
   }, [run, applySlots])
 
+  // Bulk-add generated exercises across one or more days in the active week.
+  // Used by "Build my day" and "Build my week".
+  const addSlots = useCallback(async (days: Array<{ weekday: Weekday; exerciseIds: number[] }>): Promise<WorkoutSlot[]> => {
+    if (savingRef.current) return []
+    const ws = weekRef.current
+    const existing = slotsRef.current
+    const entries: NewWorkoutSlotEntry[] = []
+    for (const day of days) {
+      const daySlots = existing.filter(s => s.weekday === day.weekday && s.week_start === ws)
+      const seen = new Set(daySlots.map(s => s.exercise_id))
+      let nextOrder = daySlots.reduce((max, s) => Math.max(max, s.sort_order), 0) + 1
+      for (const exerciseId of day.exerciseIds) {
+        if (seen.has(exerciseId)) continue
+        seen.add(exerciseId)
+        entries.push({ weekday: day.weekday, exerciseId, sortOrder: nextOrder++ })
+      }
+    }
+    if (entries.length === 0) return []
+
+    return run(async () => {
+      const created = await addWorkoutSlots(ws, entries)
+      if (ws === weekRef.current) applySlots(prev => [...prev, ...created], ws)
+      else invalidateWeek(ws)
+      return created
+    }, 'Could not add exercises')
+  }, [run, applySlots])
+
   // Toggle an exercise complete/incomplete, then auto-complete/uncomplete the day
   const toggleCompleted = useCallback(async (id: number, completed: boolean, weekday: Weekday, ws: string) => {
     if (savingRef.current) return
@@ -542,7 +571,7 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
     slots: viewSlots, dayCompletions: viewDays, loading: viewLoading, error: viewError,
     saving,
     clearError,
-    addSlot, toggleCompleted, markDayDone, updateSlot, removeSlot, copySlots, clearDay,
+    addSlot, addSlots, toggleCompleted, markDayDone, updateSlot, removeSlot, copySlots, clearDay,
     refetch,
   }
 }
