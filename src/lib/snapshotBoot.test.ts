@@ -32,7 +32,8 @@ const session = (patch: Record<string, unknown> = {}) => JSON.stringify({
   access_token: 'a', refresh_token: 'r', expires_at: NOW / 1000 + 3600, user: { id: USER }, ...patch,
 })
 const snapshot = (patch: Record<string, unknown> = {}) => JSON.stringify({ v: 1, user: USER, day: TODAY, html: '<main>week</main>', ...patch })
-const BASE = { [KEY]: session(), trakio_screen_v1: snapshot() }
+// Typed as a plain string map so cases can add or look up any key.
+const BASE: Record<string, string | null> = { [KEY]: session(), trakio_screen_v1: snapshot() }
 
 const CASES: Case[] = [
   { name: 'shows today’s snapshot for the signed-in user', shows: true },
@@ -116,7 +117,10 @@ describe('isPlannerUrl', () => {
 describe('theme boot script', () => {
   function runTheme(saved: string | null, systemLight: boolean) {
     const attrs: Record<string, string> = {}
-    const meta = { content: '#000000', setAttribute: (_: string, v: string) => { meta.content = v } }
+    const meta: { content: string; setAttribute: (name: string, value: string) => void } = {
+      content: '#000000',
+      setAttribute: (_name, value) => { meta.content = value },
+    }
     const window = {
       localStorage: { getItem: () => saved },
       matchMedia: () => ({ matches: systemLight }),
