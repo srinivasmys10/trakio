@@ -25,7 +25,7 @@ vi.mock('./auth', () => ({ getAuthUserId: authIdMock }))
 
 import {
   addExercise, clearExerciseCache, deleteExercise,
-  getCachedExerciseLibrary, loadExerciseLibrary, restoreExercise, subscribeExerciseLibrary, updateExercise,
+  getCachedExerciseLibrary, LIBRARY_PAGE_SIZE, loadExerciseLibrary, restoreExercise, subscribeExerciseLibrary, updateExercise,
 } from './exerciseLibrary'
 import type { ExerciseLibraryRow } from '../types/rows'
 
@@ -122,6 +122,32 @@ describe('loadExerciseLibrary', () => {
     supabaseMock.from.mockReturnValue(query({ data: [exRow], error: null }))
     await loadExerciseLibrary(10, 0)
     await loadExerciseLibrary(10, 10)
+    expect(supabaseMock.from).toHaveBeenCalledTimes(2)
+  })
+
+  it('loads every page so shared libraries larger than one page are complete', async () => {
+    const rows: ExerciseLibraryRow[] = Array.from({ length: LIBRARY_PAGE_SIZE + 7 }, (_, i) => ({
+      ...exRow, id: i + 1, name: `Exercise ${i + 1}`, sort_order: i,
+    }))
+    const ranges: Array<[number, number]> = []
+    supabaseMock.from.mockImplementation(() => {
+      let start = 0
+      let end = LIBRARY_PAGE_SIZE - 1
+      const q: Record<string, unknown> = {}
+      for (const method of ['select', 'eq', 'order', 'is']) q[method] = vi.fn(() => q)
+      q.range = vi.fn((from: number, to: number) => { start = from; end = to; ranges.push([from, to]); return q })
+      q.then = (resolve: (v: QueryResult) => unknown) =>
+        Promise.resolve({ data: rows.slice(start, end + 1), error: null }).then(resolve)
+      return q
+    })
+
+    const items = await loadExerciseLibrary()
+    expect(items).toHaveLength(LIBRARY_PAGE_SIZE + 7)
+    expect(items[items.length - 1].name).toBe(`Exercise ${LIBRARY_PAGE_SIZE + 7}`)
+    expect(ranges).toEqual([[0, LIBRARY_PAGE_SIZE - 1], [LIBRARY_PAGE_SIZE, LIBRARY_PAGE_SIZE * 2 - 1]])
+
+    const cached = await loadExerciseLibrary()
+    expect(cached).toBe(items)
     expect(supabaseMock.from).toHaveBeenCalledTimes(2)
   })
 

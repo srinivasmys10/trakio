@@ -42,31 +42,45 @@ export function getCachedExerciseLibrary(): ExerciseLibraryItem[] | null { retur
 
 export const LIBRARY_PAGE_SIZE = 200
 
-export async function loadExerciseLibrary(limit = LIBRARY_PAGE_SIZE, offset = 0): Promise<ExerciseLibraryItem[]> {
-  if (offset === 0 && _cache) return _cache
-  if (offset === 0 && _inflight) return _inflight
+async function loadExercisePage(limit: number, offset: number): Promise<ExerciseLibraryItem[]> {
+  const rows = await runDb<ExerciseLibraryRow[]>(
+    async () => {
+      const { data, error } = await supabase
+        .from('exercise_library')
+        .select('*')
+        .is('archived_at', null)
+        .order('exercise_type')
+        .order('sort_order')
+        .range(offset, offset + limit - 1)
+      return { data: (data as ExerciseLibraryRow[] | null) ?? [], error }
+    },
+    { fallback: 'Could not load the exercise library. Please try again.' },
+  )
+  return (rows ?? []).map(rowToExercise)
+}
 
-  const load = async () => {
-    const rows = await runDb<ExerciseLibraryRow[]>(
-      async () => {
-        const { data, error } = await supabase
-          .from('exercise_library')
-          .select('*')
-          .is('archived_at', null)
-          .order('exercise_type')
-          .order('sort_order')
-          .range(offset, offset + limit - 1)
-        return { data: (data as ExerciseLibraryRow[] | null) ?? [], error }
-      },
-      { fallback: 'Could not load the exercise library. Please try again.' },
-    )
-    return (rows ?? []).map(rowToExercise)
+/**
+ * Loads the library. Called without a limit it loads every active page and
+ * caches the complete list. Passing a limit (or a non-zero offset) reads just
+ * that single page for callers that paginate themselves.
+ */
+export async function loadExerciseLibrary(limit?: number, offset = 0): Promise<ExerciseLibraryItem[]> {
+  if (limit !== undefined || offset !== 0) {
+    return loadExercisePage(limit ?? LIBRARY_PAGE_SIZE, offset)
   }
-
-  if (offset > 0) return load()
+  if (_cache) return _cache
+  if (_inflight) return _inflight
 
   const generation = _generation
-  const request: Promise<ExerciseLibraryItem[]> = load().then((items) => {
+  const loadAll = async (): Promise<ExerciseLibraryItem[]> => {
+    const items: ExerciseLibraryItem[] = []
+    for (let pageOffset = 0; ; pageOffset += LIBRARY_PAGE_SIZE) {
+      const page = await loadExercisePage(LIBRARY_PAGE_SIZE, pageOffset)
+      items.push(...page)
+      if (page.length < LIBRARY_PAGE_SIZE || _generation !== generation) return items
+    }
+  }
+  const request: Promise<ExerciseLibraryItem[]> = loadAll().then((items) => {
     if (_generation === generation) _cache = items
     if (_inflight === request) _inflight = null
     return items

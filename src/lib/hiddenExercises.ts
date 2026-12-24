@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import { getAuthUserId } from './auth'
 import { runDb } from './db'
+import { appError } from './errors'
 import type { ExerciseLibraryItem } from '../types'
 import type { HiddenExerciseRow } from '../types/rows'
 
@@ -85,7 +86,9 @@ function change(id: number, hide: boolean): Set<number> {
 
 /** Hides an exercise for you. Applies at once; rolled back if the request fails. */
 export async function hideExercise(id: number): Promise<void> {
+  const started = generation
   const userId = await getAuthUserId()
+  if (generation !== started) throw appError('not-authenticated', 'Your account changed. Please try hiding that exercise again.')
   const wasHidden = hidden?.has(id) ?? false
   change(id, true)
   try {
@@ -99,14 +102,18 @@ export async function hideExercise(id: number): Promise<void> {
       { fallback: 'Could not hide that exercise. Please try again.' },
     )
   } catch (e) {
-    if (!wasHidden) change(id, false)
+    // Only roll back the same account's optimistic change; after sign-out the
+    // shared set belongs to the next account (or has been cleared).
+    if (!wasHidden && generation === started) change(id, false)
     throw e
   }
 }
 
 /** Shows a hidden exercise again (also Undo for hideExercise). */
 export async function unhideExercise(id: number): Promise<void> {
+  const started = generation
   const userId = await getAuthUserId()
+  if (generation !== started) throw appError('not-authenticated', 'Your account changed. Please try showing that exercise again.')
   const wasHidden = hidden?.has(id) ?? false
   change(id, false)
   try {
@@ -122,7 +129,7 @@ export async function unhideExercise(id: number): Promise<void> {
       { fallback: 'Could not show that exercise again. Please try again.' },
     )
   } catch (e) {
-    if (wasHidden) change(id, true)
+    if (wasHidden && generation === started) change(id, true)
     throw e
   }
 }

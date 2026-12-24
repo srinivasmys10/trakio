@@ -13,14 +13,23 @@ export interface UseFavouritesResult {
 export function useFavourites(): UseFavouritesResult {
   const [favourites, setFavourites] = useState<Set<number>>(new Set())
   const favouritesRef = useRef<Set<number>>(new Set())
+  // Exercises toggled before the initial load resolves; keep those local
+  // choices instead of letting the older server snapshot overwrite them.
+  const toggledRef = useRef<Set<number>>(new Set())
 
   useEffect(() => {
     let active = true
     void loadFavourites()
       .then(loaded => {
         if (!active) return
-        favouritesRef.current = loaded
-        setFavourites(loaded)
+        const merged = new Set(loaded)
+        for (const id of toggledRef.current) {
+          if (favouritesRef.current.has(id)) merged.add(id)
+          else merged.delete(id)
+        }
+        toggledRef.current.clear()
+        favouritesRef.current = merged
+        setFavourites(merged)
       })
       .catch(() => { /* favourites are non-critical; keep empty state */ })
     return () => { active = false }
@@ -31,6 +40,7 @@ export function useFavourites(): UseFavouritesResult {
     const next = new Set(favouritesRef.current)
     if (wasFavourite) next.delete(exerciseId)
     else next.add(exerciseId)
+    toggledRef.current.add(exerciseId)
     favouritesRef.current = next
     setFavourites(next)
 

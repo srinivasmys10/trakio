@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { getAuthUserId } from './auth'
+import { appError } from './errors'
 import { runDb } from './db'
 import { LS_KEYS, readString, writeString } from './localStore'
 import { DEFAULT_SPLIT, parseSplit, type WeekSplit } from './weekSplit'
@@ -71,12 +72,13 @@ export async function loadAccountSplit(owner: string): Promise<Reconciled> {
   return reconcileSplit(row?.week_split ?? null, readString(LS_KEYS.weekSplit), owner)
 }
 
-export async function saveAccountSplit(split: WeekSplit): Promise<void> {
+export async function saveAccountSplit(owner: string, split: WeekSplit): Promise<void> {
   const userId = await getAuthUserId()
+  if (userId !== owner) throw appError('not-authenticated', 'Your account changed before the split could be saved.')
   const value = { v: 1, days: split } as unknown as Json
   await runDb<null>(
     async () => {
-      const { error } = await supabase.from('user_profiles').update({ week_split: value }).eq('id', userId)
+      const { error } = await supabase.from('user_profiles').update({ week_split: value }).eq('id', owner)
       return { data: null, error }
     },
     { fallback: 'Could not save your split to your account. It is saved on this device.' },

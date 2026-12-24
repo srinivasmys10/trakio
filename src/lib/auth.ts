@@ -143,6 +143,8 @@ export async function signOut(): Promise<void> {
       clearActivityCache()
       const { clearWorkoutPlanCache } = await import('../hooks/useWorkoutPlan')
       clearWorkoutPlanCache()
+      const { clearSavedSplitStore } = await import('../features/workout/splitStore')
+      clearSavedSplitStore()
     } catch { /* best-effort cache cleanup */ }
   }
   if (resultError) throw new Error(mapAuthError(resultError, 'generic'))
