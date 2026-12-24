@@ -136,6 +136,8 @@ export async function signOut(): Promise<void> {
     try {
       const { clearExerciseCache } = await import('./exerciseLibrary')
       clearExerciseCache()
+      const { clearHiddenExercises } = await import('./hiddenExercises')
+      clearHiddenExercises()
       const { clearLastPerformedCache, clearActivityCache } = await import('./workoutPlan')
       clearLastPerformedCache()
       clearActivityCache()

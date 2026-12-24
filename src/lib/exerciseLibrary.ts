@@ -20,6 +20,21 @@ export function clearExerciseCache(): void {
   _inflight = null
 }
 
+// ─── Change notifications ─────────────────────────────────────────────────────
+// Several screens (the planner, each mode's library and exercise sheet) keep
+// their own copy of the list; deleting or restoring tells all of them to reload.
+
+const listeners = new Set<() => void>()
+
+export function subscribeExerciseLibrary(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+function notifyExerciseLibrary(): void {
+  for (const listener of listeners) listener()
+}
+
 /** Synchronous read of the already-loaded library (null when not loaded). */
 export function getCachedExerciseLibrary(): ExerciseLibraryItem[] | null { return _cache }
 
@@ -148,4 +163,28 @@ export async function deleteExercise(id: number): Promise<void> {
     throw appError('forbidden', 'You can only delete exercises you created.')
   }
   clearExerciseCache()
+  notifyExerciseLibrary()
+}
+
+/** Undo for deleteExercise: puts an exercise you created back in the library. */
+export async function restoreExercise(id: number): Promise<void> {
+  const userId = await getAuthUserId()
+  const data = await runDb<Array<{ id: number }>>(
+    async () => {
+      const { data, error } = await supabase
+        .from('exercise_library')
+        .update({ archived_at: null })
+        .eq('id', id)
+        .eq('created_by', userId)
+        .not('archived_at', 'is', null)
+        .select('id')
+      return { data: (data as Array<{ id: number }> | null) ?? [], error }
+    },
+    { fallback: 'Could not restore the exercise. Please try again.' },
+  )
+  if ((data?.length ?? 0) === 0) {
+    throw appError('not-found', 'That exercise could not be restored.')
+  }
+  clearExerciseCache()
+  notifyExerciseLibrary()
 }

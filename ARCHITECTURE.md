@@ -581,6 +581,7 @@ Apply in filename order:
    `running_enrollments` (with a sub-3:30 backfill) and `free_runs`.
 9. `20261224000002_user_week_split.sql` — additive: `user_profiles.week_split`.
 10. `20261224000003_saved_week_splits.sql` — additive: `saved_week_splits`.
+11. `20261224000004_hidden_exercises.sql` — additive: `hidden_exercises`.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -726,6 +727,17 @@ user. Owner-only select, insert and update. The migration backfills an active
 `run_date`, `distance_m` 0–200 000, `duration_s` 0–86 400 (at least one is
 required), `notes` ≤ 500 characters, `created_at`, `updated_at`. Owner-only
 CRUD.
+
+### `hidden_exercises` — exercises hidden from your own library
+
+Primary key `(user_id, exercise_id)`; `exercise_id` references
+`exercise_library` (on delete cascade). Owner-only select, insert and delete.
+The exercise row is never changed, so other users still see it.
+`lib/hiddenExercises.ts` loads the set once per user (also in the startup
+prefetch), hides/unhides optimistically with rollback, and notifies
+subscribers; `useExerciseLibrary` filters `exercises` with it, so every
+library screen, builder and picker leaves hidden exercises out, and exposes
+`hiddenExercises`, `hide` and `unhide`. Cleared on sign-out.
 
 ### `saved_week_splits` — named Build-my-week splits
 

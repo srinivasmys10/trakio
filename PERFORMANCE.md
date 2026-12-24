@@ -217,12 +217,42 @@ By explicit sign-off, the 10× objective for this workload is closed as follows:
   still need the same JS. Reopening 10× means an SSR architecture project, not
   further optimization of this app.
 
+## Saved last-screen snapshot (24 Dec 2026, phase 1 of `docs/SSR_PLAN.md`)
+
+The 32.4 ms result above came from painting HTML before any JavaScript runs.
+The app now does that without a server, on repeat visits:
+
+- After the planner's week view settles (and when the page is hidden or
+  closed), a copy of its HTML is saved in localStorage for this user and day
+  (`src/lib/screenSnapshot.ts`). Dialogs, menus, toasts, builders and notices
+  are left out; the copy is capped at 300 kB.
+- An inline script in `index.html` (`src/lib/snapshotBoot.ts`, injected by
+  `vite.config.ts`) paints that copy before any module loads, only if it is the
+  planner's current week, today's copy, the same signed-in user with an
+  unexpired session, and no default mode would redirect. The copy is `inert`,
+  so taps do nothing until React replaces it.
+- With the copy on screen, `main.tsx` waits up to 1.5 s (instead of 120 ms) for
+  the week's data before mounting, so React swaps the copy straight for the
+  live week rather than a loading state.
+- The copy is removed on sign-out. Turn it off on a device with
+  `localStorage.trakio_snapshot_off = '1'`.
+- The theme is now also applied by an inline script before first paint.
+
+Trade-offs: the first visit of the day gets no benefit; for a moment the
+screen shows the last saved state of this device (a tick made on another
+device appears when the live week replaces it); taps during that moment do
+nothing.
+
+**Not measured yet.** Run `npm run bench` (see `scripts/bench/README.md`) and
+record the results here. The gate in `docs/SSR_PLAN.md`: repeat-visit ready
+≤ 47 ms, with interactive no later than with the snapshot off.
+
 ## Reproducing
 
 ```sh
-VITE_SUPABASE_URL=... VITE_SUPABASE_ANON_KEY=... npm run build
-npm run preview            # serves dist
-# start the mock Supabase, a baseline build on another port, and headless
-# Chrome with --remote-debugging-port, then run the benchmark scripts against
-# both builds with 4× CPU throttling.
+npm run bench   # see scripts/bench/README.md
 ```
+
+The startup measurement is restored in `scripts/bench/`. The primary-flow and
+isolated-interaction scripts from 22 Dec were never committed and are not
+included.

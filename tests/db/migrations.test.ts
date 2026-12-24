@@ -34,6 +34,7 @@ describe('migrations', () => {
       '20261224000001_running_enrollments_free_runs.sql',
       '20261224000002_user_week_split.sql',
       '20261224000003_saved_week_splits.sql',
+      '20261224000004_hidden_exercises.sql',
     ])
   })
 
@@ -613,6 +614,33 @@ describe('saved week splits migration', () => {
     }
     await expectRejected(db.query(`insert into public.saved_week_splits (name, days) values ('Split 13', $1)`, [days]))
     await db.query(`delete from public.saved_week_splits`)
+  })
+})
+
+describe('hidden exercises migration', () => {
+  it('lets a user hide someone else’s exercise for themselves only', async () => {
+    await signInAs(db, USER_B)
+    const shared = await insertExercise('Bob shared row')
+
+    await signInAs(db, USER_A)
+    await db.query('insert into public.hidden_exercises (exercise_id) values ($1)', [shared])
+    await expectRejected(db.query('insert into public.hidden_exercises (exercise_id) values ($1)', [shared]))
+    expect((await db.query('select exercise_id from public.hidden_exercises')).rows).toHaveLength(1)
+    // The exercise itself is untouched and still visible.
+    expect((await db.query('select id from public.exercise_library where id = $1 and archived_at is null', [shared])).rows).toHaveLength(1)
+
+    // B sees no hidden rows and cannot hide on A's behalf or unhide A's row.
+    await signInAs(db, USER_B)
+    expect((await db.query('select * from public.hidden_exercises')).rows).toEqual([])
+    await expectRejected(db.query('insert into public.hidden_exercises (user_id, exercise_id) values ($1, $2)', [USER_A, shared]))
+    await db.query('delete from public.hidden_exercises')
+    const left = await queryAsSuperuser<{ user_id: string }>(db, 'select user_id from public.hidden_exercises')
+    expect(left).toEqual([{ user_id: USER_A }])
+
+    // A can unhide.
+    await signInAs(db, USER_A)
+    await db.query('delete from public.hidden_exercises where exercise_id = $1', [shared])
+    expect((await db.query('select * from public.hidden_exercises')).rows).toEqual([])
   })
 })
 

@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+vi.mock('./supabase', () => ({ supabase: {}, supabaseUrl: 'https://project.supabase.co' }))
+vi.mock('./auth', () => ({ getAuthUserId: vi.fn() }))
 import { DEFAULT_SPLIT, SPLIT_PRESETS, splitFromPreset } from './weekSplit'
 import {
   MAX_SAVED_SPLITS, matchingSaved, rowsToSaved, sameSplit, sortSaved, suggestSplitName, validateSplitName,

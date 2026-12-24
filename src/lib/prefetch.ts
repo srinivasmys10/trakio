@@ -2,6 +2,7 @@ import { localISO, mondayOf } from './dates'
 import { getStoredSessionUser } from './auth'
 import { loadExerciseLibrary } from './exerciseLibrary'
 import { loadAllLastPerformed } from './workoutPlan'
+import { loadHiddenExercises } from './hiddenExercises'
 import { prefetchWorkoutPlan } from '../hooks/useWorkoutPlan'
 
 /**
@@ -17,5 +18,6 @@ export async function prefetchInitialData(): Promise<void> {
     prefetchWorkoutPlan(weekStart),
     loadExerciseLibrary(),
     loadAllLastPerformed(),
+    loadHiddenExercises(),
   ])
 }

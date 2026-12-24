@@ -91,8 +91,9 @@ export default function WorkoutPlanner() {
 
   const {
     exercises, loading: libLoading, error: libError, saving: libSaving,
-    add, update, remove, refetch: refetchLib,
+    add, update, remove, restore, hide, unhide, hiddenExercises, refetch: refetchLib,
   } = useExerciseLibrary()
+
   const {
     slots, dayCompletions, loading: planLoading, error: planError, saving: planSaving,
     addSlot, addSlots, toggleCompleted, markDayDone, removeSlot, copySlots, clearDay,
@@ -137,6 +138,43 @@ export default function WorkoutPlanner() {
   // Refs keep the handlers stable so memoized day cards don't re-render on
   // every slot change (see PERFORMANCE.md).
   const toast = useToast()
+
+  // Deleting hides the exercise from the library (plans that use it keep it).
+  // Undo puts it back, so no confirmation box is needed.
+  const removeExercise = useCallback(async (id: number) => {
+    const ex = exercises.find(item => item.id === id)
+    await remove(id)
+    toast({
+      title: ex ? `Deleted “${ex.name}”` : 'Exercise deleted',
+      description: 'Removed from the library. Plans that already use it keep it.',
+      tone: 'info',
+      action: {
+        label: 'Undo',
+        onAction: () => {
+          restore(id)
+            .then(() => toast({ title: ex ? `Restored “${ex.name}”` : 'Exercise restored', tone: 'success' }))
+            .catch(e => toast({ title: 'Could not restore that exercise', description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
+        },
+      },
+    })
+  }, [exercises, remove, restore, toast])
+
+  // Hiding only affects this account; the exercise stays for everyone else.
+  const hideFromLibrary = useCallback(async (id: number) => {
+    const ex = exercises.find(item => item.id === id)
+    await hide(id)
+    toast({
+      title: ex ? `Hid “${ex.name}”` : 'Exercise hidden',
+      description: 'Hidden from your library only. Show it again under the library’s hidden list.',
+      tone: 'info',
+      action: {
+        label: 'Undo',
+        onAction: () => {
+          unhide(id).catch(e => toast({ title: 'Could not show that exercise again', description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
+        },
+      },
+    })
+  }, [exercises, hide, unhide, toast])
   const slotsRef = useRef(slots)
   const daysRef = useRef(dayCompletions)
   useEffect(() => {
@@ -234,7 +272,11 @@ export default function WorkoutPlanner() {
             onBack={closeExercise}
             onEdit={() => setDetailEditItem(selectedExercise)}
             onDelete={async () => {
-              await remove(selectedExercise.id)
+              await removeExercise(selectedExercise.id)
+              closeExercise()
+            }}
+            onHide={async () => {
+              await hideFromLibrary(selectedExercise.id)
               closeExercise()
             }}
             onPlan={handlePlanExercise}
@@ -327,7 +369,10 @@ export default function WorkoutPlanner() {
                     onOpen={openExercise}
                     onAdd={handleAdd}
                     onUpdate={handleUpdate}
-                    onRemove={remove}
+                    onRemove={removeExercise}
+                    onHide={hideFromLibrary}
+                    hiddenItems={hiddenExercises}
+                    onUnhide={unhide}
                   />
                 )}
               </>

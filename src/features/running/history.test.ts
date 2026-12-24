@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+vi.mock('../../lib/supabase', () => ({ supabase: {}, supabaseUrl: 'https://project.supabase.co' }))
+vi.mock('../../lib/auth', () => ({ getAuthUserId: vi.fn() }))
 import { getRunningPlan, datedPlan } from '../../data/runningPlans'
 import { logSummary, runHistory, totalKm } from './history'
 import type { FreeRun } from '../../lib/running'

@@ -33,6 +33,20 @@ export type Database = {
                   Relationships: [
                     
                   ]
+                },"hidden_exercises": {
+                  Row: {
+                    "created_at": string,"exercise_id": number,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"exercise_id": number,"user_id"?: string
+                  }
+                  Update: {
+                    "created_at"?: string,"exercise_id"?: number,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"exercise_favourites": {
                   Row: {
                     "created_at": string,"exercise_id": number,"user_id": string

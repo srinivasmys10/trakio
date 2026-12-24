@@ -1,13 +1,19 @@
-import { useState, useLayoutEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
 import {
   loadExerciseLibrary, getCachedExerciseLibrary, addExercise, updateExercise,
-  deleteExercise, clearExerciseCache,
+  deleteExercise, restoreExercise, clearExerciseCache, subscribeExerciseLibrary,
 } from '../lib/exerciseLibrary'
 import { toErrorMessage } from '../lib/errors'
+import {
+  getHiddenExercises, hideExercise, loadHiddenExercises, subscribeHiddenExercises, unhideExercise, withoutHidden,
+} from '../lib/hiddenExercises'
 import type { ExerciseLibraryItem, NewExerciseLibraryItem } from '../types'
 
 export interface UseExerciseLibraryResult {
+  /** The library without the exercises you have hidden. */
   exercises: ExerciseLibraryItem[]
+  /** Exercises you have hidden from your library, for "Show hidden". */
+  hiddenExercises: ExerciseLibraryItem[]
   loading:   boolean
   error:     string | null
   saving:    boolean
@@ -15,6 +21,12 @@ export interface UseExerciseLibraryResult {
   add:       (item: NewExerciseLibraryItem) => Promise<ExerciseLibraryItem>
   update:    (id: number, fields: Partial<NewExerciseLibraryItem>) => Promise<void>
   remove:    (id: number) => Promise<void>
+  /** Undo for remove. */
+  restore:   (id: number) => Promise<void>
+  /** Hides an exercise from your library only (others still see it). */
+  hide:      (id: number) => Promise<void>
+  /** Shows a hidden exercise again; also Undo for hide. */
+  unhide:    (id: number) => Promise<void>
   refetch:   () => Promise<void>
 }
 
@@ -62,6 +74,10 @@ export function useExerciseLibrary(): UseExerciseLibraryResult {
     return () => { loadIdRef.current += 1 }
   }, [fetch])
 
+  // Another screen deleted or restored an exercise: reload quietly. Requests
+  // from several screens share one in-flight load.
+  useEffect(() => subscribeExerciseLibrary(() => { void fetch(false, true) }), [fetch])
+
   /** Run a mutation with consistent error reporting (errors are surfaced, not swallowed). */
   const run = useCallback(async <T,>(fn: () => Promise<T>, fallback: string): Promise<T> => {
     if (savingRef.current > 0) {
@@ -105,8 +121,28 @@ export function useExerciseLibrary(): UseExerciseLibraryResult {
     }, 'Could not delete exercise')
   }, [run])
 
+  const restore = useCallback(async (id: number) => {
+    await run(() => restoreExercise(id), 'Could not restore exercise')
+  }, [run])
+
+  // Hidden exercises are one shared set for every screen, loaded once per user.
+  const hiddenIds = useSyncExternalStore(subscribeHiddenExercises, getHiddenExercises, getHiddenExercises)
+  useEffect(() => {
+    if (!hiddenIds) void loadHiddenExercises().catch(() => { /* show everything if it fails */ })
+  }, [hiddenIds])
+  const visible = useMemo(() => withoutHidden(exercises, hiddenIds), [exercises, hiddenIds])
+  const hiddenExercises = useMemo(
+    () => (hiddenIds && hiddenIds.size > 0 ? exercises.filter(ex => hiddenIds.has(ex.id)) : []),
+    [exercises, hiddenIds],
+  )
+  const hide = useCallback((id: number) => hideExercise(id), [])
+  const unhide = useCallback((id: number) => unhideExercise(id), [])
+
   const refetch = useCallback(() => fetch(true), [fetch])
   const clearError = useCallback(() => setError(null), [])
 
-  return { exercises, loading, error, saving, clearError, add, update, remove, refetch }
+  return {
+    exercises: visible, hiddenExercises, loading, error, saving, clearError,
+    add, update, remove, restore, hide, unhide, refetch,
+  }
 }

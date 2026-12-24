@@ -3,6 +3,8 @@ import BodyDiagram from '../features/library/BodyDiagram'
 import { useExerciseLibrary } from '../hooks/useExerciseLibrary'
 import { BUILD_FOCUSES, buildWorkout, daysAgo, newBuildSeed, type BuildFocusId } from '../lib/workoutBuilder'
 import { useRecentlyDone } from '../hooks/useRecentlyDone'
+import { deleteExercise, restoreExercise } from '../lib/exerciseLibrary'
+import { hideExercise, unhideExercise } from '../lib/hiddenExercises'
 import WeekBuilder from '../features/workout/WeekBuilder'
 import type { Weekday } from '../types'
 import { formatPace, paceSecondsPerKm, validateRunLogInput } from '../lib/runLogs'
@@ -97,8 +99,62 @@ function OpenModal({
 
 export function ExerciseDetailDialog({ exercise, onClose }: { exercise: ModeExercise | null; onClose: () => void }) {
   const { favourites, toggleFavourite } = useMode()
+  const toast = useToast()
+  const [deleting, setDeleting] = useState(false)
   if (!exercise) return null
   const isFavourite = favourites.has(exercise.id)
+
+  // Only exercises you created can be deleted. Every library screen reloads on
+  // its own; Undo puts the exercise back.
+  const remove = async () => {
+    setDeleting(true)
+    try {
+      await deleteExercise(exercise.id)
+      onClose()
+      toast({
+        title: `Deleted “${exercise.name}”`,
+        description: 'Removed from the library. Plans that already use it keep it.',
+        tone: 'info',
+        action: {
+          label: 'Undo',
+          onAction: () => {
+            restoreExercise(exercise.id)
+              .then(() => toast({ title: `Restored “${exercise.name}”`, tone: 'success' }))
+              .catch(e => toast({ title: 'Could not restore that exercise', description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
+          },
+        },
+      })
+    } catch (e) {
+      toast({ title: 'Could not delete that exercise', description: toErrorMessage(e, 'Please try again.'), tone: 'error' })
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  // Exercises someone else created can be hidden from your library only.
+  const hide = async () => {
+    setDeleting(true)
+    try {
+      await hideExercise(exercise.id)
+      onClose()
+      toast({
+        title: `Hid “${exercise.name}”`,
+        description: 'Hidden from your library only. Others still see it.',
+        tone: 'info',
+        action: {
+          label: 'Undo',
+          onAction: () => {
+            unhideExercise(exercise.id)
+              .catch(e => toast({ title: 'Could not show that exercise again', description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
+          },
+        },
+      })
+    } catch (e) {
+      toast({ title: 'Could not hide that exercise', description: toErrorMessage(e, 'Please try again.'), tone: 'error' })
+    } finally {
+      setDeleting(false)
+    }
+  }
   return (
     <ModeModal
       open
@@ -109,6 +165,29 @@ export function ExerciseDetailDialog({ exercise, onClose }: { exercise: ModeExer
       size="lg"
       footer={
         <>
+          {exercise.isOwner ? (
+            <button
+              type="button"
+              className="md-btn md-btn--ghost"
+              onClick={() => void remove()}
+              disabled={deleting}
+              aria-label={`Delete ${exercise.name} from the library`}
+              data-testid="mode-exercise-delete"
+            >
+              {deleting ? 'Deleting…' : 'Delete'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="md-btn md-btn--ghost"
+              onClick={() => void hide()}
+              disabled={deleting}
+              aria-label={`Hide ${exercise.name} from my library`}
+              data-testid="mode-exercise-hide"
+            >
+              {deleting ? 'Hiding…' : 'Hide from my library'}
+            </button>
+          )}
           <button
             type="button"
             className="md-btn md-btn--ghost"

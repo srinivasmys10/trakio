@@ -24,13 +24,15 @@ interface ExerciseDetailProps {
   onBack:    () => void
   onEdit:    () => void
   onDelete:  () => Promise<void>
+  /** Hides an exercise someone else created from your library. */
+  onHide?:   () => Promise<void>
   onPlan?:   (exercise: ExerciseLibraryItem) => Promise<void>
 }
 
 export default function ExerciseDetail({
   exercise, saving, backLabel = 'Library',
   lastPerformed = null, lastPerformedLoading = false, lastPerformedError = null,
-  onBack, onEdit, onDelete, onPlan,
+  onBack, onEdit, onDelete, onHide, onPlan,
 }: ExerciseDetailProps) {
   const info = exerciseTypeInfo(exercise.exercise_type)
   const { user } = useAuth()
@@ -47,12 +49,21 @@ export default function ExerciseDetail({
   const steps = parseSteps(exercise)
 
   const handleDelete = async () => {
-    if (!window.confirm(`Delete "${exercise.name}"? It will be hidden from the library; plans that already include it keep it.`)) return
     setDeleteError('')
     try {
       await onDelete()
     } catch (e: unknown) {
       setDeleteError(toErrorMessage(e, 'Could not delete this exercise.'))
+    }
+  }
+
+  const handleHide = async () => {
+    if (!onHide) return
+    setDeleteError('')
+    try {
+      await onHide()
+    } catch (e: unknown) {
+      setDeleteError(toErrorMessage(e, 'Could not hide this exercise.'))
     }
   }
 
@@ -142,6 +153,21 @@ export default function ExerciseDetail({
                     }}
                   >🗑</button>
                 </>
+              )}
+              {!canManage && onHide && (
+                <button
+                  type="button"
+                  onClick={() => void handleHide()}
+                  disabled={saving}
+                  aria-label={`Hide ${exercise.name} from my library`}
+                  title="Hide from my library"
+                  style={{
+                    minHeight: 44, padding: '0 14px', borderRadius: 999, background: 'var(--bg-input)',
+                    border: '1px solid var(--border-input)', color: 'var(--text-secondary)',
+                    fontSize: 13, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer',
+                    display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, fontFamily: 'inherit',
+                  }}
+                ><span aria-hidden="true" className="emoji">🙈</span> Hide</button>
               )}
             </div>
           </div>

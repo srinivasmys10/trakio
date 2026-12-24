@@ -25,7 +25,7 @@ vi.mock('./auth', () => ({ getAuthUserId: authIdMock }))
 
 import {
   addExercise, clearExerciseCache, deleteExercise,
-  getCachedExerciseLibrary, loadExerciseLibrary, updateExercise,
+  getCachedExerciseLibrary, loadExerciseLibrary, restoreExercise, subscribeExerciseLibrary, updateExercise,
 } from './exerciseLibrary'
 import type { ExerciseLibraryRow } from '../types/rows'
 
@@ -33,7 +33,7 @@ type QueryResult = { data: unknown; error: unknown }
 
 function query(result: QueryResult) {
   const q: Record<string, unknown> = {}
-  for (const method of ['select', 'eq', 'order', 'range', 'insert', 'update', 'delete', 'single', 'is']) {
+  for (const method of ['select', 'eq', 'order', 'range', 'insert', 'update', 'delete', 'single', 'is', 'not']) {
     q[method] = vi.fn(() => q)
   }
   q.then = (
@@ -237,3 +237,51 @@ describe('deleteExercise', () => {
     expect(bucketMock.remove).not.toHaveBeenCalled()
   })
 })
+
+describe('restoreExercise', () => {
+  it('un-archives only your own archived exercise', async () => {
+    const q = query({ data: [{ id: 7 }], error: null })
+    supabaseMock.from.mockReturnValueOnce(q)
+
+    await expect(restoreExercise(7)).resolves.toBeUndefined()
+    expect(q.update).toHaveBeenCalledWith({ archived_at: null })
+    expect(q.eq).toHaveBeenCalledWith('id', 7)
+    expect(q.eq).toHaveBeenCalledWith('created_by', 'user-1')
+    expect(q.not).toHaveBeenCalledWith('archived_at', 'is', null)
+  })
+
+  it('fails clearly when nothing was restored', async () => {
+    supabaseMock.from.mockReturnValueOnce(query({ data: [], error: null }))
+    const error = await restoreExercise(7).catch((e: unknown) => e)
+    expect(isAppError(error)).toBe(true)
+    expect((error as Error).message).toMatch(/could not be restored/i)
+  })
+})
+
+describe('library change notifications', () => {
+  it('tells every subscribed screen after a delete or restore, and stops after unsubscribing', async () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeExerciseLibrary(listener)
+
+    supabaseMock.from.mockReturnValueOnce(query({ data: [{ id: 7 }], error: null }))
+    await deleteExercise(7)
+    supabaseMock.from.mockReturnValueOnce(query({ data: [{ id: 7 }], error: null }))
+    await restoreExercise(7)
+    expect(listener).toHaveBeenCalledTimes(2)
+
+    unsubscribe()
+    supabaseMock.from.mockReturnValueOnce(query({ data: [{ id: 7 }], error: null }))
+    await deleteExercise(7)
+    expect(listener).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not notify when the delete is refused', async () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeExerciseLibrary(listener)
+    supabaseMock.from.mockReturnValueOnce(query({ data: [], error: null }))
+    await deleteExercise(7).catch(() => undefined)
+    expect(listener).not.toHaveBeenCalled()
+    unsubscribe()
+  })
+})
+

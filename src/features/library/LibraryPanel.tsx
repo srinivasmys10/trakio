@@ -17,6 +17,11 @@ interface LibraryPanelProps {
   onAdd:         (item: NewExerciseLibraryItem) => Promise<void>
   onUpdate:      (id: number, item: Partial<NewExerciseLibraryItem>) => Promise<void>
   onRemove:      (id: number) => Promise<void>
+  /** Hides an exercise someone else created from your library. */
+  onHide:        (id: number) => Promise<void>
+  /** Exercises you have hidden, and how to show one again. */
+  hiddenItems:   ExerciseLibraryItem[]
+  onUnhide:      (id: number) => Promise<void>
 }
 
 type LibRow =
@@ -33,10 +38,11 @@ interface ExerciseRowProps {
   onOpen:    (ex: ExerciseLibraryItem) => void
   onEdit:    (ex: ExerciseLibraryItem) => void
   onDelete:  (ex: ExerciseLibraryItem) => void
+  onHide:    (ex: ExerciseLibraryItem) => void
 }
 
 const ExerciseRow = memo(function ExerciseRow({
-  ex, canManage, onOpen, onEdit, onDelete,
+  ex, canManage, onOpen, onEdit, onDelete, onHide,
 }: ExerciseRowProps) {
   const info = exerciseTypeInfo(ex.exercise_type)
   return (
@@ -74,6 +80,15 @@ const ExerciseRow = memo(function ExerciseRow({
               >🗑</button>
             </>
           )}
+          {!canManage && (
+            <button
+              type="button"
+              onClick={() => onHide(ex)}
+              aria-label={`Hide ${ex.name} from my library`}
+              title="Hide from my library"
+              className="lib-icon-btn lib-hide-btn"
+            ><span aria-hidden="true" className="emoji">🙈</span></button>
+          )}
           <span aria-hidden="true" className="lib-row-chevron">›</span>
         </div>
       </div>
@@ -82,8 +97,9 @@ const ExerciseRow = memo(function ExerciseRow({
 })
 
 function LibraryPanel({
-  exercises, saving, currentUserId, onOpen, onAdd, onUpdate, onRemove,
+  exercises, saving, currentUserId, onOpen, onAdd, onUpdate, onRemove, onHide, hiddenItems, onUnhide,
 }: LibraryPanelProps) {
+  const [showHidden, setShowHidden] = useState(false)
   const [showForm,   setShowForm]   = useState(false)
   const [editItem,   setEditItem]   = useState<ExerciseLibraryItem | null>(null)
   const [filterType, setFilterType] = useState<ExerciseType | 'all'>('all')
@@ -121,11 +137,22 @@ function LibraryPanel({
   }, [])
 
   const handleDelete = useCallback(async (ex: ExerciseLibraryItem) => {
-    if (!window.confirm(`Delete "${ex.name}"? It will be hidden from the library; plans that already include it keep it.`)) return
     setActionErr('')
     try { await onRemove(ex.id) }
     catch (e: unknown) { setActionErr(e instanceof Error ? e.message : 'Could not delete exercise') }
   }, [onRemove])
+
+  const handleHide = useCallback(async (ex: ExerciseLibraryItem) => {
+    setActionErr('')
+    try { await onHide(ex.id) }
+    catch (e: unknown) { setActionErr(e instanceof Error ? e.message : 'Could not hide exercise') }
+  }, [onHide])
+
+  const handleUnhide = async (ex: ExerciseLibraryItem) => {
+    setActionErr('')
+    try { await onUnhide(ex.id) }
+    catch (e: unknown) { setActionErr(e instanceof Error ? e.message : 'Could not show exercise') }
+  }
 
   const renderRow = useCallback((row: LibRow) => {
     if (row.kind === 'header') {
@@ -142,9 +169,10 @@ function LibraryPanel({
         onOpen={onOpen}
         onEdit={handleEdit}
         onDelete={handleDelete}
+        onHide={handleHide}
       />
     )
-  }, [currentUserId, onOpen, handleEdit, handleDelete])
+  }, [currentUserId, onOpen, handleEdit, handleDelete, handleHide])
 
   return (
     <div className="lib-panel">
@@ -195,6 +223,29 @@ function LibraryPanel({
 
       {actionErr && (
         <div role="alert" style={{ fontSize: 12, color: 'var(--red)', marginBottom: 10 }}>⚠ {actionErr}</div>
+      )}
+
+      {hiddenItems.length > 0 && (
+        <div className="lib-hidden">
+          <button
+            type="button"
+            aria-expanded={showHidden}
+            onClick={() => setShowHidden(v => !v)}
+            className="lib-hidden-toggle"
+          >
+            {hiddenItems.length} hidden from your library · {showHidden ? 'Hide list' : 'Show'}
+          </button>
+          {showHidden && (
+            <ul className="lib-hidden-list" aria-label="Hidden exercises">
+              {hiddenItems.map(ex => (
+                <li key={ex.id}>
+                  <span>{ex.name}</span>
+                  <button type="button" onClick={() => void handleUnhide(ex)} className="lib-unhide-btn">Show again</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       {/* Add/Edit form */}

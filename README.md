@@ -152,6 +152,9 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order**:
 10. `20261224000003_saved_week_splits.sql` — **additive only**: adds the
     `saved_week_splits` table (named splits, max 12 per user, names unique per
     user ignoring case) with owner-only access.
+11. `20261224000004_hidden_exercises.sql` — **additive only**: adds
+    `hidden_exercises` (exercises a user hid from their own library), with
+    owner-only access.
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -382,11 +385,21 @@ build.
 
 ---
 
+## Performance
+
+`npm run bench` measures startup against a fake Supabase in headless Chrome
+(see `scripts/bench/README.md`). On repeat visits the planner is painted from a
+saved copy of its last screen before the app's JavaScript loads
+(`PERFORMANCE.md`); set `localStorage.trakio_snapshot_off = '1'` to turn that
+off on a device.
+
+---
+
 ## Manual rollout checklist
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all ten migrations in order and confirm they succeed.
+- [ ] Apply all eleven migrations in order and confirm they succeed.
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.
@@ -434,7 +447,12 @@ Run this once against the target Supabase project and deployment:
   details counts as a run but adds no distance. Best pace ignores runs under
   1 km.
 - `/marathon` links redirect to `/running`.
-- Exercise-library rows with no recorded owner are read-only.
+- Only exercises you created can be edited or deleted; deleting hides one from
+  the library (with Undo) and plans that use it keep it. Exercises with no
+  recorded owner, or created by someone else, are read-only, but you can **Hide**
+  them from your own library (with Undo; bring them back from the library's
+  hidden list). Hidden exercises are also left out of the day and week
+  builders and the Add exercise picker; plans that already use them keep them.
 - There is no offline mode or background sync.
 
 ---
