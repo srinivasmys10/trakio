@@ -494,7 +494,7 @@ silently dropping the details.
 
 ### 5.5 Modes
 
-`src/modes/` adds five alternative presentations of the same data, each a
+`src/modes/` adds seventeen alternative presentations of the same data, each a
 separate area outside the standard shell:
 
 | Mode | Base route | Sections |
@@ -504,6 +504,18 @@ separate area outside the standard shell:
 | Body Atlas | `/atlas` | `/`, `week`, `movements`, `cardio` |
 | Training Blueprint | `/blueprint` | `/`, `arrangement`, `parts`, `route` |
 | Kinetic Pop | `/kinetic` | `/`, `week`, `library`, `running` |
+| Camp Eight | `/camp` | `/`, `ascent`, `outfitter`, `valley` |
+| The Score | `/score` | `/`, `wall`, `fence`, `getaway` |
+| Matchday | `/matchday` | `/`, `fixtures`, `transfers`, `commentary` |
+| T-Minus | `/tminus` | `/`, `flightplan`, `systems`, `telemetry` |
+| Cadence | `/cadence` | `/`, `score`, `motifs`, `movement` |
+| Allotment | `/allotment` | `/`, `plots`, `seeds`, `watercourse` |
+| Loom | `/loom` | `/`, `cloth`, `threads`, `runner` |
+| Microclimate | `/microclimate` | `/`, `forecast`, `guide`, `track` |
+| Gauge | `/gauge` | `/`, `load`, `recovery`, `stress` |
+| Field Lab | `/fieldlab` | `/`, `protocol`, `armory`, `trials` |
+| Relay | `/relay` | `/`, `board`, `picks`, `longrun` |
+| Long Game | `/longgame` | `/`, `timeline`, `due`, `campaign` |
 
 - **Routing.** `App.tsx` matches `/<mode>/*` before the standard routes and
   lazy-loads `modes/<mode>/index.tsx`, which owns the nested routes. Each mode
@@ -514,7 +526,27 @@ separate area outside the standard shell:
   drives the redirect while a default mode is saved.
 - **Shell.** `useModeShell(id)` sets `html[data-mode]`, the browser theme colour
   and the document title, loads favourites once, and provides Exit (clears the
-  saved mode) and Make default through `ModeContext`.
+  saved mode) and Make default through `ModeContext`. `components/ModesMenu.tsx`
+  keeps the header menu keyboard accessible with roving `tabIndex`, ArrowUp/Down
+  wrapping, Home/End, Escape/Tab close with focus return and printable
+  type-ahead (pure helpers in `components/modesMenuKeys.ts`).
+- **Mode-native account data.** `lib/modeState.ts` reads, upserts and deletes
+  one `user_mode_state` row per `(user_id, mode_id)` (JSON object payload ≤
+  64 KB). Field Lab (`modes/fieldlab/storage.ts`) and Gauge
+  (`modes/gauge/useGaugeReading.ts`) use it with an account-scoped localStorage
+  cache and pending marker, so local edits render instantly, sync when online
+  and retry later; `deleteModeState` removes only one mode's row.
+- **Relay is local-only by design.** `modes/relay/` is a personal on-device
+  baton board for people you train with in real life. Its roster, completed-day
+  toggles, baton passes, cheers and shareable copy live under
+  `trakio:relay:v1:{userId}` in localStorage; teammates do not have accounts and
+  nothing is synced or sent automatically. It imports no Supabase or
+  `modeState` code.
+- **Isolation.** Each mode folder owns its shell, pages, CSS and storage helpers
+  and imports no other mode folder. Central wiring is limited to `App.tsx`
+  (lazy imports/routes), `modes/registry.ts`, `modes/ModeContext.ts`,
+  `lib/modeIds.ts` and `lib/localStore.ts` (sign-out cleanup prefixes). Removing
+  a mode folder plus those central entries leaves other modes intact.
 - **Data.** `modes/data.ts` adapts the existing hooks into view models:
   `useWeekPlan` (wraps `useWorkoutPlan`, adds Undo toasts), `useLibraryBrowser`
   (client-side search/filter over the cached library), `useModeActivity`
@@ -582,6 +614,11 @@ Apply in filename order:
 9. `20261224000002_user_week_split.sql` — additive: `user_profiles.week_split`.
 10. `20261224000003_saved_week_splits.sql` — additive: `saved_week_splits`.
 11. `20261224000004_hidden_exercises.sql` — additive: `hidden_exercises`.
+12. `20261225000000_expand_preferred_mode.sql` — forward-only fix replacing the
+    `preferred_mode` check so all 17 registered mode IDs are accepted.
+13. `20261225000001_user_mode_state.sql` — additive: `user_mode_state`, keyed
+    by `(user_id, mode_id)` with owner-only RLS, a mode-id check and an object
+    payload ≤ 64 KB.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -751,10 +788,22 @@ user. Owner-only CRUD.
 Nullable `jsonb`: `null` or an object with `v = 1`, an object `days`, at most
 4 KB. Updated through the owner-only update policy.
 
+### `user_mode_state` — per-user, per-mode JSON
+
+`user_id` uuid (FK to `auth.users`, cascade), `mode_id` text checked against
+the 17 registered mode IDs, `payload` jsonb (object, ≤ 65,536 bytes),
+`updated_at` timestamptz. Primary key `(user_id, mode_id)`. Owner-only select,
+insert, update and delete RLS. Each mode owns at most one row, so deleting one
+mode's row leaves every other mode's data untouched. Field Lab and Gauge use it;
+Relay deliberately stays device-local.
+
 ### `user_profiles.preferred_mode`
 
-Nullable; checked against `arcade`, `paper`, `atlas`, `blueprint`, `kinetic`.
-Updated through the existing owner-only update policy.
+Nullable; checked against the registered mode IDs (`arcade`, `paper`, `atlas`,
+`blueprint`, `kinetic`, `camp`, `score`, `matchday`, `tminus`, `cadence`,
+`allotment`, `loom`, `microclimate`, `gauge`, `fieldlab`, `relay`, `longgame`).
+Updated through the existing owner-only update policy. Migration 12 widens the
+constraint created by migration 7 without editing history.
 
 ### Storage
 
@@ -908,11 +957,16 @@ npm test          # vitest run
 | `trakio_exercise_favourites_v1` | legacy | old device-local favourites; read once for server import, then removed | removed |
 | `trakio_marathon_v2_{planId}` | legacy | old week/day-keyed marathon progress; read once for server import, then removed | removed |
 | `marathon_completed_v1` | legacy | old week/day-keyed marathon progress | removed, never read |
+| `trakio:fieldlab:*` | Field Lab | cached notebook plus pending marker, mirrored to `user_mode_state` | removed |
+| `trakio:gauge:*` | Gauge | per-date check-in cache plus pending marker, mirrored to `user_mode_state` | removed |
+| `trakio:relay:*` | Relay | local-only crew board and shareable copy; never synced | removed |
 
 Progress and favourites live in Postgres (`marathon_completions`,
-`exercise_favourites`). All localStorage access still goes through
-`lib/localStore.ts`, which validates parsed values and swallows
-quota/privacy errors; legacy keys are cleaned up on sign-out.
+`exercise_favourites`), and Field Lab/Gauge state lives in `user_mode_state`
+with its localStorage caches. Relay state is intentionally localStorage-only.
+All localStorage access still goes through `lib/localStore.ts`, which validates
+parsed values and swallows quota/privacy errors; user-scoped mode caches and
+legacy keys are cleared on sign-out.
 
 ## 12. Manual verification
 

@@ -23,7 +23,24 @@ function cacheMode(mode: ModeId | null): void {
   }
 }
 
+/** A default that was saved on this device but rejected by the server, if any. */
+function readPendingMode(): ModeId | null {
+  const value = readString(LS_KEYS.preferredModePending)
+  return isModeId(value) ? value : null
+}
+
+function cachePendingMode(mode: ModeId | null): void {
+  if (mode) writeString(LS_KEYS.preferredModePending, mode)
+  else {
+    try { localStorage.removeItem(LS_KEYS.preferredModePending) } catch { /* ignore */ }
+  }
+}
+
 export async function loadPreferredMode(): Promise<ModeId | null> {
+  // A pending local default wins until the server accepts (or is asked to clear)
+  // it, so a mode that is only known locally still opens on reload.
+  const pending = readPendingMode()
+  if (pending) return pending
   const userId = await getAuthUserId()
   const row = await runDb<{ preferred_mode: string | null } | null>(
     async () => {
@@ -47,6 +64,7 @@ export async function loadPreferredMode(): Promise<ModeId | null> {
  */
 export async function savePreferredMode(mode: ModeId | null): Promise<void> {
   cacheMode(mode)
+  cachePendingMode(mode)
   const userId = await getAuthUserId()
   await runDb<null>(
     async () => {
@@ -58,4 +76,6 @@ export async function savePreferredMode(mode: ModeId | null): Promise<void> {
     },
     { fallback: 'Could not save your default mode. It is saved on this device only.' },
   )
+  // Clear the local-only marker only if a newer choice has not replaced it.
+  if (readPendingMode() === mode) cachePendingMode(null)
 }

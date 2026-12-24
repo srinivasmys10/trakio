@@ -137,6 +137,20 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"user_mode_state": {
+                  Row: {
+                    "mode_id": string,"payload": Json,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "mode_id": string,"payload"?: Json,"updated_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "mode_id"?: string,"payload"?: Json,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"user_profiles": {
                   Row: {
                     "created_at": string,"id": string,"preferred_mode": string | null,"username": string | null,"week_split": Json | null

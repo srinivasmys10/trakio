@@ -30,9 +30,9 @@ A mobile-first training companion with two focused features:
   planned and due-so-far distance, a "Plan vs actual" line gives the share of
   due distance covered and how many finished weeks were on target, and the
   weekly table gets a Plan column.
-- **Modes** — five alternative ways to use the same data, each with its own
-  pages: **Arcade Quest**, **Paper Ledger**, **Body Atlas**, **Training
-  Blueprint** and **Kinetic Pop**. See [Modes](#modes).
+- **Modes** — seventeen alternative ways to use the same data, each with its
+  own pages, from **Arcade Quest** and **Paper Ledger** through **Field Lab**,
+  **Relay** and **Long Game**. See [Modes](#modes).
 
 Trakio is a static React single-page app that talks directly to Supabase for
 authentication and Postgres data.
@@ -48,8 +48,9 @@ authentication and Postgres data.
   delete an exercise.
 - Removing an exercise or clearing a day happens straight away, with **Undo**
   in the notification (no confirm dialogs).
-- Five modes on the same real data, opened from **Modes** in the header, with an
-  optional saved default mode per account.
+- Seventeen modes on the same real data, opened from **Modes** in the header
+  (keyboard navigable with arrows, Home/End and type-ahead), with an optional
+  saved default mode per account.
 - Run logs everywhere: free runs and plan sessions with distance, duration,
   notes and average pace. Deleting a run offers Undo.
 - Six-month activity heatmap with streaks, recent sessions and per-day
@@ -155,6 +156,12 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order**:
 11. `20261224000004_hidden_exercises.sql` — **additive only**: adds
     `hidden_exercises` (exercises a user hid from their own library), with
     owner-only access.
+12. `20261225000000_expand_preferred_mode.sql` — forward-only fix widening the
+    `user_profiles.preferred_mode` check to all 17 registered mode IDs.
+13. `20261225000001_user_mode_state.sql` — **additive only**: adds
+    `user_mode_state`, one size-limited JSON object per `(user, mode)` with
+    owner-only RLS for mode-native account data (Field Lab notebook, Gauge
+    check-ins).
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -230,7 +237,7 @@ Vite prints the local URL (normally `http://localhost:5173`).
 ```text
 src/
 ├── App.tsx                 # auth gate, app shell, routes, feature registry
-├── modes/                  # Arcade, Paper Ledger, Body Atlas, Blueprint, Kinetic Pop
+├── modes/                  # 17 modes (Arcade Quest … Long Game)
 │   ├── registry.ts         # mode list, URLs and default-mode redirects
 │   ├── ModeContext.tsx     # shared shell: data-mode, theme, Exit, Make default
 │   ├── data.ts             # week / library / activity / running hooks for modes
@@ -271,6 +278,18 @@ everywhere.
 | Body Atlas | Every view read from the body diagram | Today `/atlas` · Week `/atlas/week` · Movements `/atlas/movements` · Cardio `/atlas/cardio` |
 | Training Blueprint | Drawing sheets, parts lists, a route profile | Assembly `/blueprint` · Arrangement `/blueprint/arrangement` · Parts `/blueprint/parts` · Route `/blueprint/route` |
 | Kinetic Pop | A loud magazine issue | Today `/kinetic` · Week `/kinetic/week` · Library `/kinetic/library` · Running `/kinetic/running` |
+| Camp Eight | The week as a mountain, reps as altitude | Base Camp `/camp` · The Ascent `/camp/ascent` · The Outfitter `/camp/outfitter` · The Valley `/camp/valley` |
+| The Score | A nocturnal caper dossier | Tonight’s Job `/score` · The Wall `/score/wall` · The Fence `/score/fence` · Getaway `/score/getaway` |
+| Matchday | The week as a season | Matchday `/matchday` · Fixtures `/matchday/fixtures` · Transfer Room `/matchday/transfers` · Commentary `/matchday/commentary` |
+| T-Minus | Mission control countdown to launch | Go / No-Go `/tminus` · Flight Plan `/tminus/flightplan` · Systems `/tminus/systems` · Telemetry `/tminus/telemetry` |
+| Cadence | A silent graphic score for the week | First Bar `/cadence` · The Score `/cadence/score` · Motif Index `/cadence/motifs` · Long Movement `/cadence/movement` |
+| Allotment | Seven garden beds grown from real training | Today’s Bed `/allotment` · The Plots `/allotment/plots` · Seed Library `/allotment/seeds` · Watercourse `/allotment/watercourse` |
+| Loom | The week woven thread by thread | On the Loom `/loom` · The Cloth `/loom/cloth` · Thread Cabinet `/loom/threads` · The Runner `/loom/runner` |
+| Microclimate | The week read as seven days of weather | Now `/microclimate` · Forecast `/microclimate/forecast` · Field Guide `/microclimate/guide` · Weather Track `/microclimate/track` |
+| Gauge | Spend only the recovery you actually have | Readiness `/gauge` · Load Ledger `/gauge/load` · Recovery Shelf `/gauge/recovery` · Run Stress `/gauge/stress` |
+| Field Lab | Small self-experiments on your own training | Experiment `/fieldlab` · Protocol `/fieldlab/protocol` · Armory `/fieldlab/armory` · Trials `/fieldlab/trials` |
+| Relay | A personal local baton board for your real crew | Baton `/relay` · Crew Board `/relay/board` · Crew Picks `/relay/picks` · Long Run `/relay/longrun` |
+| Long Game | Every session on one timeline to race day | Now `/longgame` · Timeline `/longgame/timeline` · Due Again `/longgame/due` · Campaign `/longgame/campaign` |
 
 - **Opening:** **Modes** in the header opens any mode for a visit. **Make
   default** inside a mode saves it to `user_profiles.preferred_mode`; while a
@@ -282,8 +301,14 @@ everywhere.
   weeks, search and filter the library by type, muscle or favourites, open
   how-to steps and the body diagram, log any run, start or switch a prebuilt
   plan, and tick or log plan sessions with distance, time and notes.
-- **Light/dark:** the four new modes follow the app theme and have their own
-  toggle. Arcade is always dark.
+- **Light/dark:** every mode follows the app theme and has its own toggle.
+  Arcade is always dark.
+- **Account data:** Field Lab and Gauge save their mode-native state to
+  `user_mode_state` (one row per user and mode) with a local cache and pending
+  marker so edits work offline and retry on the next visit. **Relay is
+  intentionally local-only:** its roster, done-day toggles, baton passes,
+  cheers and shareable copies stay in this browser profile and are never sent
+  to teammates; there is no crew sync or backend.
 - **Performance:** every mode is its own lazy chunk with its own stylesheet
   and fonts (`public/fonts/modes/`), so the standard app's startup is
   unchanged.
@@ -337,6 +362,11 @@ and Finisher (race day). The rules are in `src/lib/arcade.ts`.
   `running_enrollments` (Monday starts, one active plan) and
   `user_profiles.preferred_mode` are owner-only and validated by check
   constraints.
+- **Mode-native state:** `user_mode_state` stores one JSON object per
+  `(user_id, mode_id)` (payload ≤ 64 KB), readable and writable only by the
+  owner. Deleting a mode's row removes only that mode's data.
+- **Relay notes:** stored under a per-profile localStorage key only; nothing in
+  Relay calls Supabase and teammates never sign in to see it.
 - **Arcade XP:** `arcade_xp_events` is append-only. Users can read and insert
   their own rows but there are no update or delete policies, every reward has
   a unique `(user_id, ref_key)`, and a check constraint fixes the XP for each
@@ -355,8 +385,12 @@ npm test
 
 The Vitest suite covers pure date helpers, auth error mapping, database row
 mappers, server-backed marathon progress and favourites (including legacy
-localStorage import), retry/backoff policy, database error mapping, and the
-exercise-library/workout-plan data layer with mocked Supabase clients.
+localStorage import), retry/backoff policy, database error mapping, the
+exercise-library/workout-plan data layer with mocked Supabase clients, mode
+state persistence and sign-out cleanup, Relay/Gauge/Field Lab storage,
+`ModesMenu` keyboard helpers, and schema-driven checks that every mode is
+lazy-loaded, routed, isolated from other mode folders and renders each section
+through SSR smoke tests.
 
 The database suite (`npm run test:db`) applies every migration to an embedded
 Postgres (PGlite) with minimal `auth`/`storage` stubs and checks column types,
@@ -365,8 +399,8 @@ archive-on-delete trigger and RLS for two users across all tables, the
 last-performed RPC and storage writes. `npm run test:integration` repeats the RLS checks through PostgREST
 with two real Auth users against a running local Supabase stack.
 
-There are currently no component or end-to-end tests; use the manual checklist
-below for UI and auth verification.
+There are no browser end-to-end tests; use the manual checklist below for UI
+and auth verification.
 
 ---
 
@@ -399,7 +433,7 @@ off on a device.
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all eleven migrations in order and confirm they succeed.
+- [ ] Apply all thirteen migrations in order and confirm they succeed.
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.
@@ -415,6 +449,9 @@ Run this once against the target Supabase project and deployment:
       active with its ticks after the migration.
 - [ ] Open each mode from **Modes**, tick an exercise, log a run, start a plan, then
       **Exit**. Make one mode the default and confirm `/` opens in it.
+- [ ] Save a Field Lab experiment and a Gauge check-in, reload while signed in
+      and confirm they restore from `user_mode_state`; add Relay crew notes and
+      confirm they stay local to that browser profile.
 - [ ] Open Arcade with existing history and confirm past training is credited
       as XP once (reopening Arcade must not add more).
 - [ ] Navigate weeks and tabs, reload the page, and confirm URL state restores
