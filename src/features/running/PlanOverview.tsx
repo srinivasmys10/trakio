@@ -2,14 +2,14 @@ import { useMemo } from 'react'
 import type { MarathonWeek } from '../../data/marathonPlan'
 import { phaseColor } from './phaseColors'
 
-interface MarathonOverviewProps {
+interface PlanOverviewProps {
   weeks:        MarathonWeek[]
   completed:    ReadonlySet<string>
   todayISO:     string
   onSelectWeek: (n: number) => void
 }
 
-export default function MarathonOverview({ weeks, completed, todayISO, onSelectWeek }: MarathonOverviewProps) {
+export default function PlanOverview({ weeks, completed, todayISO, onSelectWeek }: PlanOverviewProps) {
   const phases = useMemo(() => {
     const map = new Map<string, MarathonWeek[]>()
     for (const week of weeks) {

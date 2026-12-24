@@ -3,34 +3,8 @@ import BodyDiagram from './BodyDiagram'
 import { useAuth } from '../../hooks/useAuth'
 import { useFavourites } from '../../hooks/useFavourites'
 import { exerciseTypeInfo, type ExerciseLibraryItem } from '../../types'
-import { isBucketAudioUrl } from '../../lib/mappers'
-import { supabaseUrl } from '../../lib/supabase'
 import { toErrorMessage } from '../../lib/errors'
-
-// ─── Description → numbered "how to do it" steps ─────────────────────────────
-
-function parseSteps(exercise: ExerciseLibraryItem): string[] {
-  const raw = exercise.description.trim()
-  if (!raw) {
-    const sets = exercise.default_sets
-    return [`Complete ${sets} set${sets === 1 ? '' : 's'} of ${exercise.default_reps} reps.`]
-  }
-
-  const lines = raw
-    .split(/\n+/)
-    .map(line => line.replace(/^\s*(?:\d+[.)]|[-•*])\s*/, '').trim())
-    .filter(Boolean)
-
-  if (lines.length > 1) return lines
-
-  const sentences = raw
-    .replace(/\s+/g, ' ')
-    .split(/(?<=[.!?])\s+/)
-    .map(s => s.trim())
-    .filter(Boolean)
-
-  return sentences.length > 1 ? sentences : [raw]
-}
+import { parseSteps } from '../../lib/exerciseSteps'
 
 function formatLastPerformed(iso: string): string {
   const date = new Date(iso)
@@ -50,18 +24,19 @@ interface ExerciseDetailProps {
   onBack:    () => void
   onEdit:    () => void
   onDelete:  () => Promise<void>
+  /** Hides an exercise someone else created from your library. */
+  onHide?:   () => Promise<void>
   onPlan?:   (exercise: ExerciseLibraryItem) => Promise<void>
 }
 
 export default function ExerciseDetail({
   exercise, saving, backLabel = 'Library',
   lastPerformed = null, lastPerformedLoading = false, lastPerformedError = null,
-  onBack, onEdit, onDelete, onPlan,
+  onBack, onEdit, onDelete, onHide, onPlan,
 }: ExerciseDetailProps) {
   const info = exerciseTypeInfo(exercise.exercise_type)
   const { user } = useAuth()
   const canManage = !!user && exercise.created_by === user.id
-  const safeAudioUrl = isBucketAudioUrl(exercise.audio_url, supabaseUrl) ? exercise.audio_url : null
 
   const { favourites, toggleFavourite: toggleFavouriteId } = useFavourites()
   const [planState,  setPlanState]  = useState<'idle' | 'saving' | 'done' | 'error'>('idle')
@@ -74,12 +49,21 @@ export default function ExerciseDetail({
   const steps = parseSteps(exercise)
 
   const handleDelete = async () => {
-    if (!window.confirm(`Delete "${exercise.name}"? It will be hidden from the library; plans that already include it keep it.`)) return
     setDeleteError('')
     try {
       await onDelete()
     } catch (e: unknown) {
       setDeleteError(toErrorMessage(e, 'Could not delete this exercise.'))
+    }
+  }
+
+  const handleHide = async () => {
+    if (!onHide) return
+    setDeleteError('')
+    try {
+      await onHide()
+    } catch (e: unknown) {
+      setDeleteError(toErrorMessage(e, 'Could not hide this exercise.'))
     }
   }
 
@@ -170,6 +154,21 @@ export default function ExerciseDetail({
                   >🗑</button>
                 </>
               )}
+              {!canManage && onHide && (
+                <button
+                  type="button"
+                  onClick={() => void handleHide()}
+                  disabled={saving}
+                  aria-label={`Hide ${exercise.name} from my library`}
+                  title="Hide from my library"
+                  style={{
+                    minHeight: 44, padding: '0 14px', borderRadius: 999, background: 'var(--bg-input)',
+                    border: '1px solid var(--border-input)', color: 'var(--text-secondary)',
+                    fontSize: 13, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer',
+                    display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, fontFamily: 'inherit',
+                  }}
+                ><span aria-hidden="true" className="emoji">🙈</span> Hide</button>
+              )}
             </div>
           </div>
 
@@ -195,16 +194,6 @@ export default function ExerciseDetail({
             {/* Diagram + legend */}
             <div className="exercise-detail-diagram">
               <BodyDiagram areas={exercise.impact_areas} />
-
-              {safeAudioUrl && (
-                <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-                  <div style={{
-                    fontSize: 10, fontWeight: 700, color: 'var(--text-muted)',
-                    textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 6,
-                  }}><span aria-hidden="true" className="emoji">🎙</span> Audio Cue</div>
-                  <audio src={safeAudioUrl} controls style={{ width: '100%', height: 36 }} />
-                </div>
-              )}
             </div>
 
             {/* How to do it */}

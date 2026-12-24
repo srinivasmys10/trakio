@@ -13,7 +13,7 @@ const SLOT_SELECT = `
   id, user_id, week_start, weekday, exercise_id, custom_sets, custom_reps,
   notes, sort_order, completed_at, created_at,
   exercise_library ( id, name, description, exercise_type, impact_areas,
-                     default_sets, default_reps, audio_url, sort_order, created_by,
+                     default_sets, default_reps, sort_order, created_by,
                      archived_at, created_at )
 `
 
@@ -141,6 +141,40 @@ export async function addWorkoutSlots(
       return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
     },
     { fallback: 'Could not add the exercises. Please try again.', idempotent: false },
+  )
+  return (inserted ?? []).map(rowToSlot)
+}
+
+// ─── Restore removed slots (Undo) ────────────────────────────────────────────
+
+/**
+ * Re-inserts removed slots with their day, order, sets, reps, notes and
+ * completion so Undo puts them back as they were. Rows get new ids.
+ */
+export async function restoreWorkoutSlots(slots: WorkoutSlot[]): Promise<WorkoutSlot[]> {
+  if (slots.length === 0) return []
+  const userId = await getAuthUserId()
+  const now = new Date().toISOString()
+  const rows = slots.map(slot => ({
+    user_id: userId,
+    week_start: slot.week_start,
+    weekday: slot.weekday,
+    exercise_id: slot.exercise_id,
+    custom_sets: slot.custom_sets,
+    custom_reps: slot.custom_reps,
+    notes: slot.notes,
+    sort_order: slot.sort_order,
+    completed_at: slot.completed ? now : null,
+  }))
+  const inserted = await runDb<WorkoutPlanRowWithExercise[]>(
+    async () => {
+      const { data, error } = await supabase
+        .from('workout_plans')
+        .insert(rows)
+        .select(SLOT_SELECT)
+      return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
+    },
+    { fallback: 'Could not restore the exercises. Please try again.', idempotent: false },
   )
   return (inserted ?? []).map(rowToSlot)
 }

@@ -7,6 +7,15 @@ export const LS_KEYS = {
   favourites: 'trakio_exercise_favourites_v1',
   marathonPrefix: 'trakio_marathon_v2_',
   legacyMarathon: 'marathon_completed_v1',
+  preferredMode: 'trakio_mode_v1',
+  /** Running stats chart range in weeks (a device display preference, kept on sign-out). */
+  runStatsRange: 'trakio_run_stats_range_v1',
+  /** Build-my-week split (a device preference, kept on sign-out). */
+  weekSplit: 'trakio_week_split_v1',
+  /** Saved copy of the planner screen, painted before the app loads (screenSnapshot.ts). */
+  screenSnapshot: 'trakio_screen_v1',
+  /** Set to '1' to turn the screen snapshot off on this device. */
+  snapshotOff: 'trakio_snapshot_off',
 } as const
 
 export function readStringArray(key: string): string[] {
@@ -46,6 +55,8 @@ export function clearLocalUserData(): void {
   try {
     localStorage.removeItem(LS_KEYS.favourites)
     localStorage.removeItem(LS_KEYS.legacyMarathon)
+    localStorage.removeItem(LS_KEYS.preferredMode)
+    localStorage.removeItem(LS_KEYS.screenSnapshot)
     const toRemove: string[] = []
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)

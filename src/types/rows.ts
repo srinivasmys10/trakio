@@ -10,6 +10,12 @@ export type WorkoutPlanRow = PublicTables['workout_plans']['Row']
 export type WorkoutDayCompletionRow = PublicTables['workout_day_completions']['Row']
 export type MarathonCompletionRow = PublicTables['marathon_completions']['Row']
 export type ExerciseFavouriteRow = PublicTables['exercise_favourites']['Row']
+export type MarathonRunLogRow = PublicTables['marathon_run_logs']['Row']
+export type ArcadeXpEventRow = PublicTables['arcade_xp_events']['Row']
+export type RunningEnrollmentRow = PublicTables['running_enrollments']['Row']
+export type FreeRunRow = PublicTables['free_runs']['Row']
+export type SavedWeekSplitRow = PublicTables['saved_week_splits']['Row']
+export type HiddenExerciseRow = PublicTables['hidden_exercises']['Row']
 
 export type WorkoutPlanRowWithExercise = WorkoutPlanRow & {
   exercise_library: ExerciseLibraryRow | null

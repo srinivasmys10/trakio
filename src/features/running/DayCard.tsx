@@ -1,14 +1,20 @@
 import { useId, useState } from 'react'
 import { SESSION_META, type MarathonDay } from '../../data/marathonPlan'
+import type { RunLog } from '../../lib/runLogs'
+import { logSummary } from './history'
 
 interface DayCardProps {
   day:      MarathonDay
   done:     boolean
   todayISO: string
   onToggle: () => void
+  /** Distance / time / notes logged for this session, if any. */
+  log?:     RunLog | null
+  /** Opens the log form for this session. */
+  onLog?:   () => void
 }
 
-export default function DayCard({ day, done, todayISO, onToggle }: DayCardProps) {
+export default function DayCard({ day, done, todayISO, onToggle, log, onLog }: DayCardProps) {
   const [open, setOpen] = useState(false)
   const detailId = useId()
   const m = SESSION_META[day.session.type]
@@ -98,6 +104,12 @@ export default function DayCard({ day, done, todayISO, onToggle }: DayCardProps)
             </span>
           </span>
 
+          {log && logSummary(log) && (
+            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--green)', flexShrink: 0, marginTop: 10, fontFamily: 'var(--font-mono)' }}>
+              {logSummary(log)}
+            </span>
+          )}
+
           {/* Expand chevron */}
           <span aria-hidden="true" style={{ color: 'var(--text-muted)', fontSize: 11, lineHeight: 1, flexShrink: 0, marginTop: 10 }}>
             {open ? '▲' : '▼'}
@@ -111,6 +123,22 @@ export default function DayCard({ day, done, todayISO, onToggle }: DayCardProps)
           <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
             {day.session.description}
           </p>
+
+          {log?.notes && (
+            <p style={{ fontSize: 12, color: 'var(--text-primary)', lineHeight: 1.5, margin: 0, padding: '8px 12px', background: 'var(--bg-input)', borderRadius: 14 }}>
+              📝 {log.notes}
+            </p>
+          )}
+
+          {onLog && day.session.type !== 'rest' && (
+            <button
+              type="button"
+              onClick={onLog}
+              style={{ alignSelf: 'flex-start', minHeight: 40, padding: '9px 16px', borderRadius: 999, border: 'none', background: 'var(--bg-input)', color: 'var(--text-primary)', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}
+            >
+              {log ? '✏️ Edit run details' : '⏱️ Log distance & time'}
+            </button>
+          )}
 
           {day.session.structure && day.session.structure.length > 0 && (
             <div>

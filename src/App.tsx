@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense } from 'react'
-import { Routes, Route, useNavigate, useLocation } from 'react-router-dom'
+import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
 import { useTheme } from './hooks/useTheme'
 import { signOut } from './lib/auth'
@@ -7,6 +7,10 @@ import AuthGate     from './components/AuthGate'
 import ThemeToggle  from './components/ThemeToggle'
 import UserMenu     from './components/UserMenu'
 import ErrorBoundary from './components/ErrorBoundary'
+import ModesMenu from './components/ModesMenu'
+import { ToastProvider } from './components/Toast'
+import { modeTargetForPath } from './modes/registry'
+import { usePreferredMode } from './modes/preferredMode'
 import type { NavItem, Theme } from './types'
 
 import WorkoutPlanner from './pages/WorkoutPlanner'
@@ -14,7 +18,15 @@ import WorkoutPlanner from './pages/WorkoutPlanner'
 // Secondary feature stays lazy; the default planner is loaded eagerly so the
 // initial route never shows a Suspense fallback (React throttles revealing
 // lazy content for ~300ms, which delayed every cold start).
-const MarathonPlan = lazy(() => import('./pages/MarathonPlan'))
+const Running = lazy(() => import('./pages/Running'))
+
+// Each mode is its own chunk (pages + stylesheet + fonts), loaded only when opened,
+// so the standard app's startup cost is unchanged.
+const ArcadeMode    = lazy(() => import('./modes/arcade'))
+const PaperMode     = lazy(() => import('./modes/paper'))
+const AtlasMode     = lazy(() => import('./modes/atlas'))
+const BlueprintMode = lazy(() => import('./modes/blueprint'))
+const KineticMode   = lazy(() => import('./modes/kinetic'))
 
 // ─── Feature registry (drives nav, routes and header title) ───────────────────
 
@@ -25,13 +37,13 @@ interface FeatureDef extends NavItem {
 
 const FEATURES: FeatureDef[] = [
   { id: 'workout',  label: 'Workout',  icon: '💪', path: '/workout',  title: 'Workout Planner' },
-  { id: 'marathon', label: 'Marathon', icon: '🏁', path: '/marathon', title: 'Marathon Plan' },
+  { id: 'running',  label: 'Running',  icon: '🏃', path: '/running',  title: 'Running' },
 ]
 
 const AUTH_NAV: NavItem[] = FEATURES.map(({ id, label, icon }) => ({ id, label, icon }))
 
 function featureForPath(pathname: string): FeatureDef {
-  if (pathname === '/marathon' || pathname.startsWith('/marathon/')) return FEATURES[1]
+  if (pathname === '/running' || pathname.startsWith('/running/')) return FEATURES[1]
   return FEATURES[0]
 }
 
@@ -87,6 +99,7 @@ const Header = memo(function Header({ active, theme, onToggle, user }: HeaderPro
 
           {/* ── Right: controls ── */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            <ModesMenu />
             <ThemeToggle theme={theme} onToggle={onToggle} />
             <UserMenu user={user} onSignOut={signOut} />
           </div>
@@ -168,8 +181,21 @@ function PageFallback() {
   )
 }
 
-function TrainingApp({ user }: { user: AuthUserShape }) {
+function ModeFallback() {
+  return (
+    <div role="status" aria-live="polite" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100dvh', color: 'var(--text-muted)', fontSize: 13 }}>
+      Opening mode…
+    </div>
+  )
+}
+
+/** The standard app. While a mode is the saved default, its pages redirect into that mode. */
+function StandardApp({ user }: { user: AuthUserShape }) {
   const { theme, toggleTheme } = useTheme()
+  const { pathname, search } = useLocation()
+  const preferred = usePreferredMode(user.id)
+  const target = preferred ? modeTargetForPath(preferred, pathname, search) : null
+  if (target) return <Navigate to={target} replace />
 
   return (
     <Shell nav={AUTH_NAV} theme={theme} onToggle={toggleTheme} user={user}>
@@ -178,13 +204,38 @@ function TrainingApp({ user }: { user: AuthUserShape }) {
           <Routes>
             <Route path="/"          element={<WorkoutPlanner />} />
             <Route path="/workout/*" element={<WorkoutPlanner />} />
-            <Route path="/marathon/:planId?" element={<MarathonPlan />} />
+            <Route path="/running/*"  element={<Running />} />
+            {/* The old Marathon route now lives under Running */}
+            <Route path="/marathon/*" element={<Navigate to="/running" replace />} />
             {/* Catch-all → Workout Planner */}
             <Route path="*"          element={<WorkoutPlanner />} />
           </Routes>
         </Suspense>
       </ErrorBoundary>
     </Shell>
+  )
+}
+
+function ModeRoute({ children }: { children: React.ReactNode }) {
+  return (
+    <ErrorBoundary>
+      <Suspense fallback={<ModeFallback />}>{children}</Suspense>
+    </ErrorBoundary>
+  )
+}
+
+function TrainingApp({ user }: { user: AuthUserShape }) {
+  return (
+    <ToastProvider>
+      <Routes>
+        <Route path="/arcade/*"    element={<ModeRoute><ArcadeMode /></ModeRoute>} />
+        <Route path="/paper/*"     element={<ModeRoute><PaperMode /></ModeRoute>} />
+        <Route path="/atlas/*"     element={<ModeRoute><AtlasMode /></ModeRoute>} />
+        <Route path="/blueprint/*" element={<ModeRoute><BlueprintMode /></ModeRoute>} />
+        <Route path="/kinetic/*"   element={<ModeRoute><KineticMode /></ModeRoute>} />
+        <Route path="*"            element={<StandardApp user={user} />} />
+      </Routes>
+    </ToastProvider>
   )
 }
 

@@ -1,0 +1,138 @@
+/* Running stats. Colours and fonts are --rs-* variables so modes can remap them. */
+.rs {
+  --rs-surface: var(--surface);
+  --rs-tile: var(--bg-input);
+  --rs-ink: var(--text-primary);
+  --rs-muted: var(--text-muted);
+  --rs-line: var(--border);
+  --rs-accent: var(--green);
+  --rs-accent-2: var(--amber);
+  --rs-on-accent: var(--on-accent);
+  --rs-radius: 24px;
+  --rs-tile-radius: 18px;
+  --rs-mono: var(--font-mono);
+  --rs-display: var(--font-display);
+
+  background: var(--rs-surface);
+  color: var(--rs-ink);
+  border-radius: var(--rs-radius);
+  padding: 16px 18px 14px;
+  margin-bottom: 12px;
+}
+.rs-title { margin: 0 0 12px; font-family: var(--rs-display); font-size: 16px; font-weight: 600; }
+
+.rs-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 0 16px; }
+.rs-tile { margin: 0; padding: 10px 12px; border-radius: var(--rs-tile-radius); background: var(--rs-tile); min-width: 0; }
+.rs-tile--hero { grid-column: span 2; }
+.rs-tile dt { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--rs-muted); }
+.rs-tile dd { margin: 4px 0 2px; font-family: var(--rs-display); font-size: 22px; line-height: 1.1; color: var(--rs-ink); font-variant-numeric: tabular-nums; }
+.rs-tile--hero dd { font-size: 30px; color: var(--rs-accent); }
+.rs-tile small { display: block; font-size: 11px; line-height: 1.35; color: var(--rs-muted); }
+
+.rs-chart { margin: 0 0 16px; }
+.rs-chart__title { font-size: 12px; font-weight: 700; margin-bottom: 8px; }
+.rs-chart__title span { font-weight: 500; color: var(--rs-muted); margin-left: 4px; }
+.rs-chart__frame { display: grid; grid-template-columns: 38px minmax(0, 1fr); grid-template-rows: 130px auto; column-gap: 6px; }
+.rs-chart__y { position: relative; }
+.rs-chart__y span {
+  position: absolute; right: 0; transform: translateY(-50%);
+  font-family: var(--rs-mono); font-size: 10px; color: var(--rs-muted); white-space: nowrap;
+}
+.rs-chart__plot { position: relative; }
+.rs-grid { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed var(--rs-line); }
+.rs-grid--base { border-top-style: solid; border-top-color: var(--rs-muted); opacity: 0.6; }
+
+.rs-bars { position: absolute; inset: 0; display: flex; align-items: flex-end; }
+.rs-bar-slot { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+/* Planned distance: a dashed outline behind the actual bar, slightly wider so it reads as a target. */
+.rs-plan {
+  position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+  width: 88%; max-width: 36px; box-sizing: border-box;
+  border: 1.5px dashed var(--rs-muted); border-bottom: 0; border-radius: 6px 6px 0 0;
+  background: color-mix(in srgb, var(--rs-muted) 8%, transparent);
+}
+.rs-bar { position: relative; }
+/* Inside a plan week, bars that reach 90% of plan use the full accent; others are muted. */
+.rs-bar--planned { background: color-mix(in srgb, var(--rs-accent-2) 70%, transparent); }
+.rs-bar--planned.rs-bar--met { background: var(--rs-accent); }
+.rs-legend { display: inline-flex; align-items: center; gap: 5px; margin-left: 12px; font-weight: 500; color: var(--rs-muted); }
+.rs-key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-left: 6px; }
+.rs-key--actual { background: var(--rs-accent); }
+.rs-key--plan { border: 1.5px dashed var(--rs-muted); box-sizing: border-box; }
+.rs-summary--plan { margin: -6px 0 14px; }
+.rs-bar { width: 72%; max-width: 30px; border-radius: 6px 6px 2px 2px; background: color-mix(in srgb, var(--rs-accent) 55%, transparent); transition: height 0.4s ease; }
+.rs-bar--now { background: var(--rs-accent); }
+
+.rs-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.rs-line polyline { stroke: var(--rs-accent-2); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.rs-dot {
+  position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%;
+  background: var(--rs-surface); border: 2px solid var(--rs-accent-2);
+}
+.rs-dot--now { width: 12px; height: 12px; margin: -6px 0 0 -6px; background: var(--rs-accent-2); }
+
+.rs-chart__x { position: relative; height: 14px; margin-top: 6px; }
+.rs-chart__x span {
+  position: absolute; top: 0; white-space: nowrap;
+  font-family: var(--rs-mono); font-size: 10px; line-height: 14px; color: var(--rs-muted);
+}
+
+.rs-details { margin: 0 0 10px; font-size: 12px; }
+.rs-details summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; font-weight: 700; color: var(--rs-ink); }
+.rs-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.rs-table th, .rs-table td { padding: 6px 4px; text-align: right; border-top: 1px solid var(--rs-line); }
+.rs-table th:first-child, .rs-table thead th:first-child { text-align: left; }
+.rs-table thead th { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--rs-muted); border-top: 0; }
+
+.rs-note { margin: 0 0 10px; font-size: 11px; color: var(--rs-muted); }
+
+/* Range picker: radio inputs styled as a segmented control. */
+.rs-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 14px; }
+.rs-picker { display: inline-flex; margin: 0; padding: 3px; border: 0; border-radius: 999px; background: var(--rs-tile); }
+.rs-picker label { position: relative; display: inline-flex; }
+.rs-picker input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.rs-picker span {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 52px; min-height: 36px;
+  padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--rs-muted);
+  transition: background 0.15s, color 0.15s;
+}
+.rs-picker label.is-on span { background: var(--rs-accent); color: var(--rs-on-accent); }
+.rs-picker input:focus-visible + span { outline: 2px solid var(--rs-ink); outline-offset: 2px; }
+.rs-summary { margin: 0; flex: 1 1 220px; font-size: 12px; line-height: 1.45; color: var(--rs-muted); font-variant-numeric: tabular-nums; }
+.rs-summary b { color: var(--rs-ink); }
+.rs-up { color: var(--rs-accent); font-weight: 700; }
+.rs-down { color: var(--rs-ink); font-weight: 700; }
+
+/* A year of bars: thinner bars and dots so 52 weeks fit on a phone. */
+.rs-chart--dense .rs-bar { width: 80%; border-radius: 2px 2px 0 0; }
+.rs-chart--dense .rs-plan { width: 100%; border-width: 1px; border-radius: 2px 2px 0 0; }
+.rs-chart--dense .rs-dot { width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-width: 0; background: var(--rs-accent-2); }
+.rs-chart--dense .rs-dot--now { width: 10px; height: 10px; margin: -5px 0 0 -5px; }
+.rs-chart--dense .rs-line polyline { stroke-width: 1.75; }
+
+@media (max-width: 560px) {
+  .rs-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rs-chart__frame { grid-template-rows: 110px auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rs-bar, .rs-picker span { transition: none; }
+}
+
+/* Modes: use the mode's palette and shapes. */
+html[data-mode] .rs {
+  --rs-surface: var(--md-bg);
+  --rs-tile: color-mix(in srgb, var(--md-ink) 6%, var(--md-bg));
+  --rs-ink: var(--md-ink);
+  --rs-muted: var(--md-muted);
+  --rs-line: var(--md-line);
+  --rs-accent: var(--md-accent);
+  --rs-accent-2: var(--md-ink);
+  --rs-on-accent: var(--md-on-accent);
+  --rs-radius: var(--md-radius);
+  --rs-tile-radius: var(--md-radius);
+  --rs-mono: var(--md-font);
+  --rs-display: var(--md-display);
+  border: var(--md-border) solid var(--md-line);
+  font-family: var(--md-font);
+  margin: 0;
+}

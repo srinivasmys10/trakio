@@ -1,0 +1,131 @@
+/* Build my week. Colours and shapes are --wb-* variables so modes can remap them. */
+.wb {
+  --wb-surface: var(--surface);
+  --wb-tile: var(--bg-input);
+  --wb-ink: var(--text-primary);
+  --wb-muted: var(--text-muted);
+  --wb-line: var(--border);
+  --wb-accent: var(--green);
+  --wb-on-accent: var(--on-accent);
+  --wb-warn: var(--amber);
+  --wb-error: var(--red);
+  --wb-radius: 24px;
+  --wb-tile-radius: 16px;
+  --wb-btn-radius: 999px;
+  --wb-font: inherit;
+  --wb-display: var(--font-display);
+
+  display: flex; flex-direction: column; gap: 12px;
+  margin-bottom: 14px; padding: 16px;
+  border-radius: var(--wb-radius); background: var(--wb-surface); color: var(--wb-ink);
+  box-shadow: inset 0 0 0 1px var(--wb-line); font-family: var(--wb-font);
+}
+.wb-head { display: flex; flex-direction: column; gap: 4px; }
+.wb-title { margin: 0; font-family: var(--wb-display); font-size: 18px; }
+.wb-note { margin: 0; font-size: 12px; line-height: 1.45; color: var(--wb-muted); }
+.wb-error { margin: 0; font-size: 13px; font-weight: 700; color: var(--wb-error); }
+
+.wb-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.wb-chip {
+  min-height: 40px; padding: 8px 14px; border-radius: var(--wb-btn-radius);
+  border: 1px solid var(--wb-line); background: var(--wb-tile); color: var(--wb-ink);
+  font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.wb-chip[aria-pressed='true'], .wb-chip--static { background: var(--wb-accent); color: var(--wb-on-accent); border-color: var(--wb-accent); }
+.wb-chip--static { display: inline-flex; align-items: center; cursor: default; }
+.wb-chip:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.wb-alerts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wb-alert {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; border-radius: var(--wb-tile-radius);
+  border-left: 3px solid var(--wb-warn); background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-surface));
+  font-size: 12.5px; line-height: 1.45;
+}
+.wb-alert--run { border-left-color: var(--wb-accent); background: color-mix(in srgb, var(--wb-accent) 12%, var(--wb-surface)); }
+
+.wb-days { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.wb-day { padding: 10px 12px; border-radius: var(--wb-tile-radius); background: var(--wb-tile); display: flex; flex-direction: column; gap: 8px; }
+.wb-day.is-off { opacity: 0.75; }
+.wb-day__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.wb-switch { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.wb-switch input { width: 20px; height: 20px; accent-color: var(--wb-accent); }
+.wb-switch__name { font-weight: 800; font-size: 14px; }
+.wb-switch small { font-size: 11px; color: var(--wb-muted); }
+.wb-day__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wb-day__controls select {
+  min-height: 38px; max-width: 170px; padding: 6px 10px; border-radius: var(--wb-btn-radius);
+  border: 1px solid var(--wb-line); background: var(--wb-surface); color: var(--wb-ink);
+  font: inherit; font-size: 12px; font-weight: 700;
+}
+.wb-count { display: inline-flex; align-items: center; gap: 2px; }
+.wb-count button {
+  width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--wb-line);
+  background: var(--wb-surface); color: var(--wb-ink); font: inherit; font-size: 16px; font-weight: 700; cursor: pointer;
+}
+.wb-count button:disabled { opacity: 0.4; cursor: not-allowed; }
+.wb-count output { min-width: 24px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+.wb-picks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.wb-pick {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 10px; border-radius: calc(var(--wb-tile-radius) - 4px); background: var(--wb-surface);
+}
+.wb-pick__main { display: flex; flex-direction: column; min-width: 0; }
+.wb-pick__main b { font-size: 13.5px; }
+.wb-pick__main small { font-size: 11px; color: var(--wb-muted); }
+.wb-recent { color: var(--wb-warn); font-weight: 700; }
+.wb-empty { margin: 0; font-size: 12px; color: var(--wb-muted); }
+
+.wb-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wb-btn {
+  min-height: 44px; padding: 10px 16px; border-radius: var(--wb-btn-radius);
+  border: 1px solid var(--wb-line); background: var(--wb-tile); color: var(--wb-ink);
+  font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.wb-btn--primary { background: var(--wb-accent); color: var(--wb-on-accent); border-color: var(--wb-accent); font-weight: 800; }
+.wb-btn--ghost { background: transparent; }
+.wb-btn--small { min-height: 34px; padding: 6px 12px; font-size: 12px; }
+.wb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.wb button:focus-visible, .wb select:focus-visible, .wb input:focus-visible, .wb-name-form input:focus-visible { outline: 2px solid var(--wb-ink); outline-offset: 2px; }
+
+@media (max-width: 560px) {
+  .wb { padding: 12px; }
+  .wb-day__controls { width: 100%; }
+  .wb-day__controls select { flex: 1 1 130px; max-width: none; }
+}
+
+/* My splits */
+.wb-saved { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: var(--wb-tile-radius); background: var(--wb-tile); }
+.wb-saved .wb-chip { background: var(--wb-surface); }
+.wb-saved .wb-chip[aria-pressed='true'] { background: var(--wb-accent); }
+.wb-saved__head { display: flex; align-items: center; gap: 8px; }
+.wb-label { font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--wb-muted); }
+.wb-saved__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wb-name-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wb-name-form input {
+  flex: 1 1 180px; min-height: 38px; padding: 6px 12px; border-radius: var(--wb-btn-radius);
+  border: 1px solid var(--wb-line); background: var(--wb-surface); color: var(--wb-ink); font: inherit; font-size: 13px;
+}
+.wb-name-form .wb-error { flex-basis: 100%; }
+.wb-link { padding: 0; border: 0; background: none; color: var(--wb-ink); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+
+/* Inside a mode: use its palette and shapes, and sit flat inside the dialog. */
+html[data-mode] .wb {
+  --wb-surface: var(--md-bg);
+  --wb-tile: color-mix(in srgb, var(--md-ink) 6%, var(--md-bg));
+  --wb-ink: var(--md-ink);
+  --wb-muted: var(--md-muted);
+  --wb-line: var(--md-line);
+  --wb-accent: var(--md-accent);
+  --wb-on-accent: var(--md-on-accent);
+  --wb-warn: var(--md-accent);
+  --wb-error: var(--md-ink);
+  --wb-radius: var(--md-radius);
+  --wb-tile-radius: var(--md-radius);
+  --wb-btn-radius: var(--md-btn-radius);
+  --wb-font: var(--md-font);
+  --wb-display: var(--md-display);
+  margin: 0; padding: 0; box-shadow: none; background: transparent;
+}
+html[data-mode] .wb-error { text-decoration: underline; }

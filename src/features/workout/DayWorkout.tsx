@@ -6,7 +6,7 @@ import VirtualList from '../../components/VirtualList'
 import { groupByArea } from './groupByArea'
 import { formatDayMonth, weekdayToDate } from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
-import { buildFocusLabel, type BuildFocusId } from '../../lib/workoutBuilder'
+import { buildFocusLabel, buildWorkout, daysAgo, newBuildSeed, type BuildFocusId } from '../../lib/workoutBuilder'
 import {
   WEEKDAYS, exerciseTypeInfo,
   type ExerciseLibraryItem, type Weekday, type WorkoutSlot,
@@ -32,7 +32,10 @@ interface DayWorkoutProps {
   today:             { weekStart: string; weekday: Weekday }
   onToggleExpand:    () => void
   onAdd:             (exerciseId: number) => Promise<boolean>
-  onBuildDay:        (focus: BuildFocusId, count: number) => Promise<number>
+  /** Adds the previewed exercises to this day; resolves to how many were added. */
+  onBuildDay:        (exerciseIds: number[]) => Promise<number>
+  /** Exercise id → date last done, for exercises done in the last week. */
+  recentlyDone:      ReadonlyMap<number, string>
   onRemove:          (id: number) => Promise<void>
   onToggle:          (id: number, completed: boolean) => Promise<void>
   onDayToggle:       (completed: boolean) => Promise<void>
@@ -42,12 +45,14 @@ interface DayWorkoutProps {
 }
 
 function DayWorkout({
-  day, slots, exercises, saving, weekStart, dayDone, isToday, expanded, today,
+  day, slots, exercises, saving, weekStart, dayDone, isToday, expanded, today, recentlyDone,
   onToggleExpand, onAdd, onBuildDay, onRemove, onToggle, onDayToggle, onCopy, onClearDay, onInspectExercise,
 }: DayWorkoutProps) {
   const [showPicker, setShowPicker] = useState(false)
   const [showBuilder, setShowBuilder] = useState(false)
   const [builderCount, setBuilderCount] = useState(4)
+  const [builderFocus, setBuilderFocus] = useState<BuildFocusId | null>(null)
+  const [builderSeed, setBuilderSeed] = useState(0)
   const [searchQ,    setSearchQ]    = useState('')
   const [selectedRaw, setSelected]  = useState<Set<number>>(new Set())
   const [notice,     setNotice]     = useState<{ text: string; error?: boolean } | null>(null)
@@ -106,7 +111,7 @@ function DayWorkout({
   }
 
   const doClear = async () => {
-    if (!window.confirm(`Delete all ${slots.length} exercise${slots.length !== 1 ? 's' : ''} on ${day}?`)) return
+    // No confirm: clearing shows a notification with Undo.
     try {
       await onClearDay()
       setSelected(new Set())
@@ -138,14 +143,42 @@ function DayWorkout({
     }
   }
 
+  const todayISO = weekdayToDate(today.weekStart, today.weekday)
+  // Preview of what "Add" will create: fresh exercises first, shuffled by the seed.
+  const preview = useMemo(() => {
+    if (!showBuilder || !builderFocus) return []
+    return buildWorkout(exercises, builderFocus, {
+      existingIds: slots.map(s => s.exercise_id),
+      limit: builderCount,
+      seed: builderSeed,
+      recentlyDone,
+    })
+  }, [showBuilder, builderFocus, exercises, slots, builderCount, builderSeed, recentlyDone])
+
+  const openBuilder = () => {
+    setShowBuilder(true); setShowPicker(false); setSearchQ('')
+    setBuilderFocus(null)
+    setBuilderSeed(newBuildSeed())
+  }
+
+  const pickFocus = (focus: BuildFocusId) => {
+    setBuilderFocus(focus)
+    setBuilderSeed(newBuildSeed())
+  }
+
   const handleBuild = async (focus: BuildFocusId) => {
+    if (preview.length === 0) {
+      setNotice({ text: `No new exercises found for ${buildFocusLabel(focus)}`, error: true })
+      return
+    }
     try {
-      const added = await onBuildDay(focus, builderCount)
+      const added = await onBuildDay(preview.map(ex => ex.id))
       if (added === 0) {
         setNotice({ text: `No new exercises found for ${buildFocusLabel(focus)}`, error: true })
         return
       }
       setShowBuilder(false)
+      setBuilderFocus(null)
       setNotice({ text: `Added ${added} exercise${added !== 1 ? 's' : ''} for ${buildFocusLabel(focus)}` })
     } catch (e: unknown) {
       setNotice({ text: toErrorMessage(e, 'Could not build your workout'), error: true })
@@ -355,7 +388,8 @@ function DayWorkout({
                 <span aria-hidden="true" className="emoji">✨</span> Build my day
               </div>
               <p className="builder-card-hint">
-                Choose how many exercises and a focus for {day}; matching exercises will be added automatically.
+                Choose how many exercises and a focus for {day}. You’ll see the picks before anything is added;
+                exercises you did in the last week go to the back of the queue.
               </p>
               <ExerciseCountPicker
                 idPrefix={`builder-${day}`}
@@ -363,11 +397,49 @@ function DayWorkout({
                 onChange={setBuilderCount}
                 disabled={saving}
               />
-              <div className="builder-label">Focus</div>
-              <FocusPicker onPick={focus => void handleBuild(focus)} disabled={saving} />
+              {builderFocus === null ? (
+                <>
+                  <div className="builder-label">Focus</div>
+                  <FocusPicker onPick={pickFocus} disabled={saving} />
+                </>
+              ) : (
+                <>
+                  <div className="builder-label">{buildFocusLabel(builderFocus)} · {preview.length} exercise{preview.length === 1 ? '' : 's'}</div>
+                  {preview.length === 0 ? (
+                    <div className="picker-empty">No new exercises match this focus.</div>
+                  ) : (
+                    <ul className="builder-preview" aria-label={`Exercises that will be added to ${day}`} aria-live="polite">
+                      {preview.map(ex => {
+                        const last = recentlyDone.get(ex.id)
+                        const ago = last ? daysAgo(last, todayISO) : null
+                        return (
+                          <li key={ex.id}>
+                            <span className="builder-preview-name">{ex.name}</span>
+                            <span className="builder-preview-sub">
+                              {ex.impact_areas.slice(0, 2).join(' · ') || ex.exercise_type.replace('_', ' ')}
+                              {ago !== null ? <span className="builder-preview-recent"> · done {ago === 0 ? 'today' : `${ago}d ago`}</span> : null}
+                            </span>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                  <div className="builder-actions">
+                    <button type="button" className="builder-add-btn" onClick={() => void handleBuild(builderFocus)} disabled={saving || preview.length === 0}>
+                      Add {preview.length || ''}
+                    </button>
+                    <button type="button" className="builder-secondary-btn" onClick={() => setBuilderSeed(newBuildSeed())} disabled={saving}>
+                      <span aria-hidden="true" className="emoji">🔀</span> Shuffle
+                    </button>
+                    <button type="button" className="builder-secondary-btn" onClick={() => setBuilderFocus(null)} disabled={saving}>
+                      Change focus
+                    </button>
+                  </div>
+                </>
+              )}
               <button
                 type="button"
-                onClick={() => setShowBuilder(false)}
+                onClick={() => { setShowBuilder(false); setBuilderFocus(null) }}
                 className="picker-cancel"
               >
                 Cancel
@@ -377,7 +449,7 @@ function DayWorkout({
             <div className="day-add-actions">
               <button
                 type="button"
-                onClick={() => { setShowBuilder(true); setShowPicker(false); setSearchQ('') }}
+                onClick={openBuilder}
                 className="day-add-btn"
               >
                 <span aria-hidden="true" className="emoji">✨</span> Build my day
@@ -452,7 +524,7 @@ function dayWorkoutPropsEqual(prev: DayWorkoutProps, next: DayWorkoutProps): boo
     prev.exercises !== next.exercises ||
     prev.today.weekStart !== next.today.weekStart || prev.today.weekday !== next.today.weekday ||
     prev.onToggleExpand !== next.onToggleExpand || prev.onAdd !== next.onAdd ||
-    prev.onBuildDay !== next.onBuildDay ||
+    prev.onBuildDay !== next.onBuildDay || prev.recentlyDone !== next.recentlyDone ||
     prev.onRemove !== next.onRemove || prev.onToggle !== next.onToggle ||
     prev.onDayToggle !== next.onDayToggle || prev.onCopy !== next.onCopy ||
     prev.onClearDay !== next.onClearDay || prev.onInspectExercise !== next.onInspectExercise

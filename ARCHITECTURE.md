@@ -2,7 +2,7 @@
 
 > A mobile-first training companion with two features: a flexible weekly
 > **Workout Planner** (with a shared exercise library and optional voice cues)
-> and a **Marathon Plan** with per-plan progress. Built as a static React SPA
+> and **Running** (free run logging plus five prebuilt plans). Built as a static React SPA
 > that talks directly to Supabase.
 
 ---
@@ -12,7 +12,7 @@
 | Feature | Routes | Persistence |
 |---|---|---|
 | **Workout Planner** — week plan, per-exercise and per-day completion, six-month activity heatmap, shared exercise library with optional voice cues | `/`, `/workout` | Supabase tables `workout_plans`, `workout_day_completions`, `exercise_library`; audio in Supabase Storage |
-| **Marathon Plan** — 26-week sub-3:30 plan with week view and all-weeks overview | `/marathon`, `/marathon/:planId` | Supabase table `marathon_completions` (date-keyed) |
+| **Running** — log any run, or start a prebuilt plan (base, 5K, 10K, half, sub-3:30 marathon) with week view and all-weeks overview | `/running` (`/marathon` redirects) | Supabase tables `running_enrollments`, `free_runs`, `marathon_completions`, `marathon_run_logs` |
 
 Authentication is required for all routes. The legacy 14K plan, gym splits,
 dashboard, recovery and nutrition pages, and the meal planner have been
@@ -54,7 +54,8 @@ trakio/
 │   │   ├── supabase.ts        # generated Database types (`npm run db:types`)
 │   │   └── rows.ts            # row aliases derived from generated types
 │   ├── data/
-│   │   └── marathonPlan.ts    # plan definitions, phases, sessions, registry
+│   │   ├── marathonPlan.ts    # sub-3:30 definitions, session metadata
+│   │   └── runningPlans.ts    # prebuilt plan catalogue, dating, progress keys
 │   ├── lib/                   # data access + pure helpers (no React imports)
 │   │   ├── supabase.ts        # Supabase client (PKCE, fetch timeout wrapper)
 │   │   ├── http.ts            # fetchWithTimeout
@@ -79,7 +80,7 @@ trakio/
 │   │   ├── useLastPerformed.ts
 │   │   ├── useWorkoutPlan.ts
 │   │   ├── useActivity.ts
-│   │   └── useMarathonProgress.ts
+│   │   └── useStore.ts        # tiny external store + hook
 │   ├── components/            # shared shell components
 │   │   ├── AuthGate.tsx
 │   │   ├── Card.tsx
@@ -102,15 +103,21 @@ trakio/
 │   │   │   └── BodyDiagram.tsx
 │   │   ├── overview/
 │   │   │   └── WorkoutCalendar.tsx # heatmap, stats, recent sessions
-│   │   └── marathon/
-│   │       ├── MarathonPlan.tsx    # plan resolution, tabs, URL state
+│   │   └── running/
+│   │       ├── RunningPage.tsx     # tabs, URL state, plan picker, runs list
+│   │       ├── runningStore.ts     # enrolment, plan progress, logs, free runs
+│   │       ├── history.ts          # merged run history (pure)
+│   │       ├── stats.ts            # weekly buckets, totals, bests (pure)
+│   │       ├── RunStats.tsx        # stat tiles + distance and pace charts
+│   │       ├── runStats.css        # --rs-* themed chart styles
+│   │       ├── RunForm.tsx         # log / edit a run (<dialog>)
 │   │       ├── WeekNav.tsx
 │   │       ├── DayCard.tsx
-│   │       ├── MarathonOverview.tsx
+│   │       ├── PlanOverview.tsx
 │   │       └── phaseColors.ts
 │   └── pages/
 │       ├── WorkoutPlanner.tsx # re-export from features/workout
-│       └── MarathonPlan.tsx   # re-export from features/marathon
+│       └── Running.tsx        # re-export from features/running
 └── dist/                      # local production build (gitignored)
 ```
 
@@ -140,7 +147,7 @@ the contextual header title:
 
 ```ts
 { id: 'workout',  label: 'Workout',  path: '/workout',  title: 'Workout Planner' }
-{ id: 'marathon', label: 'Marathon', path: '/marathon', title: 'Marathon Plan' }
+{ id: 'running',  label: 'Running',  path: '/running',  title: 'Running' }
 ```
 
 Adding a feature means adding one registry entry and one route; the header and
@@ -152,7 +159,8 @@ bottom navigation update from the registry.
 |---|---|---|
 | `/` | `WorkoutPlanner` | same query params as `/workout` |
 | `/workout/*` | `WorkoutPlanner` | `?tab=overview\|plan\|library`, `?week=YYYY-MM-DD`, `?exercise=<id>` |
-| `/marathon/:planId?` | `MarathonPlan` | `?tab=week\|overview`, `?week=<1…N>` |
+| `/running/*` | `RunningPage` | `?tab=week\|overview\|runs\|plans`, `?week=<1…N>` |
+| `/marathon/*` | redirect | to `/running` |
 | `*` | `WorkoutPlanner` | catch-all |
 
 Workout URL rules:
@@ -166,11 +174,10 @@ Workout URL rules:
 - Tab changes clear `exercise` so a detail view cannot linger over a different
   tab.
 
-Marathon URL rules:
+Running URL rules:
 
-- `planId` is resolved through `getMarathonPlan`; unknown or missing ids fall
-  back to `sub-3-30`.
-- `tab` defaults to `week`.
+- `tab` defaults to `week` with a plan and `runs` without one; tabs that do
+  not apply fall back to the default.
 - `week` must be an integer within `1…plan.weeks.length`; otherwise the current
   week is used. Selecting the current week removes the parameter.
 
@@ -278,78 +285,269 @@ back to a full-history REST scan). The result is cached in memory and exposed
 through `useSyncExternalStore`, so opening a detail view makes no extra network
 request.
 
-### 5.3 Exercise library and audio
+### 5.3 Exercise library
 
 `lib/exerciseLibrary.ts` owns the library data layer:
 
 - Paginated reads (`LIBRARY_PAGE_SIZE = 200`) with an in-memory cache and
   in-flight de-duplication.
 - Column allowlist on writes (name, description, type, impact areas, sets,
-  reps, audio URL, sort order) with length/value clamps.
+  reps, sort order) with length/value clamps.
 - Owner-scoped update/delete (`id` + `created_by = current user`) plus an
   affected-row check.
-- Audio upload validation: non-empty, maximum 5 MB, MIME allow-list
-  (`audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg`, `audio/wav`).
-- Upload path `{userId}/{uuid}.{ext}` with `upsert: false`, so one user can
-  never overwrite another user's recording.
-- Audio deletion only when the URL points into our bucket and the current
-  user's folder; cleanup is best-effort after the row is deleted.
 
-`features/library/AudioRecorder.tsx` records up to 90 seconds with
-`MediaRecorder`, draws a theme-aware waveform, reports friendly microphone
-errors, and enforces the same size limit before handing the blob to the form.
-`ExerciseDetail` and `AudioRecorder` only play audio whose URL passes
-`isBucketAudioUrl()`; avatars are similarly restricted to known HTTPS identity
-provider hosts by `safeAvatarUrl()`.
+Audio cues were removed on 2026-12-24: there is no recording, upload or
+playback any more. `exercise_library.audio_url` and the `exercise-audio`
+bucket remain in the database (migrations are additive) but nothing reads or
+writes them. Avatars are restricted to known HTTPS identity-provider hosts by
+`safeAvatarUrl()`.
 
-### 5.4 Marathon Plan
 
-`data/marathonPlan.ts` declares phases and sessions, then assembles
-`MARATHON_PLAN` (26 weeks) with:
+### Workout builder: shuffle and fresh-first
 
-- `PLAN_START_DATE = 2026-10-05` (Monday)
-- `RACE_DATE = 2027-04-04`
-- `TOTAL_WEEKS`
-- `SESSION_META` — theme-aware icon/colour/label metadata per session type
+`lib/workoutBuilder.ts` `buildWorkout(exercises, focus, options)` stays pure.
+Two options were added; without them the result is unchanged (stable library
+order), so existing callers and tests behave as before.
 
-Plans are exposed through a registry so additional plans can be added without
-touching page components:
+- `seed` — a mulberry32 seed (`seededRandom`). Ties that used to fall back to
+  library order are broken by a seeded Fisher-Yates rank, and the order muscle
+  groups (or full-body regions) are interleaved in is shuffled, with untagged
+  exercises kept last. The same seed always gives the same picks, so a preview
+  and the slots it creates match. `newBuildSeed()` is called from event
+  handlers only (opening the builder, choosing a focus, pressing Shuffle,
+  building a week), never during render.
+- `recentlyDone` — exercise id → date last done, from
+  `recentExercises(lastPerformed, today)` over the prefetched last-performed
+  map (`hooks/useRecentlyDone.ts`, `RECENT_EXERCISE_DAYS` = 7). Inside each
+  selection tier, fresh exercises come first and recent ones follow, oldest
+  first. Tiers still win: for a muscle focus, a recent exercise whose primary
+  area is that muscle comes before a fresh secondary match, and week building's
+  least-used preference still applies first.
 
-```ts
-interface MarathonPlanDefinition {
-  id: string
-  name: string
-  description: string
-  startDate: string
-  raceDate: string
-  weeks: MarathonWeek[]
-}
-```
+The standard day builder now previews its picks (with "done Nd ago" labels),
+offers **Shuffle**, **Change focus** and **Add N**, and passes the previewed
+ids to `onBuildDay(exerciseIds)`. Build week uses a new seed and recency on
+each press (no preview). The modes' Build dialog has the same Shuffle and
+labels.
 
-`DEFAULT_MARATHON_PLAN_ID = 'sub-3-30'`; `MARATHON_PLANS` maps ids to
-definitions; `getMarathonPlan(planId)` resolves a plan or falls back to the
-default.
 
-`features/marathon/MarathonPlan.tsx` resolves the plan, keys the view by plan
-id so progress initialises from the correct storage key, and renders:
+### Build my week (day-by-day split)
 
-- race header with countdown and plan metadata,
-- overall progress,
-- Week View (`WeekNav`, week progress, `DayCard` per day, “Jump to current
-  week”),
-- All Weeks (`MarathonOverview` grid with per-week progress and week selection),
-- pace reference and plan dates.
+`lib/weekSplit.ts` (pure, unit-tested in `weekSplit.test.ts`):
 
-Progress is date-keyed (`YYYY-MM-DD`) and stored per user/plan in
-`marathon_completions`, with optimistic toggles and rollback on failure.
-Legacy `trakio_marathon_v2_{planId}` localStorage entries are imported once on
-first load (best-effort) and the legacy key is cleared. Reads and writes
-validate ISO dates and filter against the plan's valid dates, so switching
-plans or editing a plan definition cannot resurrect out-of-plan entries. Only
-non-rest, non-race sessions are toggleable. The hook is mounted once per
-resolved plan, so state cannot leak between plans.
+- **Split.** `WeekSplit` = per weekday `{ enabled, focuses (1–2), count }`.
+  `SPLIT_PRESETS`: five-day split (Mon chest + upper body, Tue legs, Wed biceps
+  + pull, Thu shoulders + push, Fri full body + core), Push / Pull / Legs,
+  Upper / Lower, Full body ×3. Days a preset leaves out are off but keep a
+  focus (Saturday cardio, Sunday core) so switching them on is one tap.
+  `matchingPreset` names the preset in use or shows "Custom".
+  `serializeSplit` / `parseSplit` store it in localStorage
+  (`trakio_week_split_v1`); bad data falls back to the default.
+- **Picks.** `buildDayPicks` splits the count between the focuses (5 → 3 + 2),
+  tops up from the other focus if one runs out, never repeats within a day and
+  skips exercises already planned. `buildWeekPicks` runs Monday to Sunday,
+  passing the other days' picks (and planned slots) as `usage`, so the week
+  avoids repeats while the library allows. `rebuildDay` reshuffles one day
+  against the others' current picks without changing them; `swapPick` replaces
+  one exercise (same focus first, then the day's other focus; something unused
+  this week first) and walks through new options on repeated swaps;
+  `swapDays` swaps two days' plans and picks. `picksToAdd` drops anything
+  already on the day.
+- **Muscle overlap.** `groupLoad` scores muscle groups (Chest, Back,
+  Shoulders, Biceps, Triceps, Legs, Core; primary mover 1, others 0.5, via
+  `lib/muscles.ts`). A group is "worked" from 1.5. `overlapWarnings` flags
+  back-to-back days that both work a group, counting planned slots, when at
+  least one of the two days gets new picks.
+- **Running-aware.** `runConflicts` reads the active running plan for the week
+  plus the next Monday. A day whose legs load is 1.5+ clashes with a long run,
+  tempo, intervals or race on the same day or the next day, and gets the
+  nearest day to swap with that clears the clash without creating one.
 
----
+The split is saved with the account in `user_profiles.week_split`
+(`{ v: 1, days }`, checked to be a small v1 object) by `lib/weekSplitSync.ts`,
+and mirrored in localStorage tagged with the user id. `features/workout/
+splitStore.ts` starts from the device copy, then takes the account copy once
+per signed-in user (`reconcileSplit`): the account wins; if it has none, this
+user's (or a pre-sync, untagged) device copy is uploaded; another user's copy
+is never used. Changes apply at once and are saved 0.7 s after the last one; a
+version counter stops a slow account read overwriting them. The builder shows
+"saved to your account", "saving…" or "saved on this device for now".
+
+**Named splits.** `saved_week_splits` holds up to 12 named templates per user.
+The split in use stays in `week_split`; loading a saved one copies it there
+(`useWeekBuilder().loadSplit`) and rebuilds the preview. `lib/savedSplits.ts`
+has the pure rules (`sameSplit`, `matchingSaved`, `validateSplitName`,
+`suggestSplitName`, `rowsToSaved`, unit-tested) and the Supabase calls; the
+database's duplicate-name (23505) and limit (23514) refusals are turned into
+clear messages inside `runDb`. `features/workout/savedSplitsStore.ts` loads them
+once per user and updates optimistically with rollback. `SavedSplitsBar.tsx`
+shows them as chips (pressed when the current split matches one exactly), with
+Save this split / Save as new, Update "name" (only when the loaded split has
+been changed), Rename and Delete with Undo (re-inserted with the same id).
+
+`features/workout/useWeekBuilder.ts` holds the state: the split (from the
+store), fixed initial seeds (so the first preview fills in as the library and
+slots load), then edited picks after the first change. `WeekBuilder.tsx` is one
+panel for the standard planner (lazy-loaded when "Build my week" opens) and the
+modes' `BuildWeekDialog` (a "Build week" button on each mode's week page).
+`weekBuilder.css` uses `--wb-*` variables mapped to the mode palette inside a
+mode. The modes save with `useWeekPlan().addWeek(entries)` (one `addSlots`
+call). Push and Pull were added to `BUILD_FOCUSES` (chest/shoulders/triceps and
+back/biceps), so they also appear in Build my day.
+
+### 5.4 Running
+
+Running covers runs logged on their own and an optional prebuilt plan.
+
+**Plans.** `data/runningPlans.ts` is the catalogue (`RUNNING_PLANS`). Each
+entry is a template with `id`, `name`, `goal`, `level`, `weeks`, `description`,
+`hasRace` and `build(startDate) → MarathonWeek[]`:
+
+| Id | Plan | Weeks | Race |
+|---|---|---|---|
+| `base-8` | Aerobic Base Builder | 8 | no (5K benchmark) |
+| `5k-8` | First 5K, Faster | 8 | 5K |
+| `10k-10` | 10K Strong | 10 | 10K |
+| `half-12` | Half Marathon, Confident | 12 | 21.1 km |
+| `sub-3-30` | Sub-3:30 Marathon | 26 | 42.2 km |
+
+The sub-3:30 plan keeps its detailed definitions in `data/marathonPlan.ts`
+(`buildSub330Weeks`). The others are generated from a weekly pattern, with rest
+days filled in, and phases assigned by position (Base, Development, Peak, then
+Taper and Race Week for race plans). `datedPlan()` turns a template plus a
+Monday into the `MarathonPlanDefinition` every view renders.
+
+**Enrolment.** `running_enrollments` records which plan a user follows and
+from which Monday. The picker offers this week, next week, or "Choose a date"
+(`useStartChooser` + `resolveStart` in `data/runningPlans.ts`): a start date
+(moved back to its Monday) or a race / finish date (`startForEndDate` works
+back so the plan's last Sunday is in that week). `validateStart` requires a
+Monday between 26 weeks back and 52 weeks ahead (`startBounds`) and a plan that
+is not already over; `lib/running.ts` checks it again before writing, and the
+database checks the Monday. One row per user can be `active`;
+starting another plan archives the current one. Each start has a
+`progress_key` (`<planId>@<startDate>`), which is the `plan_id` used in
+`marathon_completions` and `marathon_run_logs`, so restarting gives fresh
+progress and old progress is never overwritten. The original sub-3:30 dates
+keep the key `sub-3-30`, so existing ticks and logs carry over.
+
+**Free runs.** `free_runs` stores runs logged without a plan (date, distance,
+duration, notes). Each has a stable `ref` uuid, kept when a deleted run is
+restored with Undo, so Arcade pays its XP once.
+
+**State.** `features/running/runningStore.ts` is the single store for the
+active enrolment, the dated plan, ticks, session logs and free runs. The
+standard page and every mode read it, so a run logged in one place shows up
+everywhere. Ticks are optimistic with rollback; free-run deletes are optimistic
+with Undo. `features/running/history.ts` merges free runs and completed plan
+sessions into one newest-first history.
+
+**Page.** `features/running/RunningPage.tsx` (`/running`) shows:
+
+- with a plan: header (goal, level, weeks, race countdown for race plans),
+  progress, and tabs Week (`WeekNav`, `DayCard` with tick and "Log distance &
+  time"), All weeks (`PlanOverview`), Runs and Plans;
+- without a plan: "Log a run", "Browse plans", and tabs Runs and Plans;
+- the pace reference for the sub-3:30 plan.
+
+**Stats.** `features/running/stats.ts` (pure, unit-tested) turns the merged
+history into 12 Monday-keyed weeks (runs, distance, time, pace over runs with
+both measures), totals, this-vs-last week, 4-week average, week streak (a week
+in progress with no run yet does not break it), longest run, best pace (runs of
+1 km or more) and biggest week. `RunStats.tsx` renders tiles, weekly distance
+bars (HTML/CSS) and a weekly pace line (SVG with `non-scaling-stroke` and HTML
+dots, faster drawn higher), plus a "Show weekly numbers" table for screen
+readers and precise values. No chart library. Colours are `--rs-*` variables
+(`runStats.css`): app tokens by default, remapped to `--md-*` inside modes, so
+the same component sits on the standard Runs tab and in every mode's
+`RunningPanel`.
+
+The range picker (native radio inputs styled as a segmented control) switches
+the charts between `STATS_RANGES` = 4, 12 and 52 weeks. `runningStats(history,
+today, range)` also returns `range` and `previousRange` totals for the summary
+line; tiles stay all-time / this-week. `axisLabels()` picks labels per range
+(every week, every third week, or every other month) and keeps clear of the
+right-aligned "This wk". The choice is stored in localStorage
+(`trakio_run_stats_range_v1`, a display preference kept on sign-out) and parsed
+with `parseStatsRange`, so a bad value falls back to 12.
+
+**Plan vs actual.** `features/running/planVsActual.ts` (pure, unit-tested):
+`plannedByWeek(plan, today)` sums each plan week's session `km` (planned) and
+the part scheduled on or before today (due). `comparePlan(weeks, plan, today)`
+aligns that with the chart weeks (null outside the plan) and totals planned,
+due and actual distance, `pctOfDue`, and finished weeks on target
+(`ON_TARGET_SHARE` = 90%). Actual is every run in the week, with or without the
+plan. The current week is judged against due distance, so it is not marked
+behind mid-week. `RunStats` draws planned distance as a dashed outline behind
+each bar and scales the axis to whichever is larger.
+
+Planned distance and every week's `weeklyKm` (week header, all-weeks overview,
+mode pages) both come from the sum of session distances (`weekKm` in
+`data/marathonPlan.ts`, one decimal), so they always agree. Race week includes
+the race.
+
+URL: `?tab=week|overview|runs|plans` (unknown values fall back to the first
+tab) and `?week=<1…N>`. `/marathon` and `/marathon/*` redirect to `/running`.
+Unticking a session that has logged details clears it with Undo instead of
+silently dropping the details.
+
+
+### 5.5 Modes
+
+`src/modes/` adds five alternative presentations of the same data, each a
+separate area outside the standard shell:
+
+| Mode | Base route | Sections |
+|---|---|---|
+| Arcade Quest | `/arcade` | `/`, `campaign`, `codex`, `runs` |
+| Paper Ledger | `/paper` | `/`, `week`, `index`, `road` |
+| Body Atlas | `/atlas` | `/`, `week`, `movements`, `cardio` |
+| Training Blueprint | `/blueprint` | `/`, `arrangement`, `parts`, `route` |
+| Kinetic Pop | `/kinetic` | `/`, `week`, `library`, `running` |
+
+- **Routing.** `App.tsx` matches `/<mode>/*` before the standard routes and
+  lazy-loads `modes/<mode>/index.tsx`, which owns the nested routes. Each mode
+  chunk imports its own stylesheet and `@font-face` rules, so the standard
+  app's initial bundle and first paint are unaffected (see PERFORMANCE.md).
+- **Registry.** `modes/registry.ts` lists the modes and maps their sections to
+  the standard Today/Week Plan/Library/Running views. `modeTargetForPath()`
+  drives the redirect while a default mode is saved.
+- **Shell.** `useModeShell(id)` sets `html[data-mode]`, the browser theme colour
+  and the document title, loads favourites once, and provides Exit (clears the
+  saved mode) and Make default through `ModeContext`.
+- **Data.** `modes/data.ts` adapts the existing hooks into view models:
+  `useWeekPlan` (wraps `useWorkoutPlan`, adds Undo toasts), `useLibraryBrowser`
+  (client-side search/filter over the cached library), `useModeActivity`
+  (strength activity plus plan sessions and free runs) and `useRunPlan` (the
+  optional plan, progress, run logs, free runs and the plan catalogue from
+  `features/running/runningStore.ts`). `RunningPanel` in `modes/ui.tsx` adds
+  "Log a run", the run history and the prebuilt plans to each mode's running
+  page. No mode talks to
+  Supabase directly.
+- **Dialogs.** `modes/ui.tsx` renders dialogs with the native `<dialog>`
+  element (`showModal()`), so focus is trapped, Escape closes them and they
+  stay inside the mode root for scoped styling. `modes/modes.css` styles them
+  from `--md-*` variables that each mode sets.
+- **Default mode.** `lib/profileMode.ts` stores `user_profiles.preferred_mode`
+  and mirrors it in localStorage (`trakio_mode_v1`, cleared on sign-out) so the
+  redirect happens on first render.
+
+### 5.6 Arcade XP ledger
+
+`lib/arcade.ts` (pure) defines the rewards, levels, streaks and badges.
+`lib/arcadeLedger.ts` loads every completed slot, plan session and free run, computes
+the rewards that should exist (`computeAwards`), inserts the missing ones with
+`ON CONFLICT DO NOTHING`, then reads the ledger back for `summarise()`. The
+ledger is rebuilt on every Arcade open and after each change, so existing
+history is credited the first time and nothing is paid twice.
+
+### 5.7 Undo
+
+`useWorkoutPlan` exposes `restoreSlots(removed, dayWasDone)`, backed by
+`restoreWorkoutSlots()`, which re-inserts removed slots with their weekday,
+sort order, sets, reps, notes and completion. The standard planner and every
+mode show a toast with **Undo** after removing an exercise or clearing a day;
+`components/Toast.tsx` provides the toasts.
 
 ## 6. Supabase data contract and security
 
@@ -377,6 +575,13 @@ Apply in filename order:
 6. `20261223000002_contract_drop_completed_boolean.sql` — the contract phase:
    drops the `completed` boolean and its sync trigger, and recreates the
    partial indexes against `completed_at`.
+7. `20261224000000_modes_run_logs_arcade_xp.sql` — additive: `preferred_mode`,
+   `marathon_run_logs` and the append-only `arcade_xp_events`.
+8. `20261224000001_running_enrollments_free_runs.sql` — additive:
+   `running_enrollments` (with a sub-3:30 backfill) and `free_runs`.
+9. `20261224000002_user_week_split.sql` — additive: `user_profiles.week_split`.
+10. `20261224000003_saved_week_splits.sql` — additive: `saved_week_splits`.
+11. `20261224000004_hidden_exercises.sql` — additive: `hidden_exercises`.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -479,8 +684,8 @@ Postgres (PGlite) and asserts schema, triggers and RLS.
 | `created_at` | `timestamptz` | default `now()` |
 
 - Primary key `(user_id, plan_id, date)`; owner-only RLS for select/insert/delete.
-- Written by `lib/marathonProgress.ts` / `useMarathonProgress` with optimistic
-  toggles. Legacy `trakio_marathon_v2_{planId}` localStorage entries are
+- Written by `lib/marathonProgress.ts` through `features/running/runningStore.ts`
+  with optimistic toggles. `plan_id` is the enrolment's progress key. Legacy `trakio_marathon_v2_{planId}` localStorage entries are
   imported once on first load.
 
 ### `exercise_favourites` — per-user favourites
@@ -494,6 +699,62 @@ Postgres (PGlite) and asserts schema, triggers and RLS.
 - Primary key `(user_id, exercise_id)`; owner-only RLS for select/insert/delete.
 - Written by `lib/favourites.ts` / `useFavourites`; legacy
   `trakio_exercise_favourites_v1` entries are imported once on first load.
+
+### `marathon_run_logs` — per-user run logs
+
+Primary key `(user_id, plan_id, date)`; `distance_m` 0–200 000, `duration_s`
+0–86 400, `notes` ≤ 500 characters. Owner-only select/insert/update/delete.
+Logging a run also writes the date to `marathon_completions`.
+
+### `arcade_xp_events` — per-user, append-only XP
+
+Primary key `(user_id, ref_key)`. A check constraint fixes the XP per kind
+(`strength_slot` 25, `strength_day` 50, `run_session` 80, `long_run` 40,
+`phase_cleared` 150, `race_finished` 500). Owner-only select and insert; there
+are deliberately no update or delete policies or grants.
+
+### `running_enrollments` — which prebuilt plan a user follows
+
+`id` identity, `user_id`, `plan_id` (catalogue id), `start_date` (must be a
+Monday), `progress_key` (unique per user), `status` (`active` / `archived`),
+`created_at`, `archived_at`. A partial unique index allows one active row per
+user. Owner-only select, insert and update. The migration backfills an active
+`sub-3-30` enrolment on the original dates for users with marathon history.
+
+### `free_runs` — runs logged without a plan
+
+`id` identity, `user_id`, `ref` (uuid, unique per user, kept across Undo),
+`run_date`, `distance_m` 0–200 000, `duration_s` 0–86 400 (at least one is
+required), `notes` ≤ 500 characters, `created_at`, `updated_at`. Owner-only
+CRUD.
+
+### `hidden_exercises` — exercises hidden from your own library
+
+Primary key `(user_id, exercise_id)`; `exercise_id` references
+`exercise_library` (on delete cascade). Owner-only select, insert and delete.
+The exercise row is never changed, so other users still see it.
+`lib/hiddenExercises.ts` loads the set once per user (also in the startup
+prefetch), hides/unhides optimistically with rollback, and notifies
+subscribers; `useExerciseLibrary` filters `exercises` with it, so every
+library screen, builder and picker leaves hidden exercises out, and exposes
+`hiddenExercises`, `hide` and `unhide`. Cleared on sign-out.
+
+### `saved_week_splits` — named Build-my-week splits
+
+`id` uuid (client may supply it, for Undo), `user_id`, `name` (1–40 chars after
+trimming; unique per user on `lower(btrim(name))`), `days` (jsonb object,
+≤ 4 KB), `created_at`, `updated_at`. A before-insert trigger allows 12 per
+user. Owner-only CRUD.
+
+### `user_profiles.week_split`
+
+Nullable `jsonb`: `null` or an object with `v = 1`, an object `days`, at most
+4 KB. Updated through the owner-only update policy.
+
+### `user_profiles.preferred_mode`
+
+Nullable; checked against `arcade`, `paper`, `atlas`, `blueprint`, `kinetic`.
+Updated through the existing owner-only update policy.
 
 ### Storage
 

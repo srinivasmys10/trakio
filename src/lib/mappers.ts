@@ -16,7 +16,6 @@ export function rowToExercise(row: ExerciseLibraryRow): ExerciseLibraryItem {
     impact_areas:  Array.isArray(row.impact_areas) ? row.impact_areas : [],
     default_sets:  row.default_sets,
     default_reps:  row.default_reps,
-    audio_url:     row.audio_url,
     sort_order:    row.sort_order,
     created_by:    row.created_by,
     created_at:    row.created_at,
@@ -31,7 +30,7 @@ export function rowToSlot(row: WorkoutPlanRowWithExercise): WorkoutSlot {
     : {
         id: row.exercise_id, name: 'Unknown exercise', description: '',
         exercise_type: 'other', impact_areas: [], default_sets: 0, default_reps: '',
-        audio_url: null, sort_order: 0, created_by: null, created_at: row.created_at,
+        sort_order: 0, created_by: null, created_at: row.created_at,
       }
   return {
     id: row.id,
@@ -64,23 +63,6 @@ export function rowToDayCompletion(row: WorkoutDayCompletionRow): DayCompletion 
 /** A day is complete when it has at least one slot and every slot is completed. */
 export function deriveDayCompletion(daySlots: Pick<WorkoutSlot, 'completed'>[]): boolean {
   return daySlots.length > 0 && daySlots.every(s => s.completed)
-}
-
-/**
- * Only accept media URLs pointing at our Supabase Storage bucket. Prevents a
- * malicious shared-library row from making every viewer's browser request an
- * arbitrary third-party URL.
- */
-export function isBucketAudioUrl(url: string | null | undefined, baseUrl: string): url is string {
-  if (!url || !baseUrl) return false
-  try {
-    const u = new URL(url)
-    const base = new URL(baseUrl)
-    return u.origin === base.origin &&
-      u.pathname.startsWith('/storage/v1/object/public/exercise-audio/')
-  } catch {
-    return false
-  }
 }
 
 /** Only accept https avatar URLs from known identity-provider hosts. */
