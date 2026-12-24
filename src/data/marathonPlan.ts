@@ -42,7 +42,7 @@ export interface MarathonWeek {
   startDate:  string           // ISO Monday
   phase:      string
   phaseNum:   number
-  weeklyKm:   number
+  weeklyKm:   number           // sum of the week's session km (see weekKm)
   focus:      string
   days:       MarathonDay[]
 }
@@ -107,7 +107,7 @@ function day(s: MarathonSession): DaySpec { return s }
 //const BASE_STRENGTH_NOTE = 'Strength training is non-negotiable in base phase — it prevents 70% of running injuries.'
 
 const PHASE1_WEEKS: DaySpec[][] = [
-  // Week 1 — 40 km  LR 16 km
+  // Week 1 — 44 km  LR 16 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'First week — let your body adapt. Walk, stretch, and prepare mentally.', exercises:MOBILITY_BASE }),
     day({ type:'easy', title:'Easy Run', km:8, pace:P.easy, description:'First run of the plan. No watch pressure — run conversationally. If you can\'t hold a sentence, slow down.', structure:['10 min walk warm-up', '8 km at easy effort', '5 min walk cool-down', '5 min stretching'] }),
@@ -117,7 +117,7 @@ const PHASE1_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:16, pace:P.aero, description:'First long run. Start very easy — the first 5 km should feel almost too slow. Bring water after 10 km.', structure:['16 km steady aerobic', 'Hydrate every 20 min', 'Post-run: eat within 30 min', 'Elevate legs for 20 min'] }),
     day({ type:'recovery', title:'Recovery Run', km:6, pace:P.rec, description:'Shake out the legs from Saturday. This is the most important run you\'ll want to skip and the most important one to do.', structure:['6 km very easy — no GPS pressure'] }),
   ],
-  // Week 2 — 42 km  LR 18 km
+  // Week 2 — 48 km  LR 18 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Weekly reset. Hip flexors, glutes, and thoracic spine are your priorities after Saturday\'s long run.', exercises:MOBILITY_BASE }),
     day({ type:'easy', title:'Easy Run', km:9, pace:P.easy, description:'Building to 9 km now. If Tuesday still feels hard, you\'re running too fast. Use the talk test.', structure:['9 km easy', '6 strides of 20 sec at the end (controlled acceleration)'] }),
@@ -127,7 +127,7 @@ const PHASE1_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:18, pace:P.aero, description:'Add 2 km to last week. Begin implementing your race-day nutrition strategy — gel or dates at 60 min.', structure:['18 km aerobic', 'Nutrition: 30–45g carbs at 60 min', 'Negative split: second half slightly faster'] }),
     day({ type:'recovery', title:'Recovery Run', km:6, pace:P.rec, description:'Active recovery — move the blood, flush the lactate.', structure:['6 km very easy'] }),
   ],
-  // Week 3 — 45 km  LR 20 km
+  // Week 3 — 51 km  LR 20 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Entering the build now. The soreness you may have felt in weeks 1–2 should be reducing. Body is adapting.', exercises:MOBILITY_BASE }),
     day({ type:'easy', title:'Easy Run', km:10, pace:P.easy, description:'First double-digit easy run. Still conversational pace. Add 4–6 strides at the end to begin developing turnover.', structure:['10 km easy', '5 × 20-sec strides with full recovery'] }),
@@ -137,7 +137,7 @@ const PHASE1_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:20, pace:P.aero, description:'First 20 km. A milestone. Mental note: at km 20 in the race, you\'ll have 22 km left — stay humble today.', structure:['20 km steady', 'Walk 60 sec every 5 km if needed — that\'s a valid strategy', 'Nutrition: gel or dates at 60 and 90 min'] }),
     day({ type:'recovery', title:'Recovery Run', km:6, pace:P.rec, description:'If yesterday hurt, this still needs to happen. 6 km easy. Your aerobic system recovers running slowly, not resting completely.', structure:['6 km easy'] }),
   ],
-  // Week 4 — 42 km RECOVERY WEEK  LR 18 km
+  // Week 4 — 48 km RECOVERY WEEK  LR 18 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Recovery week — reduce volume ~10%. Adaptation happens in rest. Don\'t add extra runs this week.', exercises:MOBILITY_BASE }),
     day({ type:'easy', title:'Easy Run', km:9, pace:P.easy, description:'Back off slightly from last week. Use this run to assess: anything aching? Address it now.', structure:['9 km easy', '4 strides'] }),
@@ -147,7 +147,7 @@ const PHASE1_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:18, pace:P.aero, description:'Recovery week long run — 2 km shorter than peak. Run by feel, not by target pace. Enjoy it.', structure:['18 km comfortable', 'No pace pressure — run on effort'] }),
     day({ type:'recovery', title:'Recovery Run', km:6, pace:P.rec, description:'Easy finish to recovery week. You should feel noticeably fresher than week 3.', structure:['6 km easy'] }),
   ],
-  // Week 5 — 50 km  LR 22 km
+  // Week 5 — 56 km  LR 22 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Big build week. You\'ve recovered — now push forward. Focus this week: running tall, leaning slightly from ankles.', exercises:MOBILITY_BASE }),
     day({ type:'easy', title:'Easy Run + Strides', km:10, pace:P.easy, description:'Strides are short accelerations that develop neuromuscular efficiency without fatigue.', structure:['10 km easy', '6 × 20-sec strides — accelerate over 10 sec, hold, decelerate. Full 2-min jog recovery.'] }),
@@ -157,7 +157,7 @@ const PHASE1_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:22, pace:P.aero, description:'22 km — your longest yet. At this point you\'re running roughly the equivalent of 3 weeks of training from 3 months ago. Your body has transformed.', structure:['22 km — first 12 km easy, last 10 km aerobic effort', 'Nutrition: gel at 60 and 90 min', 'Focus on form in last 4 km when tired'] }),
     day({ type:'recovery', title:'Recovery Run', km:6, pace:P.rec, description:'The long-run recovery run is the secret weapon of experienced marathoners. Do it.', structure:['6 km easy'] }),
   ],
-  // Week 6 — 52 km  LR 24 km  (end of base)
+  // Week 6 — 58 km  LR 24 km  (end of base)
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Final week of base phase. You\'ve built a real aerobic foundation. Next phase brings speed — enjoy these last easy days.', exercises:MOBILITY_BASE }),
     day({ type:'easy', title:'Easy Run + Strides', km:10, pace:P.easy, description:'Last easy-phase Tuesday. Strides sharper than ever — you have the fitness now.', structure:['10 km easy', '8 × 20-sec strides — faster this time, close to 10km effort'] }),
@@ -175,7 +175,7 @@ const PHASE1_WEEKS: DaySpec[][] = [
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PHASE2_WEEKS: DaySpec[][] = [
-  // Week 7 — 55 km  LR 26 km
+  // Week 7 — 63 km  LR 26 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Welcome to Phase 2. The work gets harder but you\'re ready for it. Today: extra focus on glutes and hips — you\'ll need them for tempo runs.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run', km:10, pace:P.tp, description:'First tempo session. Tempo pace feels "comfortably hard" — you can say a few words but not a sentence. Don\'t start too fast.', structure:['2 km easy warm-up', '6 km at threshold pace (4:25–4:40/km)', '2 km easy cool-down', 'Heart rate 80–85% max throughout tempo portion'] }),
@@ -185,7 +185,7 @@ const PHASE2_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:26, pace:P.aero, description:'First 26+ km run. You\'ve entered uncharted territory — further than most non-marathon runners will ever go. Trust your training.', structure:['26 km — first 20 km aerobic, km 20–24 at marathon pace effort, last 2 km easy', 'Nutrition: gel at 60, 90, 120 min', 'Walk aid station style every 7 km for 30 sec — practice race strategy'] }),
     day({ type:'recovery', title:'Recovery Run', km:8, pace:P.rec, description:'8 km easy. Your capacity to recover quickly is itself a fitness adaptation.', structure:['8 km easy'] }),
   ],
-  // Week 8 — 58 km  LR 28 km
+  // Week 8 — 67 km  LR 28 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Your weekly volume is approaching 60 km. Sleep, nutrition, and mobility work are now as important as the runs.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run', km:11, pace:P.tp, description:'Extend the tempo. 7 km at threshold. This pace will become easier over the next 8 weeks.', structure:['2 km warm-up', '7 km threshold (4:25–4:40/km)', '2 km cool-down'] }),
@@ -195,7 +195,7 @@ const PHASE2_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:28, pace:P.aero, description:'28 km. At km 28 in the race you\'ll have 14 to go — the real marathon begins there. Today you\'re teaching your body what fatigue feels like and how to push through it.', structure:['28 km', 'Km 0–18: easy-aerobic', 'Km 18–25: marathon pace feel', 'Km 25–28: race simulation — push slightly'] }),
     day({ type:'recovery', title:'Recovery Run', km:8, pace:P.rec, description:'Easy 8 km. Sunday runs prevent the "dead legs" feeling that hits on Monday if you rest completely.', structure:['8 km easy'] }),
   ],
-  // Week 9 — 55 km RECOVERY  LR 24 km
+  // Week 9 — 58 km RECOVERY  LR 24 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Recovery week. Reduce intensity slightly. This is deliberate — supercompensation happens now.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run (lighter)', km:9, pace:P.tp, description:'Shorter tempo this week: 5 km threshold. Treat it as a reminder of the effort, not a max session.', structure:['2 km warm-up', '5 km threshold', '2 km cool-down'] }),
@@ -205,7 +205,7 @@ const PHASE2_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:24, pace:P.aero, description:'Recovery week long run — back to 24 km. Run by feel. No interval finish this week — steady aerobic only.', structure:['24 km comfortable aerobic'] }),
     day({ type:'recovery', title:'Recovery Run', km:7, pace:P.rec, description:'7 km easy to close the recovery week.', structure:['7 km easy'] }),
   ],
-  // Week 10 — 62 km  LR 29 km
+  // Week 10 — 72 km  LR 29 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Post-recovery push. You should feel fresh and ready to build. This week reaches 62 km — the highest mileage so far.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run', km:12, pace:P.tp, description:'8 km tempo — your longest threshold session yet. The goal is not to survive it, but to maintain form and rhythm through the whole effort.', structure:['2 km warm-up', '8 km threshold (4:25–4:35/km)', '2 km cool-down'] }),
@@ -215,7 +215,7 @@ const PHASE2_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:29, pace:P.aero, description:'29 km. You\'re running longer on Saturday than most people do in a week. Stay patient — the fitness is compounding.', structure:['29 km', 'Km 0–20: aerobic base', 'Km 20–27: marathon pace', 'Last 2 km: easy'] }),
     day({ type:'recovery', title:'Recovery Run', km:9, pace:P.rec, description:'9 km easy — your longest recovery run. This is now standard.', structure:['9 km easy'] }),
   ],
-  // Week 11 — 65 km  LR 30 km
+  // Week 11 — 84 km  LR 30 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Approaching peak development. Your aerobic engine is now capable of things that seemed impossible in October. Trust the process.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run', km:12, pace:P.tp, description:'8 km threshold — same distance as week 10 but it should feel slightly easier. That\'s fitness.', structure:['2 km warm-up', '8 km at 4:22–4:35/km', '2 km cool-down', 'Target: last 2 km faster than first 2 km'] }),
@@ -225,7 +225,7 @@ const PHASE2_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:30, pace:P.aero, description:'30 km — the training landmark. Many programs stop here. Yours continues. You\'re learning what the race actually feels like.', structure:['Km 0–22: aerobic effort (5:45–6:00/km)', 'Km 22–28: marathon pace (4:58–5:05/km)', 'Km 28–30: race-effort finish', 'Nutrition every 30 min: gels + water'] }),
     day({ type:'recovery', title:'Recovery Run', km:9, pace:P.rec, description:'9 km easy. Non-negotiable.', structure:['9 km very easy'] }),
   ],
-  // Week 12 — 55 km RECOVERY  LR 26 km
+  // Week 12 — 61 km RECOVERY  LR 26 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Phase 2 ends with a recovery week. You\'ve built speed and volume simultaneously. Phase 3 is the hardest part — take this week seriously.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run (lighter)', km:9, pace:P.tp, description:'5 km tempo — maintain the feel, not the volume.', structure:['2 km warm-up', '5 km threshold', '2 km cool-down'] }),
@@ -243,7 +243,7 @@ const PHASE2_WEEKS: DaySpec[][] = [
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PHASE3_WEEKS: DaySpec[][] = [
-  // Week 13 — 68 km  LR 32 km
+  // Week 13 — 90 km  LR 32 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Phase 3 — peak training. The hardest 6 weeks of the plan. Trust that every hard day is a deposit in your race-day bank account.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run', km:12, pace:P.tp, description:'9 km threshold. You\'ve done 8 km — add one more. It\'s uncomfortable. That\'s the point.', structure:['2 km warm-up', '9 km at 4:20–4:35/km', '2 km cool-down'] }),
@@ -253,7 +253,7 @@ const PHASE3_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:32, pace:P.aero, description:'32 km — you\'re running further in a single session than a half-marathon. Your legs will ask why. Your mind must answer.', structure:['Km 0–22: aerobic (5:40–6:00/km)', 'Km 22–30: marathon pace (5:00/km)', 'Km 30–32: hold on — you\'re practicing the last 12 km of the race', 'Nutrition: every 30 min, gels + electrolytes'] }),
     day({ type:'recovery', title:'Recovery Run', km:10, pace:P.rec, description:'10 km easy. Your new normal on Sundays.', structure:['10 km very easy'] }),
   ],
-  // Week 14 — 72 km  LR 33 km
+  // Week 14 — 95 km  LR 33 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Approaching maximum mileage. Prioritise sleep (9 hours), protein (1.8g/kg), and iron-rich foods this week.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run', km:13, pace:P.tp, description:'10 km threshold. You\'re now running threshold for 10 km — most recreational runners can\'t do this. You\'re no longer a recreational runner.', structure:['2 km warm-up', '10 km at 4:18–4:30/km', '2 km cool-down'] }),
@@ -263,7 +263,7 @@ const PHASE3_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:33, pace:P.aero, description:'33 km. Near the absolute peak of training. At km 33, most first-timers hit the wall. You\'re training here to NOT hit it on race day.', structure:['33 km', 'Km 0–20: aerobic base (5:45/km)', 'Km 20–30: marathon pace (5:00/km)', 'Km 30–33: strong finish — mirror race experience', 'Nutrition: gel every 30 min from km 12'] }),
     day({ type:'recovery', title:'Recovery Run', km:10, pace:P.rec, description:'10 km easy. Your legs built 33 km worth of mitochondria yesterday. Today you\'re reminding them how easy running feels.', structure:['10 km easy'] }),
   ],
-  // Week 15 — 60 km RECOVERY  LR 27 km
+  // Week 15 — 67 km RECOVERY  LR 27 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Vital recovery week after two monster weeks. If you feel the urge to add runs, resist it — this rest is the training.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run (lighter)', km:10, pace:P.tp, description:'6 km threshold. Lighter version — maintain the neuromuscular pattern without cumulative fatigue.', structure:['2 km warm-up', '6 km threshold', '2 km cool-down'] }),
@@ -273,7 +273,7 @@ const PHASE3_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:27, pace:P.aero, description:'Recovery long run at 27 km — comfortable, no intensity finish. Run this like a tourist, not a racer.', structure:['27 km easy-aerobic — no pace goal, just time on feet'] }),
     day({ type:'recovery', title:'Recovery Run', km:8, pace:P.rec, description:'8 km easy to close the recovery week.', structure:['8 km easy'] }),
   ],
-  // Week 16 — 75 km  LR 35 km (PEAK WEEK)
+  // Week 16 — 98 km  LR 35 km (PEAK WEEK)
   [
     day({ type:'rest', title:'Rest + Mobility', description:'PEAK WEEK. Your highest-ever training volume. Everything from the past 15 weeks has been building to this. Respect it.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run', km:13, pace:P.tp, description:'10 km threshold again — same as week 14 but you\'re fitter. It should feel slightly more controlled.', structure:['2 km warm-up', '10 km at 4:15–4:28/km', '2 km cool-down'] }),
@@ -283,7 +283,7 @@ const PHASE3_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:35, pace:P.aero, description:'35 km — your peak training run. The furthest you\'ll go before race day. You will feel this. You will also know that you\'ve done everything you need to do to run 42.2 km on April 4th.', structure:['35 km total', 'Km 0–20: aerobic (5:45–6:00/km)', 'Km 20–32: marathon pace (4:58–5:05/km)', 'Km 32–35: just finish — this is where champions are made', 'Nutrition strategy: gel every 25 min from km 10 + electrolytes every 45 min'] }),
     day({ type:'recovery', title:'Recovery Run', km:10, pace:P.rec, description:'After 35 km, your body will protest. Run anyway. 10 km easy Sunday is how you flush the damage and begin adapting.', structure:['10 km — truly easy, no pushing'] }),
   ],
-  // Week 17 — 72 km  LR 33 km
+  // Week 17 — 93 km  LR 33 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Post-peak maintenance week. Still hard, but the worst is behind you. The body is now converting all that work into race fitness.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Marathon-Pace Tempo', km:13, pace:P.mp, description:'Switch tempo style: instead of threshold, run at marathon pace. This teaches your body to run economically at race pace.', structure:['2 km warm-up', '10 km at exact marathon pace (4:58–5:02/km)', '2 km cool-down', 'This should feel controlled — if hard, you\'re going too fast'] }),
@@ -293,7 +293,7 @@ const PHASE3_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:33, pace:P.aero, description:'33 km — third of your long 30+ km runs. Your legs know how to do this now.', structure:['33 km', 'Km 0–18: aerobic', 'Km 18–30: marathon pace', 'Km 30–33: strong — close this run like you\'d close the race'] }),
     day({ type:'recovery', title:'Recovery Run', km:10, pace:P.rec, description:'10 km easy Sunday.', structure:['10 km easy'] }),
   ],
-  // Week 18 — 60 km RECOVERY  LR 28 km
+  // Week 18 — 65 km RECOVERY  LR 28 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Phase 3 ends. You have completed the hardest block of training. What you\'ve built in 18 weeks cannot be taken away. Phase 4 sharpens the blade.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run (moderate)', km:10, pace:P.tp, description:'7 km threshold — staying sharp but reducing volume.', structure:['2 km warm-up', '7 km threshold', '2 km cool-down'] }),
@@ -311,7 +311,7 @@ const PHASE3_WEEKS: DaySpec[][] = [
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PHASE4_WEEKS: DaySpec[][] = [
-  // Week 19 — 65 km  LR 32 km
+  // Week 19 — 81 km  LR 32 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Phase 4: Sharpening. Every session now has a race-day purpose. Marathon pace becomes your primary intensity tool.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Marathon-Pace Run', km:14, pace:P.mp, description:'10 km at race pace — this is your dress rehearsal pace. Notice how it feels now vs the first tempo run. Dramatically easier.', structure:['2 km easy', '10 km at 5:00/km', '2 km easy', 'Check: pace should feel "controlled hard" not "all-out"'] }),
@@ -321,7 +321,7 @@ const PHASE4_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:32, pace:P.aero, description:'32 km — sharpening phase long run. Focus on finishing strong: km 25–32 at marathon pace.', structure:['Km 0–20: aerobic base', 'Km 20–30: marathon pace', 'Km 30–32: strong — mirror race finish'] }),
     day({ type:'recovery', title:'Recovery Run', km:10, pace:P.rec, description:'10 km easy. You are 11 weeks from the race.', structure:['10 km easy'] }),
   ],
-  // Week 20 — 62 km  LR 30 km
+  // Week 20 — 76 km  LR 30 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'10 weeks to race. Volume begins its gradual descent. Quality remains high.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Marathon-Pace Run', km:14, pace:P.mp, description:'12 km marathon pace — your longest at race pace. By now, 5:00/km should feel like a natural cruise control.', structure:['1 km easy', '12 km at 5:00/km', '1 km easy'] }),
@@ -331,7 +331,7 @@ const PHASE4_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:30, pace:P.aero, description:'30 km — good solid long run with marathon-pace finish.', structure:['Km 0–18: aerobic', 'Km 18–28: marathon pace (5:00/km)', 'Km 28–30: cool down'] }),
     day({ type:'recovery', title:'Recovery Run', km:9, pace:P.rec, description:'9 km easy.', structure:['9 km easy'] }),
   ],
-  // Week 21 — 58 km  LR 28 km
+  // Week 21 — 71 km  LR 28 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'9 weeks to race. Your fitness is near its ceiling. The taper instinct is building — legs may feel heavy, mood may dip. This is normal. Don\'t add runs.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Marathon-Pace + Tempo', km:13, pace:P.mp, description:'Combination session: marathon-pace run followed by brief threshold.', structure:['2 km easy', '8 km marathon pace (5:00/km)', '3 km threshold (4:25/km)', '2 km cool-down', 'This session teaches your body to shift gears'] }),
@@ -341,7 +341,7 @@ const PHASE4_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:28, pace:P.aero, description:'28 km. Volume is reducing — this is the plan working. Don\'t second-guess it by adding more.', structure:['Km 0–16: aerobic', 'Km 16–24: marathon pace', 'Km 24–28: easy finish'] }),
     day({ type:'recovery', title:'Recovery Run', km:9, pace:P.rec, description:'9 km easy.', structure:['9 km easy'] }),
   ],
-  // Week 22 — 55 km  LR 26 km
+  // Week 22 — 67 km  LR 26 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'Final sharpening week before the taper. Give everything this week, then hand the controls over to your body for 3 weeks.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Final Tempo Block', km:12, pace:P.tp, description:'9 km threshold — a strong, controlled session to conclude the quality phase.', structure:['2 km warm-up', '9 km at 4:20–4:32/km', '2 km cool-down', 'Last quality tempo session of the program'] }),
@@ -359,7 +359,7 @@ const PHASE4_WEEKS: DaySpec[][] = [
 // ─────────────────────────────────────────────────────────────────────────────
 
 const PHASE5_WEEKS: DaySpec[][] = [
-  // Week 23 — 45 km  LR 22 km  (first taper week)
+  // Week 23 — 57 km  LR 22 km  (first taper week)
   [
     day({ type:'rest', title:'Rest + Mobility', description:'TAPER BEGINS. Your fitness is set. These 3 weeks are about arriving at the start line rested, sharp, and confident. Trust the process.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run (reduced)', km:9, pace:P.tp, description:'5 km threshold. Sharp but brief. You might feel rusty — ignore it. This is normal taper phenomenon.', structure:['2 km warm-up', '5 km threshold (4:25/km)', '2 km cool-down'] }),
@@ -369,7 +369,7 @@ const PHASE5_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:22, pace:P.aero, description:'22 km — first taper long run. Notice how it feels compared to 35 km in week 16. You\'ve retained the fitness while reducing the stress. This is taper magic.', structure:['22 km aerobic — no marathon-pace work this week'] }),
     day({ type:'recovery', title:'Recovery Run', km:8, pace:P.rec, description:'8 km easy.', structure:['8 km easy'] }),
   ],
-  // Week 24 — 35 km  LR 16 km
+  // Week 24 — 47 km  LR 16 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'2 weeks to race. Your legs will feel heavy, your fitness may feel like it\'s disappearing. It\'s not. Your glycogen stores are topping up. Trust the science.', exercises:MOBILITY_BASE }),
     day({ type:'tempo', title:'Tempo Run (very short)', km:8, pace:P.tp, description:'Just 4 km threshold — a reminder to your body of what fast feels like.', structure:['2 km easy', '4 km at 4:25/km', '2 km easy'] }),
@@ -379,7 +379,7 @@ const PHASE5_WEEKS: DaySpec[][] = [
     day({ type:'long', title:'Long Run', km:16, pace:P.aero, description:'Final "long" run — 16 km. You\'ve run 35 km in training. Today\'s 16 should feel like a Tuesday easy run. That\'s the taper working.', structure:['16 km comfortable aerobic', 'No intensity — just time on feet'] }),
     day({ type:'recovery', title:'Recovery Run', km:7, pace:P.rec, description:'7 km easy. Race week begins in 7 days.', structure:['7 km easy'] }),
   ],
-  // Week 25 — 25 km  LR 13 km
+  // Week 25 — 20 km  LR 13 km
   [
     day({ type:'rest', title:'Rest + Mobility', description:'RACE WEEK MINUS ONE. You\'re fully fit. There\'s nothing to gain from running now and everything to lose. Protect your legs, sleep more than you think you need.', exercises:MOBILITY_BASE }),
     day({ type:'easy', title:'Easy Run + Strides', km:6, pace:P.easy, description:'Easy 6 km with strides to keep the legs sharp. Race pace should feel slow after this.', structure:['6 km easy', '8 × 15-sec strides at 5km effort with full recovery'] }),
@@ -393,7 +393,7 @@ const PHASE5_WEEKS: DaySpec[][] = [
 
 // ─── Week 26 (Race Week) ──────────────────────────────────────────────────────
 const RACE_WEEK: DaySpec[][] = [
-  // Week 26 — RACE WEEK  Target: April 4, 2027
+  // Week 26 — RACE WEEK  51.2 km incl. the race  Target: April 4, 2027
   [
     day({ type:'rest', title:'Rest + Easy Walk', description:'Race week. Do nothing that could risk injury. Short walks only. Hydrate well. Carb-load continues.', }),
     day({ type:'easy', title:'Easy Jog + Strides', km:4, pace:P.rec, description:'4 km very easy jog to keep legs moving. 4 × 10-sec strides at race pace to wake up the fast-twitch fibres.', structure:['4 km easy', '4 x 10-sec strides at 5:00/km with full recovery'] }),
@@ -410,10 +410,9 @@ const RACE_WEEK: DaySpec[][] = [
 // PLAN ASSEMBLY
 // ─────────────────────────────────────────────────────────────────────────────
 
-const PHASES: { specs: DaySpec[][]; phase: string; phaseNum: number; weeklyKm: number[]; focus: string[] }[] = [
+const PHASES: { specs: DaySpec[][]; phase: string; phaseNum: number; focus: string[] }[] = [
   {
     phase: 'Base', phaseNum: 1, specs: PHASE1_WEEKS,
-    weeklyKm: [40, 42, 45, 42, 50, 52],
     focus: [
       'Aerobic foundation & injury prevention',
       'Building weekly mileage habit',
@@ -425,7 +424,6 @@ const PHASES: { specs: DaySpec[][]; phase: string; phaseNum: number; weeklyKm: n
   },
   {
     phase: 'Development', phaseNum: 2, specs: PHASE2_WEEKS,
-    weeklyKm: [55, 58, 55, 62, 65, 55],
     focus: [
       'First tempo runs — threshold conditioning',
       'First intervals — speed development',
@@ -437,7 +435,6 @@ const PHASES: { specs: DaySpec[][]; phase: string; phaseNum: number; weeklyKm: n
   },
   {
     phase: 'Peak Training', phaseNum: 3, specs: PHASE3_WEEKS,
-    weeklyKm: [68, 72, 60, 75, 72, 60],
     focus: [
       '32 km long run — mental toughness',
       '33 km long run — near-race simulation',
@@ -449,7 +446,6 @@ const PHASES: { specs: DaySpec[][]; phase: string; phaseNum: number; weeklyKm: n
   },
   {
     phase: 'Sharpening', phaseNum: 4, specs: PHASE4_WEEKS,
-    weeklyKm: [65, 62, 58, 55],
     focus: [
       'Race-pace runs replace threshold',
       'Volume reduction, quality maintained',
@@ -459,7 +455,6 @@ const PHASES: { specs: DaySpec[][]; phase: string; phaseNum: number; weeklyKm: n
   },
   {
     phase: 'Taper', phaseNum: 5, specs: PHASE5_WEEKS,
-    weeklyKm: [45, 35, 25],
     focus: [
       'Taper week 1 — let the legs freshen',
       'Taper week 2 — carb loading begins',
@@ -468,12 +463,19 @@ const PHASES: { specs: DaySpec[][]; phase: string; phaseNum: number; weeklyKm: n
   },
   {
     phase: 'Race Week', phaseNum: 6, specs: RACE_WEEK,
-    weeklyKm: [15],
     focus: [
       'Race week — everything for Sunday 4 April 2027',
     ],
   },
 ]
+
+/**
+ * A week's distance: the sum of its sessions' `km`, to one decimal. Used for every
+ * plan so the week header, the overview and the plan-vs-actual chart agree.
+ */
+export function weekKm(sessions: readonly Pick<MarathonSession, 'km'>[]): number {
+  return Math.round(sessions.reduce((sum, session) => sum + (session.km ?? 0), 0) * 10) / 10
+}
 
 /** Builds the 26-week sub-3:30 plan starting on the given Monday. */
 export function buildSub330Weeks(startDate: string): MarathonWeek[] {
@@ -488,7 +490,7 @@ export function buildSub330Weeks(startDate: string): MarathonWeek[] {
         startDate: wStart,
         phase:     phase.phase,
         phaseNum:  phase.phaseNum,
-        weeklyKm:  phase.weeklyKm[i],
+        weeklyKm:  weekKm(weekDays),
         // The race-week focus names the original race date; other starts get a neutral one.
         focus:     startDate === PLAN_START || phase.phase !== 'Race Week' ? phase.focus[i] : 'Race week — everything for Sunday',
         days:      weekDays.map((session, dayIndex) => ({

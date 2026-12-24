@@ -2,8 +2,8 @@ import { supabase } from './supabase'
 import { getAuthUserId } from './auth'
 import { runDb } from './db'
 import { appError } from './errors'
-import { isValidISODate } from './dates'
-import { getRunningPlan, progressKeyFor } from '../data/runningPlans'
+import { isValidISODate, localISO } from './dates'
+import { getRunningPlan, progressKeyFor, validateStart } from '../data/runningPlans'
 import type { FreeRunRow, RunningEnrollmentRow } from '../types/rows'
 
 // ─── Running: plan enrolments and free runs ──────────────────────────────────
@@ -66,8 +66,11 @@ export async function loadActiveEnrollment(): Promise<Enrollment | null> {
 
 /** Archives the active enrolment (if any) and starts `planId` on `startDate` (a Monday). */
 export async function startEnrollment(planId: string, startDate: string): Promise<Enrollment> {
-  if (!getRunningPlan(planId)) throw appError('validation', 'That plan is not available.')
+  const template = getRunningPlan(planId)
+  if (!template) throw appError('validation', 'That plan is not available.')
   if (!isValidISODate(startDate)) throw appError('validation', 'Choose a valid start date.')
+  const invalid = validateStart(template, startDate, localISO(new Date()))
+  if (invalid) throw appError('validation', invalid)
   const userId = await getAuthUserId()
   await stopEnrollment()
   const progressKey = progressKeyFor(planId, startDate)

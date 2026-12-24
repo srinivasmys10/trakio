@@ -109,16 +109,30 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
-                },"user_profiles": {
+                },"saved_week_splits": {
                   Row: {
-                    "created_at": string,"id": string,"preferred_mode": string | null,"username": string | null
+                    "created_at": string,"days": Json,"id": string,"name": string,"updated_at": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"id": string,"preferred_mode"?: string | null,"username"?: string | null
+                    "created_at"?: string,"days": Json,"id"?: string,"name": string,"updated_at"?: string,"user_id"?: string
                   }
                   Update: {
-                    "created_at"?: string,"id"?: string,"preferred_mode"?: string | null,"username"?: string | null
+                    "created_at"?: string,"days"?: Json,"id"?: string,"name"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"user_profiles": {
+                  Row: {
+                    "created_at": string,"id": string,"preferred_mode": string | null,"username": string | null,"week_split": Json | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"id": string,"preferred_mode"?: string | null,"username"?: string | null,"week_split"?: Json | null
+                  }
+                  Update: {
+                    "created_at"?: string,"id"?: string,"preferred_mode"?: string | null,"username"?: string | null,"week_split"?: Json | null
                   }
                   Relationships: [
                     

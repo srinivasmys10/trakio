@@ -14,6 +14,7 @@ export type MarathonRunLogRow = PublicTables['marathon_run_logs']['Row']
 export type ArcadeXpEventRow = PublicTables['arcade_xp_events']['Row']
 export type RunningEnrollmentRow = PublicTables['running_enrollments']['Row']
 export type FreeRunRow = PublicTables['free_runs']['Row']
+export type SavedWeekSplitRow = PublicTables['saved_week_splits']['Row']
 
 export type WorkoutPlanRowWithExercise = WorkoutPlanRow & {
   exercise_library: ExerciseLibraryRow | null

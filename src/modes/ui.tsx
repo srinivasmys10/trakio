@@ -1,13 +1,17 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import BodyDiagram from '../features/library/BodyDiagram'
 import { useExerciseLibrary } from '../hooks/useExerciseLibrary'
-import { BUILD_FOCUSES, buildWorkout, type BuildFocusId } from '../lib/workoutBuilder'
+import { BUILD_FOCUSES, buildWorkout, daysAgo, newBuildSeed, type BuildFocusId } from '../lib/workoutBuilder'
+import { useRecentlyDone } from '../hooks/useRecentlyDone'
+import WeekBuilder from '../features/workout/WeekBuilder'
+import type { Weekday } from '../types'
 import { formatPace, paceSecondsPerKm, validateRunLogInput } from '../lib/runLogs'
 import { toErrorMessage } from '../lib/errors'
 import { useToast } from '../components/toastContext'
 import { useMode } from './ModeContext'
 import { entryLine, toModeExercise, type ModeExercise, type RunPlan, type WeekPlan } from './data'
-import { startOptions } from '../data/runningPlans'
+import { startOptions, type RunningPlanTemplate } from '../data/runningPlans'
+import { useStartChooser } from '../features/running/useStartChooser'
 import RunStats from '../features/running/RunStats'
 import type { FreeRun } from '../lib/running'
 import { muscleName } from './muscles'
@@ -146,8 +150,11 @@ export function BuildDayDialog({ plan, date, onClose }: { plan: WeekPlan; date: 
 
 function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string; onClose: () => void }) {
   const toast = useToast()
-  const { favourites, userId } = useMode()
+  const { favourites, userId, today } = useMode()
   const library = useExerciseLibrary()
+  const recentlyDone = useRecentlyDone(today)
+  // A new seed each time the dialog opens, so repeated builds give different days.
+  const [seed, setSeed] = useState(newBuildSeed)
   const [mode, setMode] = useState<'auto' | 'manual'>('auto')
   const [focus, setFocus] = useState<BuildFocusId>('full_body')
   const [count, setCount] = useState(BUILD_FOCUSES[0].limit)
@@ -159,8 +166,8 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
   const day = plan.dayFor(date)
   const existingIds = useMemo(() => day.slots.map(slot => slot.exercise.id), [day.slots])
   const autoPicks = useMemo(
-    () => buildWorkout(library.exercises, focus, { limit: count, existingIds }),
-    [library.exercises, focus, count, existingIds],
+    () => buildWorkout(library.exercises, focus, { limit: count, existingIds, seed, recentlyDone }),
+    [library.exercises, focus, count, existingIds, seed, recentlyDone],
   )
   const manualList = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -228,7 +235,7 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
                 type="button"
                 aria-pressed={focus === f.id}
                 className={cx('md-chip', focus === f.id && 'is-on')}
-                onClick={() => { setFocus(f.id); setCount(f.limit) }}
+                onClick={() => { setFocus(f.id); setCount(f.limit); setSeed(newBuildSeed()) }}
               >
                 {f.label}
               </button>
@@ -256,9 +263,25 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
           {autoPicks.length === 0 ? (
             <p className="md-note">No exercises in the library match this focus yet.</p>
           ) : (
-            <ul className="md-preview" aria-label="Exercises that will be added">
-              {autoPicks.map(ex => <li key={ex.id}>{ex.name}</li>)}
-            </ul>
+            <>
+              <ul className="md-preview" aria-label="Exercises that will be added" aria-live="polite">
+                {autoPicks.map(ex => {
+                  const last = recentlyDone.get(ex.id)
+                  return (
+                    <li key={ex.id}>
+                      {ex.name}
+                      {last ? <small className="md-preview__recent"> · done {daysAgo(last, today) === 0 ? 'today' : `${daysAgo(last, today)}d ago`}</small> : null}
+                    </li>
+                  )
+                })}
+              </ul>
+              <div className="md-preview-actions">
+                <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => setSeed(newBuildSeed())} data-testid="mode-build-shuffle">
+                  Shuffle
+                </button>
+                <span className="md-note">Exercises done in the last week go last.</span>
+              </div>
+            </>
           )}
         </>
       ) : (
@@ -409,6 +432,49 @@ export function ThemeButton({ className }: { className?: string }) {
   )
 }
 
+// ─── Build my week ───────────────────────────────────────────────────────────
+
+export function BuildWeekDialog({ plan, open, onClose }: { plan: WeekPlan; open: boolean; onClose: () => void }) {
+  if (!open) return null
+  return <BuildWeekContent key={plan.weekStart} plan={plan} onClose={onClose} />
+}
+
+function BuildWeekContent({ plan, onClose }: { plan: WeekPlan; onClose: () => void }) {
+  const { today } = useMode()
+  const library = useExerciseLibrary()
+  const existingByDay = useMemo(() => {
+    const map: Partial<Record<Weekday, number[]>> = {}
+    for (const day of plan.days) map[day.weekday] = day.slots.map(slot => slot.exercise.id)
+    return map
+  }, [plan.days])
+
+  return (
+    <ModeModal
+      open
+      onOpenChange={(next) => { if (!next) onClose() }}
+      eyebrow={`Week of ${fmt(plan.weekStart, { day: 'numeric', month: 'short' })}`}
+      title="Build my week"
+      description="Give each day its own focus, check the picks, then add them all at once."
+      size="lg"
+    >
+      {library.loading && library.exercises.length === 0 ? (
+        <p className="md-note" role="status">Loading the library…</p>
+      ) : (
+        <WeekBuilder
+          exercises={library.exercises}
+          existingByDay={existingByDay}
+          weekStart={plan.weekStart}
+          today={today}
+          saving={plan.saving}
+          onAdd={plan.addWeek}
+          onClose={onClose}
+          hideTitle
+        />
+      )}
+    </ModeModal>
+  )
+}
+
 // ─── Log a run without a plan ────────────────────────────────────────────────
 
 export function FreeRunDialog({ runs, open, run, onClose }: {
@@ -492,11 +558,24 @@ function FreeRunContent({ runs, run, onClose }: { runs: RunPlan; run: FreeRun | 
 // ─── Start a prebuilt plan ───────────────────────────────────────────────────
 
 export function StartPlanDialog({ runs, planId, onClose }: { runs: RunPlan; planId: string | null; onClose: () => void }) {
-  const { today } = useMode()
-  const [working, setWorking] = useState(false)
   const template = runs.catalogue.find(plan => plan.id === planId) ?? null
   if (!template) return null
+  return <StartPlanContent key={template.id} runs={runs} template={template} onClose={onClose} />
+}
+
+function StartPlanContent({ runs, template, onClose }: {
+  runs: RunPlan
+  template: RunningPlanTemplate
+  onClose: () => void
+}) {
+  const { today } = useMode()
+  const [working, setWorking] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  const chooser = useStartChooser(template, today)
+  const fieldId = useId()
   const { thisWeek, nextWeek } = startOptions(today)
+  const { choice } = chooser
+  const day = (iso: string) => fmt(iso, { weekday: 'short', day: 'numeric', month: 'short' })
 
   const start = async (startDate: string) => {
     setWorking(true)
@@ -518,12 +597,57 @@ export function StartPlanDialog({ runs, planId, onClose }: { runs: RunPlan; plan
       <p className="md-label">Week 1 starts on</p>
       <div className="md-choice">
         <button type="button" className="md-btn" disabled={working} onClick={() => void start(thisWeek)}>
-          This week · {fmt(thisWeek, { weekday: 'short', day: 'numeric', month: 'short' })}
+          This week · {day(thisWeek)}
         </button>
         <button type="button" className="md-btn md-btn--ghost" disabled={working} onClick={() => void start(nextWeek)}>
-          Next week · {fmt(nextWeek, { weekday: 'short', day: 'numeric', month: 'short' })}
+          Next week · {day(nextWeek)}
+        </button>
+        <button type="button" className="md-btn md-btn--ghost" aria-expanded={choosing} onClick={() => setChoosing(v => !v)}>
+          Choose a date
         </button>
       </div>
+
+      {choosing ? (
+        <div className="md-start">
+          <fieldset className="md-segment">
+            <legend className="sr-only">Choose by</legend>
+            {(['start', 'race'] as const).map(mode => (
+              <label key={mode} className={cx(chooser.mode === mode && 'is-on')}>
+                <input type="radio" name={`${fieldId}-mode`} checked={chooser.mode === mode} onChange={() => chooser.setMode(mode)} />
+                <span>{mode === 'start' ? 'Start date' : template.hasRace ? 'Race date' : 'Finish date'}</span>
+              </label>
+            ))}
+          </fieldset>
+          <label className="md-field md-field--full">
+            <span>{chooser.label}</span>
+            <input
+              type="date"
+              value={chooser.value}
+              min={chooser.min}
+              max={chooser.max}
+              onChange={(event) => chooser.setValue(event.target.value)}
+              aria-describedby={`${fieldId}-result`}
+            />
+          </label>
+          <div id={`${fieldId}-result`} aria-live="polite">
+            {choice.error ? <p className="md-error" role="alert">{choice.error}</p> : null}
+            {!choice.error && choice.startDate && choice.endDate ? (
+              <p className="md-note">
+                Week 1 starts <b>{day(choice.startDate)}</b> · {chooser.endLabel.toLowerCase()} <b>{day(choice.endDate)}</b>
+              </p>
+            ) : null}
+            {choice.note && !choice.error ? <p className="md-note">{choice.note}</p> : null}
+          </div>
+          <button
+            type="button"
+            className="md-btn"
+            disabled={working || !choice.startDate}
+            onClick={() => { if (choice.startDate) void start(choice.startDate) }}
+          >
+            {working ? 'Starting…' : `Start ${template.name}`}
+          </button>
+        </div>
+      ) : null}
     </ModeModal>
   )
 }

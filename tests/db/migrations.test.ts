@@ -32,6 +32,8 @@ describe('migrations', () => {
       '20261223000002_contract_drop_completed_boolean.sql',
       '20261224000000_modes_run_logs_arcade_xp.sql',
       '20261224000001_running_enrollments_free_runs.sql',
+      '20261224000002_user_week_split.sql',
+      '20261224000003_saved_week_splits.sql',
     ])
   })
 
@@ -540,3 +542,77 @@ describe('generic running migration', () => {
     expect(rows).toEqual([{ distance_m: 5000 }])
   })
 })
+
+describe('week split migration', () => {
+  const split = { v: 1, days: { Monday: { enabled: true, focuses: ['chest', 'upper_body'], count: 5 } } }
+
+  it('saves a versioned split on the own profile only', async () => {
+    await signInAs(db, USER_A)
+    await db.query('update public.user_profiles set week_split = $1 where id = $2', [JSON.stringify(split), USER_A])
+    const rows = await queryAsSuperuser<{ week_split: unknown }>(
+      db, 'select week_split from public.user_profiles where id = $1', [USER_A],
+    )
+    expect(rows).toEqual([{ week_split: split }])
+
+    await signInAs(db, USER_B)
+    await db.query('update public.user_profiles set week_split = null where id = $1', [USER_A])
+    const after = await queryAsSuperuser<{ week_split: unknown }>(
+      db, 'select week_split from public.user_profiles where id = $1', [USER_A],
+    )
+    expect(after).toEqual([{ week_split: split }])
+  })
+
+  it('rejects anything that is not a small v1 split object', async () => {
+    await signInAs(db, USER_A)
+    const bad = [
+      '[]',
+      '"text"',
+      JSON.stringify({ v: 2, days: {} }),
+      JSON.stringify({ v: 1, days: [] }),
+      JSON.stringify({ v: 1, days: { notes: 'x'.repeat(5000) } }),
+    ]
+    for (const value of bad) {
+      await expectRejected(db.query('update public.user_profiles set week_split = $1 where id = $2', [value, USER_A]))
+    }
+    await db.query('update public.user_profiles set week_split = null where id = $1', [USER_A])
+  })
+})
+
+describe('saved week splits migration', () => {
+  const days = JSON.stringify({ Monday: { enabled: true, focuses: ['push'], count: 4 } })
+
+  it('keeps named splits private, with unique names per user', async () => {
+    await signInAs(db, USER_A)
+    await db.query(`insert into public.saved_week_splits (name, days) values ('Strength block', $1)`, [days])
+    await expectRejected(db.query(`insert into public.saved_week_splits (name, days) values ('  strength BLOCK ', $1)`, [days]))
+    await expectRejected(db.query(`insert into public.saved_week_splits (name, days) values ('   ', $1)`, [days]))
+    await expectRejected(db.query(`insert into public.saved_week_splits (name, days) values ('Bad', '[]')`))
+
+    await signInAs(db, USER_B)
+    expect((await db.query('select * from public.saved_week_splits')).rows).toEqual([])
+    // Another user may use the same name.
+    await db.query(`insert into public.saved_week_splits (name, days) values ('Strength block', $1)`, [days])
+    await db.query(`delete from public.saved_week_splits where name = 'Strength block'`)
+    const left = await queryAsSuperuser<{ user_id: string }>(db, 'select user_id from public.saved_week_splits')
+    expect(left).toEqual([{ user_id: USER_A }])
+  })
+
+  it('restores a deleted split with the same id', async () => {
+    await signInAs(db, USER_A)
+    const { rows } = await db.query<{ id: string }>(`select id from public.saved_week_splits where name = 'Strength block'`)
+    const id = rows[0].id
+    await db.query('delete from public.saved_week_splits where id = $1', [id])
+    await db.query(`insert into public.saved_week_splits (id, name, days) values ($1, 'Strength block', $2)`, [id, days])
+    expect((await db.query('select id from public.saved_week_splits where id = $1', [id])).rows).toHaveLength(1)
+  })
+
+  it('allows at most 12 per user', async () => {
+    await signInAs(db, USER_A)
+    for (let i = 2; i <= 12; i++) {
+      await db.query(`insert into public.saved_week_splits (name, days) values ($1, $2)`, [`Split ${i}`, days])
+    }
+    await expectRejected(db.query(`insert into public.saved_week_splits (name, days) values ('Split 13', $1)`, [days]))
+    await db.query(`delete from public.saved_week_splits`)
+  })
+})
+

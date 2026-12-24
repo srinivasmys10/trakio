@@ -302,6 +302,99 @@ bucket remain in the database (migrations are additive) but nothing reads or
 writes them. Avatars are restricted to known HTTPS identity-provider hosts by
 `safeAvatarUrl()`.
 
+
+### Workout builder: shuffle and fresh-first
+
+`lib/workoutBuilder.ts` `buildWorkout(exercises, focus, options)` stays pure.
+Two options were added; without them the result is unchanged (stable library
+order), so existing callers and tests behave as before.
+
+- `seed` — a mulberry32 seed (`seededRandom`). Ties that used to fall back to
+  library order are broken by a seeded Fisher-Yates rank, and the order muscle
+  groups (or full-body regions) are interleaved in is shuffled, with untagged
+  exercises kept last. The same seed always gives the same picks, so a preview
+  and the slots it creates match. `newBuildSeed()` is called from event
+  handlers only (opening the builder, choosing a focus, pressing Shuffle,
+  building a week), never during render.
+- `recentlyDone` — exercise id → date last done, from
+  `recentExercises(lastPerformed, today)` over the prefetched last-performed
+  map (`hooks/useRecentlyDone.ts`, `RECENT_EXERCISE_DAYS` = 7). Inside each
+  selection tier, fresh exercises come first and recent ones follow, oldest
+  first. Tiers still win: for a muscle focus, a recent exercise whose primary
+  area is that muscle comes before a fresh secondary match, and week building's
+  least-used preference still applies first.
+
+The standard day builder now previews its picks (with "done Nd ago" labels),
+offers **Shuffle**, **Change focus** and **Add N**, and passes the previewed
+ids to `onBuildDay(exerciseIds)`. Build week uses a new seed and recency on
+each press (no preview). The modes' Build dialog has the same Shuffle and
+labels.
+
+
+### Build my week (day-by-day split)
+
+`lib/weekSplit.ts` (pure, unit-tested in `weekSplit.test.ts`):
+
+- **Split.** `WeekSplit` = per weekday `{ enabled, focuses (1–2), count }`.
+  `SPLIT_PRESETS`: five-day split (Mon chest + upper body, Tue legs, Wed biceps
+  + pull, Thu shoulders + push, Fri full body + core), Push / Pull / Legs,
+  Upper / Lower, Full body ×3. Days a preset leaves out are off but keep a
+  focus (Saturday cardio, Sunday core) so switching them on is one tap.
+  `matchingPreset` names the preset in use or shows "Custom".
+  `serializeSplit` / `parseSplit` store it in localStorage
+  (`trakio_week_split_v1`); bad data falls back to the default.
+- **Picks.** `buildDayPicks` splits the count between the focuses (5 → 3 + 2),
+  tops up from the other focus if one runs out, never repeats within a day and
+  skips exercises already planned. `buildWeekPicks` runs Monday to Sunday,
+  passing the other days' picks (and planned slots) as `usage`, so the week
+  avoids repeats while the library allows. `rebuildDay` reshuffles one day
+  against the others' current picks without changing them; `swapPick` replaces
+  one exercise (same focus first, then the day's other focus; something unused
+  this week first) and walks through new options on repeated swaps;
+  `swapDays` swaps two days' plans and picks. `picksToAdd` drops anything
+  already on the day.
+- **Muscle overlap.** `groupLoad` scores muscle groups (Chest, Back,
+  Shoulders, Biceps, Triceps, Legs, Core; primary mover 1, others 0.5, via
+  `lib/muscles.ts`). A group is "worked" from 1.5. `overlapWarnings` flags
+  back-to-back days that both work a group, counting planned slots, when at
+  least one of the two days gets new picks.
+- **Running-aware.** `runConflicts` reads the active running plan for the week
+  plus the next Monday. A day whose legs load is 1.5+ clashes with a long run,
+  tempo, intervals or race on the same day or the next day, and gets the
+  nearest day to swap with that clears the clash without creating one.
+
+The split is saved with the account in `user_profiles.week_split`
+(`{ v: 1, days }`, checked to be a small v1 object) by `lib/weekSplitSync.ts`,
+and mirrored in localStorage tagged with the user id. `features/workout/
+splitStore.ts` starts from the device copy, then takes the account copy once
+per signed-in user (`reconcileSplit`): the account wins; if it has none, this
+user's (or a pre-sync, untagged) device copy is uploaded; another user's copy
+is never used. Changes apply at once and are saved 0.7 s after the last one; a
+version counter stops a slow account read overwriting them. The builder shows
+"saved to your account", "saving…" or "saved on this device for now".
+
+**Named splits.** `saved_week_splits` holds up to 12 named templates per user.
+The split in use stays in `week_split`; loading a saved one copies it there
+(`useWeekBuilder().loadSplit`) and rebuilds the preview. `lib/savedSplits.ts`
+has the pure rules (`sameSplit`, `matchingSaved`, `validateSplitName`,
+`suggestSplitName`, `rowsToSaved`, unit-tested) and the Supabase calls; the
+database's duplicate-name (23505) and limit (23514) refusals are turned into
+clear messages inside `runDb`. `features/workout/savedSplitsStore.ts` loads them
+once per user and updates optimistically with rollback. `SavedSplitsBar.tsx`
+shows them as chips (pressed when the current split matches one exactly), with
+Save this split / Save as new, Update "name" (only when the loaded split has
+been changed), Rename and Delete with Undo (re-inserted with the same id).
+
+`features/workout/useWeekBuilder.ts` holds the state: the split (from the
+store), fixed initial seeds (so the first preview fills in as the library and
+slots load), then edited picks after the first change. `WeekBuilder.tsx` is one
+panel for the standard planner (lazy-loaded when "Build my week" opens) and the
+modes' `BuildWeekDialog` (a "Build week" button on each mode's week page).
+`weekBuilder.css` uses `--wb-*` variables mapped to the mode palette inside a
+mode. The modes save with `useWeekPlan().addWeek(entries)` (one `addSlots`
+call). Push and Pull were added to `BUILD_FOCUSES` (chest/shoulders/triceps and
+back/biceps), so they also appear in Build my day.
+
 ### 5.4 Running
 
 Running covers runs logged on their own and an optional prebuilt plan.
@@ -325,7 +418,13 @@ Taper and Race Week for race plans). `datedPlan()` turns a template plus a
 Monday into the `MarathonPlanDefinition` every view renders.
 
 **Enrolment.** `running_enrollments` records which plan a user follows and
-from which Monday (this week or next). One row per user can be `active`;
+from which Monday. The picker offers this week, next week, or "Choose a date"
+(`useStartChooser` + `resolveStart` in `data/runningPlans.ts`): a start date
+(moved back to its Monday) or a race / finish date (`startForEndDate` works
+back so the plan's last Sunday is in that week). `validateStart` requires a
+Monday between 26 weeks back and 52 weeks ahead (`startBounds`) and a plan that
+is not already over; `lib/running.ts` checks it again before writing, and the
+database checks the Monday. One row per user can be `active`;
 starting another plan archives the current one. Each start has a
 `progress_key` (`<planId>@<startDate>`), which is the `plan_id` used in
 `marathon_completions` and `marathon_run_logs`, so restarting gives fresh
@@ -382,9 +481,10 @@ plan. The current week is judged against due distance, so it is not marked
 behind mid-week. `RunStats` draws planned distance as a dashed outline behind
 each bar and scales the axis to whichever is larger.
 
-Note: planned distance is the sum of session distances. In the sub-3:30 plan
-these do not match the hand-written `weeklyKm` shown in its week header
-(session sums are higher every week but week 25; week 26 includes the race).
+Planned distance and every week's `weeklyKm` (week header, all-weeks overview,
+mode pages) both come from the sum of session distances (`weekKm` in
+`data/marathonPlan.ts`, one decimal), so they always agree. Race week includes
+the race.
 
 URL: `?tab=week|overview|runs|plans` (unknown values fall back to the first
 tab) and `?week=<1…N>`. `/marathon` and `/marathon/*` redirect to `/running`.
@@ -479,6 +579,8 @@ Apply in filename order:
    `marathon_run_logs` and the append-only `arcade_xp_events`.
 8. `20261224000001_running_enrollments_free_runs.sql` — additive:
    `running_enrollments` (with a sub-3:30 backfill) and `free_runs`.
+9. `20261224000002_user_week_split.sql` — additive: `user_profiles.week_split`.
+10. `20261224000003_saved_week_splits.sql` — additive: `saved_week_splits`.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -624,6 +726,18 @@ user. Owner-only select, insert and update. The migration backfills an active
 `run_date`, `distance_m` 0–200 000, `duration_s` 0–86 400 (at least one is
 required), `notes` ≤ 500 characters, `created_at`, `updated_at`. Owner-only
 CRUD.
+
+### `saved_week_splits` — named Build-my-week splits
+
+`id` uuid (client may supply it, for Undo), `user_id`, `name` (1–40 chars after
+trimming; unique per user on `lower(btrim(name))`), `days` (jsonb object,
+≤ 4 KB), `created_at`, `updated_at`. A before-insert trigger allows 12 per
+user. Owner-only CRUD.
+
+### `user_profiles.week_split`
+
+Nullable `jsonb`: `null` or an object with `v = 1`, an object `days`, at most
+4 KB. Updated through the owner-only update policy.
 
 ### `user_profiles.preferred_mode`
 

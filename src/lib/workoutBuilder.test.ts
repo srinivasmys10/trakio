@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { BUILD_FOCUSES, buildWorkout } from './workoutBuilder'
+import {
+  BUILD_FOCUSES, buildWorkout, daysAgo, recentExercises, seededRandom, shuffled,
+} from './workoutBuilder'
 import type { ExerciseLibraryItem, ExerciseType } from '../types'
 
 let nextId = 1
@@ -116,5 +118,91 @@ describe('buildWorkout', () => {
   it('returns an empty list when the library has no matching exercises', () => {
     const onlyCardio = [ex('Running', 'cardio', ['cardio'])]
     expect(buildWorkout(onlyCardio, 'biceps')).toEqual([])
+  })
+})
+
+describe('shuffle', () => {
+  const ids = (list: ExerciseLibraryItem[]) => list.map(item => item.id)
+
+  it('keeps the unseeded result stable', () => {
+    expect(ids(buildWorkout(library, 'upper_body', { limit: 4 }))).toEqual(ids(buildWorkout(library, 'upper_body', { limit: 4 })))
+  })
+
+  it('gives the same picks for the same seed', () => {
+    const a = buildWorkout(library, 'upper_body', { limit: 4, seed: 42 })
+    const b = buildWorkout(library, 'upper_body', { limit: 4, seed: 42 })
+    expect(ids(a)).toEqual(ids(b))
+  })
+
+  it('varies the picks across seeds while respecting the focus', () => {
+    // Everything the upper-body focus can pick (by type or upper-body impact area).
+    const upper = new Set(ids(buildWorkout(library, 'upper_body', { limit: library.length })))
+    const results = new Set<string>()
+    for (let seed = 1; seed <= 30; seed++) {
+      const picked = buildWorkout(library, 'upper_body', { limit: 3, seed })
+      expect(picked).toHaveLength(3)
+      expect(picked.every(item => upper.has(item.id))).toBe(true)
+      expect(new Set(ids(picked)).size).toBe(3)
+      results.add(ids(picked).join(','))
+    }
+    expect(results.size).toBeGreaterThan(3)
+  })
+
+  it('still builds a balanced full-body day when shuffled', () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const picked = buildWorkout(library, 'full_body', { seed })
+      const types = new Set(picked.map(item => item.exercise_type))
+      expect(types.has('lower_body'), `seed ${seed}`).toBe(true)
+      expect(types.has('upper_body'), `seed ${seed}`).toBe(true)
+      expect(types.has('core'), `seed ${seed}`).toBe(true)
+    }
+  })
+
+  it('shuffles deterministically and keeps every item', () => {
+    const items = [1, 2, 3, 4, 5, 6]
+    expect(shuffled(items, seededRandom(7))).toEqual(shuffled(items, seededRandom(7)))
+    expect([...shuffled(items, seededRandom(7))].sort()).toEqual(items)
+    const values = Array.from({ length: 100 }, seededRandom(3))
+    expect(values.every(v => v >= 0 && v < 1)).toBe(true)
+  })
+})
+
+describe('fresh-first', () => {
+  const byName = (name: string) => library.find(item => item.name === name)!
+
+  it('puts exercises done recently behind fresh ones', () => {
+    const plain = buildWorkout(library, 'biceps', { limit: 1 })
+    const recent = new Map([[plain[0].id, '2026-12-22']])
+    const fresh = buildWorkout(library, 'biceps', { limit: 1, recentlyDone: recent })
+    expect(fresh[0].id).not.toBe(plain[0].id)
+  })
+
+  it('uses recent exercises only when fresh ones run out, oldest first', () => {
+    const curls = [byName('Bicep Curl'), byName('Hammer Curl')]
+    const recent = new Map([[curls[0].id, '2026-12-23'], [curls[1].id, '2026-12-19']])
+    const picked = buildWorkout(library, 'biceps', { limit: 4, recentlyDone: recent })
+    const names = picked.map(item => item.name)
+    // Primary biceps work still wins over secondary matches, but within it fresh comes first.
+    expect(names.indexOf('Hammer Curl')).toBeLessThan(names.indexOf('Bicep Curl'))
+    expect(picked).toHaveLength(4)
+  })
+
+  it('lets muscle-group fit beat freshness', () => {
+    const curls = library.filter(item => item.impact_areas[0] === 'biceps')
+    const recent = new Map(curls.map(item => [item.id, '2026-12-23'] as const))
+    const picked = buildWorkout(library, 'biceps', { limit: 1, recentlyDone: recent })
+    expect(picked[0].impact_areas[0]).toBe('biceps')
+  })
+
+  it('keeps only the last week and turns timestamps into local dates', () => {
+    const last = new Map<number, string>([
+      [1, '2026-12-24'],
+      [2, '2026-12-18'],
+      [3, '2026-12-17'],
+      [4, new Date(2026, 11, 20, 18, 30).toISOString()],
+    ])
+    expect([...recentExercises(last, '2026-12-24')]).toEqual([[1, '2026-12-24'], [2, '2026-12-18'], [4, '2026-12-20']])
+    expect(daysAgo('2026-12-20', '2026-12-24')).toBe(4)
+    expect(daysAgo('2026-12-24', '2026-12-24')).toBe(0)
   })
 })

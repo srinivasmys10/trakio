@@ -17,6 +17,7 @@ import PlanOverview from './PlanOverview'
 import RunForm, { type RunFormValue } from './RunForm'
 import { logSummary, runHistory, totalKm, type RunEntry } from './history'
 import RunStats from './RunStats'
+import { useStartChooser } from './useStartChooser'
 import {
   logSession, removeFreeRun, removeSessionLog, restoreFreeRun, saveFreeRun, startPlan, stopPlan, toggleSession,
   useRunningState,
@@ -512,6 +513,7 @@ function PlanCatalogue({ activeId, activeName, todayISO, starting, onPick, onSta
   onStop: () => void
 }) {
   const { thisWeek, nextWeek } = startOptions(todayISO)
+  const [choosingDate, setChoosingDate] = useState(false)
   return (
     <div>
       {RUNNING_PLANS.map(plan => {
@@ -530,7 +532,7 @@ function PlanCatalogue({ activeId, activeName, todayISO, starting, onPick, onSta
                 </div>
               </div>
               {!isPicking && (
-                <button type="button" onClick={() => onPick(plan)} aria-label={isActive ? `Restart ${plan.name}` : `Start ${plan.name}`} style={pill(!isActive)}>
+                <button type="button" onClick={() => { setChoosingDate(false); onPick(plan) }} aria-label={isActive ? `Restart ${plan.name}` : `Start ${plan.name}`} style={pill(!isActive)}>
                   {isActive ? 'Restart' : 'Start'}
                 </button>
               )}
@@ -545,8 +547,17 @@ function PlanCatalogue({ activeId, activeName, todayISO, starting, onPick, onSta
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button type="button" onClick={() => onStart(plan, thisWeek)} style={pill(true)}>This week · {formatDayMonth(thisWeek)}</button>
                   <button type="button" onClick={() => onStart(plan, nextWeek)} style={{ ...pill(false), background: 'var(--surface)' }}>Next week · {formatDayMonth(nextWeek)}</button>
+                  <button
+                    type="button"
+                    aria-expanded={choosingDate}
+                    onClick={() => setChoosingDate(v => !v)}
+                    style={{ ...pill(choosingDate), background: choosingDate ? 'var(--green)' : 'var(--surface)' }}
+                  >
+                    📅 Choose a date
+                  </button>
                   <button type="button" onClick={() => onPick(null)} style={{ ...pill(false), background: 'transparent' }}>Cancel</button>
                 </div>
+                {choosingDate && <StartDatePicker plan={plan} todayISO={todayISO} onStart={date => onStart(plan, date)} />}
               </div>
             )}
           </article>
@@ -557,6 +568,58 @@ function PlanCatalogue({ activeId, activeName, todayISO, starting, onPick, onSta
           Stop current plan
         </button>
       )}
+    </div>
+  )
+}
+
+function StartDatePicker({ plan, todayISO, onStart }: {
+  plan: RunningPlanTemplate
+  todayISO: string
+  onStart: (startDate: string) => void
+}) {
+  const chooser = useStartChooser(plan, todayISO)
+  const { choice } = chooser
+  const fieldId = `start-date-${plan.id}`
+  return (
+    <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <fieldset style={{ border: 0, margin: 0, padding: 0, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <legend className="sr-only">Choose by</legend>
+        {(['start', 'race'] as const).map(mode => (
+          <label key={mode} style={{ ...pill(chooser.mode === mode), display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 40, padding: '8px 14px', background: chooser.mode === mode ? 'var(--green)' : 'var(--surface)' }}>
+            <input type="radio" name={`${fieldId}-mode`} checked={chooser.mode === mode} onChange={() => chooser.setMode(mode)} style={{ accentColor: 'var(--on-accent)' }} />
+            {mode === 'start' ? 'Start date' : plan.hasRace ? 'Race date' : 'Finish date'}
+          </label>
+        ))}
+      </fieldset>
+      <label htmlFor={fieldId} style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+        {chooser.label}
+        <input
+          id={fieldId}
+          type="date"
+          value={chooser.value}
+          min={chooser.min}
+          max={chooser.max}
+          onChange={event => chooser.setValue(event.target.value)}
+          aria-describedby={`${fieldId}-result`}
+          style={{ minHeight: 44, padding: '10px 14px', borderRadius: 14, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--text-primary)', fontSize: 15, fontFamily: 'inherit' }}
+        />
+      </label>
+      <div id={`${fieldId}-result`} aria-live="polite" style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--text-secondary)' }}>
+        {choice.error
+          ? <span role="alert" style={{ color: 'var(--red)', fontWeight: 700 }}>{choice.error}</span>
+          : choice.startDate && choice.endDate
+            ? <>Week 1 starts <b>{formatDateFull(choice.startDate)}</b> · {chooser.endLabel.toLowerCase()} <b>{formatDateFull(choice.endDate)}</b> ({plan.weeks} weeks)</>
+            : null}
+        {choice.note && !choice.error ? <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{choice.note}</div> : null}
+      </div>
+      <button
+        type="button"
+        disabled={!choice.startDate}
+        onClick={() => { if (choice.startDate) onStart(choice.startDate) }}
+        style={{ ...pill(true), alignSelf: 'flex-start', opacity: choice.startDate ? 1 : 0.5, cursor: choice.startDate ? 'pointer' : 'not-allowed' }}
+      >
+        Start {plan.name}
+      </button>
     </div>
   )
 }

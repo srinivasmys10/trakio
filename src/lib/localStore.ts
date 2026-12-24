@@ -10,6 +10,8 @@ export const LS_KEYS = {
   preferredMode: 'trakio_mode_v1',
   /** Running stats chart range in weeks (a device display preference, kept on sign-out). */
   runStatsRange: 'trakio_run_stats_range_v1',
+  /** Build-my-week split (a device preference, kept on sign-out). */
+  weekSplit: 'trakio_week_split_v1',
 } as const
 
 export function readStringArray(key: string): string[] {

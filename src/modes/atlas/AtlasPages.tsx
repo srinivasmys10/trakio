@@ -4,7 +4,7 @@ import { useMode } from '../ModeContext'
 import {
   slotLoad, useLibraryBrowser, useModeActivity, useRunPlan, useWeekPlan, type DayNode, type ModeExercise, type ModeSlot, type WeekPlan, logLine, type RunPlan,
 } from '../data'
-import { BuildDayDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
+import { BuildDayDialog, BuildWeekDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
 import { CANONICAL_MUSCLES, muscleName } from '../muscles'
 import { sessionTargets, type ModeRunSession } from '../marathon'
 import { DOW_SHORT, addDays, cx, fmt, plural, weekStartOf, weekdayLong } from '../format'
@@ -187,6 +187,7 @@ export function AtlasWeekPage() {
   const [selected, setSelected] = useState(today)
   const plan = useWeekPlan(start)
   const [builder, setBuilder] = useState<string | null>(null)
+  const [weekBuilder, setWeekBuilder] = useState(false)
   const [detail, setDetail] = useState<ModeExercise | null>(null)
   const day = plan.days.find(item => item.date === selected) ?? plan.days[0]
   const weekSlots = plan.days.flatMap(item => item.slots)
@@ -206,6 +207,7 @@ export function AtlasWeekPage() {
           <button type="button" className="ba-ghost" onClick={() => moveWeek(-7)}>← Previous</button>
           <button type="button" className="ba-ghost" onClick={() => { setStart(weekStartOf(today)); setSelected(today) }}>This week</button>
           <button type="button" className="ba-ghost" onClick={() => moveWeek(7)}>Next →</button>
+          <button type="button" className="ba-ghost" onClick={() => setWeekBuilder(true)}>Build week</button>
         </div>
       </header>
       <div className="ba-plates" role="group" aria-label="Days of the week">
@@ -237,6 +239,7 @@ export function AtlasWeekPage() {
         </div>
       </div>
       <BuildDayDialog plan={plan} date={builder} onClose={() => setBuilder(null)} />
+      <BuildWeekDialog plan={plan} open={weekBuilder} onClose={() => setWeekBuilder(false)} />
       <ExerciseDetailDialog exercise={detail} onClose={() => setDetail(null)} />
     </article>
   )

@@ -1,5 +1,5 @@
 import {
-  buildSub330Weeks, PLAN_START_DATE,
+  buildSub330Weeks, PLAN_START_DATE, weekKm,
   type MarathonPlanDefinition, type MarathonSession, type MarathonWeek, type SessionType,
 } from './marathonPlan'
 
@@ -266,7 +266,7 @@ function draftToWeeks(draft: PlanDraft, startDate: string): MarathonWeek[] {
       startDate: wStart,
       phase: info.phase,
       phaseNum: phaseNums.get(info.phase) ?? 1,
-      weeklyKm: Math.round(days.reduce((sum, d) => sum + (d.session.km ?? 0), 0)),
+      weeklyKm: weekKm(days.map(day => day.session)),
       focus: info.focus,
       days,
     })
@@ -342,6 +342,93 @@ export function mondayOnOrBefore(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number)
   const dt = new Date(y, m - 1, d)
   return addDaysISO(iso, -((dt.getDay() + 6) % 7))
+}
+
+// ─── Choosing a start date ────────────────────────────────────────────────────
+
+/** How far back a plan may start (to pick up one already under way) and how far ahead. */
+export const START_WEEKS_BACK = 26
+export const START_WEEKS_AHEAD = 52
+
+export type StartMode = 'start' | 'race'
+
+export interface StartChoice {
+  /** The Monday week 1 starts on, or null when the input is not usable. */
+  startDate: string | null
+  /** Race day (race plans) or the plan's last day (other plans). */
+  endDate: string | null
+  /** Why the choice cannot be used. */
+  error: string | null
+  /** Something the user should know, e.g. that the date was moved to a Monday. */
+  note: string | null
+}
+
+function isISODate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [y, m, d] = value.split('-').map(Number)
+  const dt = new Date(y, m - 1, d)
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d
+}
+
+export function isMonday(iso: string): boolean {
+  return isISODate(iso) && mondayOnOrBefore(iso) === iso
+}
+
+/** The last day of a plan started on `startDate` (its Sunday; race day for race plans). */
+export function planEndDate(template: Pick<RunningPlanTemplate, 'weeks'>, startDate: string): string {
+  return addDaysISO(startDate, template.weeks * 7 - 1)
+}
+
+/** The Monday a plan must start on so its last Sunday falls in the week of `date`. */
+export function startForEndDate(template: Pick<RunningPlanTemplate, 'weeks'>, date: string): string {
+  return addDaysISO(mondayOnOrBefore(date), -(template.weeks - 1) * 7)
+}
+
+/** Earliest and latest Mondays a plan may start on. */
+export function startBounds(today: string): { earliest: string; latest: string } {
+  const thisMonday = mondayOnOrBefore(today)
+  return {
+    earliest: addDaysISO(thisMonday, -7 * START_WEEKS_BACK),
+    latest: addDaysISO(thisMonday, 7 * START_WEEKS_AHEAD),
+  }
+}
+
+/** Checks a Monday start for a plan. Returns an error message, or null when it is fine. */
+export function validateStart(template: Pick<RunningPlanTemplate, 'weeks'>, startDate: string, today: string): string | null {
+  if (!isMonday(startDate)) return 'Plans start on a Monday.'
+  const { earliest, latest } = startBounds(today)
+  if (startDate < earliest) return `Choose a start within the last ${START_WEEKS_BACK} weeks.`
+  if (startDate > latest) return 'Choose a start within the next year.'
+  if (planEndDate(template, startDate) < today) return 'That plan would already be over. Choose a later date.'
+  return null
+}
+
+/**
+ * Turns the date picker's input into a start date. In 'start' mode any date is
+ * moved back to its Monday; in 'race' mode the plan is worked back so its last
+ * Sunday (race day for race plans) falls in the chosen date's week.
+ */
+export function resolveStart(
+  template: Pick<RunningPlanTemplate, 'weeks' | 'hasRace'>,
+  mode: StartMode,
+  value: string,
+  today: string,
+): StartChoice {
+  if (!isISODate(value)) return { startDate: null, endDate: null, error: 'Choose a date.', note: null }
+  const startDate = mode === 'start' ? mondayOnOrBefore(value) : startForEndDate(template, value)
+  const endDate = planEndDate(template, startDate)
+  const error = validateStart(template, startDate, today)
+  let note: string | null = null
+  if (mode === 'start' && startDate !== value) note = 'Plans start on a Monday, so week 1 starts the Monday before.'
+  if (mode === 'race' && endDate !== value) {
+    note = template.hasRace
+      ? 'The plan’s race session is on a Sunday, so it falls on the Sunday of that week.'
+      : 'Plans finish on a Sunday, so it ends on the Sunday of that week.'
+  }
+  if (!error && startDate < mondayOnOrBefore(today)) {
+    note = [note, 'Earlier sessions start unticked; tick the ones you have done.'].filter(Boolean).join(' ')
+  }
+  return { startDate: error ? null : startDate, endDate, error, note }
 }
 
 /** Start choices offered when starting a plan: this week's Monday and next Monday. */

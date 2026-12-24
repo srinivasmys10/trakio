@@ -4,7 +4,7 @@ import { useMode } from '../ModeContext'
 import {
   useLibraryBrowser, useModeActivity, useRunPlan, useWeekPlan, type DayNode, type ModeExercise, type ModeSlot, type WeekPlan, logLine, type RunPlan,
 } from '../data'
-import { BuildDayDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
+import { BuildDayDialog, BuildWeekDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
 import { muscleName } from '../muscles'
 import { sessionTargets, type ModeRunSession } from '../marathon'
 import { DOW_SHORT, addDays, cx, fmt, pad2, plural, weekStartOf, weekdayLong } from '../format'
@@ -149,6 +149,7 @@ export function KineticWeekPage() {
   const [selected, setSelected] = useState(today)
   const plan = useWeekPlan(start)
   const [builder, setBuilder] = useState<string | null>(null)
+  const [weekBuilder, setWeekBuilder] = useState(false)
   const [detail, setDetail] = useState<ModeExercise | null>(null)
   const day = plan.days.find(item => item.date === selected) ?? plan.days[0]
 
@@ -166,6 +167,7 @@ export function KineticWeekPage() {
           <button type="button" className="kp-btn kp-btn--paper" onClick={() => moveWeek(-7)}>← Prev</button>
           <button type="button" className="kp-btn kp-btn--paper" onClick={() => { setStart(weekStartOf(today)); setSelected(today) }}>Now</button>
           <button type="button" className="kp-btn kp-btn--paper" onClick={() => moveWeek(7)}>Next →</button>
+          <button type="button" className="kp-btn" onClick={() => setWeekBuilder(true)}>Build week</button>
         </div>
       </header>
       <div className="kp-tiles" role="group" aria-label="Days of the week">
@@ -191,6 +193,7 @@ export function KineticWeekPage() {
         <DayBlocks day={day} plan={plan} onOpen={setDetail} onBuild={setBuilder} />
       </section>
       <BuildDayDialog plan={plan} date={builder} onClose={() => setBuilder(null)} />
+      <BuildWeekDialog plan={plan} open={weekBuilder} onClose={() => setWeekBuilder(false)} />
       <ExerciseDetailDialog exercise={detail} onClose={() => setDetail(null)} />
     </article>
   )

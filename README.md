@@ -3,8 +3,17 @@
 A mobile-first training companion with two focused features:
 
 - **Workout Planner** — plan a Monday-based week, build a day or the week from
-  a focus like full body, upper/lower body, biceps or triceps, track
-  per-exercise and per-day completion, review a six-month activity heatmap, and
+  a focus like full body, upper/lower body, biceps or triceps (preview the
+  picks and **Shuffle** for a different mix; exercises done in the last 7 days
+  go to the back). **Build my week** gives each day its own focus (up to two,
+  e.g. Chest + Upper body) and count, from a ready-made split (five-day split,
+  Push / Pull / Legs, Upper / Lower, Full body ×3) or your own; you preview the
+  whole week, shuffle a day or the week, swap single exercises, and get a
+  warning when back-to-back days work the same muscles or a heavy leg day lands
+  on or before a hard run in your running plan (with a one-tap day swap). Your
+  split is saved to your account, so it follows you to other devices. Save up
+  to 12 named splits (e.g. "Strength block", "Race week") under **My splits**,
+  then load, update, rename or delete them (delete has Undo). Track per-exercise and per-day completion, review a six-month activity heatmap, and
   maintain a shared exercise library.
 - **Running** — log any run (date, distance, time, notes, pace), or start one of
   five prebuilt plans: Aerobic Base Builder (8 weeks), First 5K, Faster (8),
@@ -45,8 +54,10 @@ authentication and Postgres data.
   notes and average pace. Deleting a run offers Undo.
 - Six-month activity heatmap with streaks, recent sessions and per-day
   tooltips.
-- Prebuilt running plans, started this week or next; one plan is active at a
-  time, and switching keeps the old plan's progress.
+- Prebuilt running plans, started this week, next week or on a date you
+  choose: pick a start Monday, or a race / finish date and the plan is worked
+  back from it. One plan is active at a time, and switching keeps the old
+  plan's progress.
 - Dark and light themes, keyboard navigation, visible focus states, screen
   reader labels, reduced-motion support and mobile safe-area handling.
 - URL-addressable UI state for tabs, weeks and the open exercise.
@@ -135,6 +146,12 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order**:
    Monday; one active per user) and `free_runs` (runs logged without a plan),
    both owner-only. Users with sub-3:30 progress get an active enrolment on the
    original dates, so their ticks and run logs carry over unchanged.
+9. `20261224000002_user_week_split.sql` — **additive only**: adds
+   `user_profiles.week_split` (the Build-my-week split as small versioned
+   JSON), written through the existing owner-only update policy.
+10. `20261224000003_saved_week_splits.sql` — **additive only**: adds the
+    `saved_week_splits` table (named splits, max 12 per user, names unique per
+    user ignoring case) with owner-only access.
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -369,7 +386,7 @@ build.
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all eight migrations in order and confirm they succeed.
+- [ ] Apply all ten migrations in order and confirm they succeed.
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.
@@ -404,8 +421,14 @@ Run this once against the target Supabase project and deployment:
   order, sets, reps, notes and completion.
 - Arcade XP is reconciled in the browser from real completions; XP for
   exercises removed before Arcade was first opened is not credited.
-- Plans start on a Monday (this week or next). Restarting a plan from a new
-  Monday starts fresh progress; the old progress is kept but not shown.
+- Plans run Monday to Sunday, so a start date moves back to its Monday and a
+  race date is matched to the Sunday of its week (the app says so when it
+  moves a date). Starts can be up to 26 weeks back (to pick up a plan already
+  under way; earlier sessions start unticked) and up to a year ahead, and a
+  plan that would already be over is refused.
+- Restarting a plan from a new Monday starts fresh progress; the old progress
+  is kept but not shown. Choosing the same Monday again (for example race day
+  4 Apr 2027 for the sub-3:30 plan) picks the old progress back up.
 - New accounts (and accounts with no sub-3:30 history) start with no plan.
 - Stats use logged distance and time only: a plan session ticked without
   details counts as a run but adds no distance. Best pace ignores runs under

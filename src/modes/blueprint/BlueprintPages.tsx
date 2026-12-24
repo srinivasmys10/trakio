@@ -4,7 +4,7 @@ import { useMode } from '../ModeContext'
 import {
   useLibraryBrowser, useModeActivity, useRunPlan, useWeekPlan, type DayNode, type ModeExercise, type RunPlan, type WeekPlan, logLine,
 } from '../data'
-import { BuildDayDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
+import { BuildDayDialog, BuildWeekDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
 import { muscleName } from '../muscles'
 import { sessionTargets, type ModeRunSession } from '../marathon'
 import { DOW_SHORT, addDays, cx, dayOfYear, fmt, pad2, plural, stamp, weekStartOf } from '../format'
@@ -192,6 +192,7 @@ export function BlueprintArrangementPage() {
   const [selected, setSelected] = useState(today)
   const plan = useWeekPlan(start)
   const [builder, setBuilder] = useState<string | null>(null)
+  const [weekBuilder, setWeekBuilder] = useState(false)
   const [detail, setDetail] = useState<ModeExercise | null>(null)
   const day = plan.days.find(item => item.date === selected) ?? plan.days[0]
   const max = Math.max(1, ...plan.days.map(item => item.slots.length))
@@ -212,6 +213,7 @@ export function BlueprintArrangementPage() {
             <button type="button" className="bp-btn bp-btn--line" onClick={() => moveWeek(-7)}>◂ Prev</button>
             <button type="button" className="bp-btn bp-btn--line" onClick={() => { setStart(weekStartOf(today)); setSelected(today) }}>This week</button>
             <button type="button" className="bp-btn bp-btn--line" onClick={() => moveWeek(7)}>Next ▸</button>
+            <button type="button" className="bp-btn" onClick={() => setWeekBuilder(true)}>Build week</button>
           </div>
         </div>
         <TitleBlock
@@ -245,6 +247,7 @@ export function BlueprintArrangementPage() {
         <SheetActions day={day} plan={plan} onBuild={setBuilder} />
       </section>
       <BuildDayDialog plan={plan} date={builder} onClose={() => setBuilder(null)} />
+      <BuildWeekDialog plan={plan} open={weekBuilder} onClose={() => setWeekBuilder(false)} />
       <ExerciseDetailDialog exercise={detail} onClose={() => setDetail(null)} />
     </Sheet>
   )

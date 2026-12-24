@@ -5,7 +5,7 @@ import { useMode } from '../ModeContext'
 import {
   logLine, useLibraryBrowser, useRunPlan, useWeekPlan, type ModeExercise, type RunPlan,
 } from '../data'
-import { BuildDayDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
+import { BuildDayDialog, BuildWeekDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
 import { muscleName } from '../muscles'
 import { sessionTargets, type ModeRunSession } from '../marathon'
 import { DOW_SHORT, cx, fmt, pad2, plural, weekdayLong } from '../format'
@@ -252,6 +252,7 @@ export function ArcadeCampaignPage() {
   const plan = useWeekPlan(today)
   const [selectedDate, setSelectedDate] = useState(today)
   const [builder, setBuilder] = useState<string | null>(null)
+  const [weekBuilder, setWeekBuilder] = useState(false)
   const [detail, setDetail] = useState<ModeExercise | null>(null)
 
   const day = plan.dayFor(selectedDate)
@@ -271,6 +272,7 @@ export function ArcadeCampaignPage() {
           <span className="aq-kicker">Campaign // Week of {fmt(plan.weekStart, { day: 'numeric', month: 'short' })}</span>
           <h1 id="aq-week-title">The <span>Iron Road</span></h1>
           <p>Seven stages, one real training week. Pick a day on the map to inspect its quests, tick off exercises, or load a fresh session from your library.</p>
+          <button type="button" className="aq-btn aq-btn--sm" onClick={() => setWeekBuilder(true)}>Build week</button>
         </div>
         <div className="aq-head-stats">
           <div className="aq-head-stat"><b>{pad2(clearedDays)}/7</b><small>Stages cleared</small></div>
@@ -373,6 +375,8 @@ export function ArcadeCampaignPage() {
       </div>
 
       <BuildDayDialog plan={plan} date={builder} onClose={() => setBuilder(null)} />
+
+      <BuildWeekDialog plan={plan} open={weekBuilder} onClose={() => setWeekBuilder(false)} />
       <ExerciseDetailDialog exercise={detail} onClose={() => setDetail(null)} />
     </div>
   )

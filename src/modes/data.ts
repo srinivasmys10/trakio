@@ -195,6 +195,17 @@ export function useWeekPlan(anyDateInWeek: string) {
       .catch(e => fail('Could not update that day', e))
   }
 
+  /** Adds exercises to several days at once (Build week); returns how many were added. */
+  const addWeek = async (entries: Array<{ weekday: Weekday; exerciseIds: number[] }>): Promise<number> => {
+    const created = await plan.addSlots(entries)
+    clearError()
+    notifyChange()
+    if (created.length > 0) {
+      toast({ title: `${created.length} exercise${created.length === 1 ? '' : 's'} added`, description: `Your week is built across ${entries.length} day${entries.length === 1 ? '' : 's'}.`, tone: 'success' })
+    }
+    return created.length
+  }
+
   /** Adds exercises to a day; returns how many were added. */
   const addMany = async (date: string, exerciseIds: number[]): Promise<number> => {
     const day = dayFor(date)
@@ -203,6 +214,10 @@ export function useWeekPlan(anyDateInWeek: string) {
     notifyChange()
     return created.length
   }
+
+  // Saving is tracked for the whole week, so every slot reads the same flag. The
+  // slot id stays in the type so pages need no change if this becomes per slot.
+  const isBusy: (slotId: number) => boolean = () => plan.saving
 
   return {
     weekStart,
@@ -219,8 +234,9 @@ export function useWeekPlan(anyDateInWeek: string) {
     wipe,
     setComplete,
     addMany,
+    addWeek,
     saving: plan.saving,
-    isBusy: (_slotId: number) => plan.saving,
+    isBusy,
     completing: plan.saving,
     clearing: plan.saving,
   }

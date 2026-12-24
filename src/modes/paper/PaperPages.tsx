@@ -4,7 +4,7 @@ import { useMode } from '../ModeContext'
 import {
   useLibraryBrowser, useModeActivity, useRunPlan, useWeekPlan, type ActivityDay, type ModeExercise, type ModeSlot, type RunPlan, type WeekPlan, logLine,
 } from '../data'
-import { BuildDayDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
+import { BuildDayDialog, BuildWeekDialog, ExerciseDetailDialog, RunLogDialog, RunningPanel } from '../ui'
 import { muscleName } from '../muscles'
 import { sessionTargets, type ModeRunSession } from '../marathon'
 import { DOW_SHORT, addDays, cx, fmt, ordinal, plural, weekStartOf, weekdayLong } from '../format'
@@ -173,6 +173,7 @@ export function PaperWeekPage() {
   const [start, setStart] = useState(() => weekStartOf(today))
   const plan = useWeekPlan(start)
   const [builder, setBuilder] = useState<string | null>(null)
+  const [weekBuilder, setWeekBuilder] = useState(false)
   const [detail, setDetail] = useState<ModeExercise | null>(null)
   const end = addDays(plan.weekStart, 6)
   const entries = plan.days.reduce((sum, day) => sum + day.slots.length, 0)
@@ -189,6 +190,7 @@ export function PaperWeekPage() {
         <button type="button" className="pl-link" onClick={() => setStart(addDays(plan.weekStart, -7))}>← Previous week</button>
         <button type="button" className="pl-link" onClick={() => setStart(weekStartOf(today))} disabled={plan.weekStart === weekStartOf(today)}>This week</button>
         <button type="button" className="pl-link" onClick={() => setStart(addDays(plan.weekStart, 7))}>Next week →</button>
+        <button type="button" className="pl-link" onClick={() => setWeekBuilder(true)}>Build week</button>
       </div>
 
       {plan.week.isError ? (
@@ -224,6 +226,8 @@ export function PaperWeekPage() {
       )}
 
       <BuildDayDialog plan={plan} date={builder} onClose={() => setBuilder(null)} />
+
+      <BuildWeekDialog plan={plan} open={weekBuilder} onClose={() => setWeekBuilder(false)} />
       <ExerciseDetailDialog exercise={detail} onClose={() => setDetail(null)} />
     </article>
   )
