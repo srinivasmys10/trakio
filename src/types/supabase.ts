@@ -5,7 +5,35 @@ export type Database = {
   
   "public": {
           Tables: {
-            "exercise_favourites": {
+            "arcade_xp_events": {
+                  Row: {
+                    "created_at": string,"earned_on": string,"kind": string,"ref_key": string,"user_id": string,"xp": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"earned_on": string,"kind": string,"ref_key": string,"user_id"?: string,"xp": number
+                  }
+                  Update: {
+                    "created_at"?: string,"earned_on"?: string,"kind"?: string,"ref_key"?: string,"user_id"?: string,"xp"?: number
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"free_runs": {
+                  Row: {
+                    "created_at": string,"distance_m": number | null,"duration_s": number | null,"id": number,"notes": string | null,"ref": string,"run_date": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"distance_m"?: number | null,"duration_s"?: number | null,"id"?: never,"notes"?: string | null,"ref"?: string,"run_date": string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "created_at"?: string,"distance_m"?: number | null,"duration_s"?: number | null,"id"?: never,"notes"?: string | null,"ref"?: string,"run_date"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"exercise_favourites": {
                   Row: {
                     "created_at": string,"exercise_id": number,"user_id": string
                   }
@@ -53,16 +81,44 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
-                },"user_profiles": {
+                },"marathon_run_logs": {
                   Row: {
-                    "created_at": string,"id": string,"username": string | null
+                    "created_at": string,"date": string,"distance_m": number | null,"duration_s": number | null,"notes": string | null,"plan_id": string,"updated_at": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"id": string,"username"?: string | null
+                    "created_at"?: string,"date": string,"distance_m"?: number | null,"duration_s"?: number | null,"notes"?: string | null,"plan_id": string,"updated_at"?: string,"user_id"?: string
                   }
                   Update: {
-                    "created_at"?: string,"id"?: string,"username"?: string | null
+                    "created_at"?: string,"date"?: string,"distance_m"?: number | null,"duration_s"?: number | null,"notes"?: string | null,"plan_id"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"running_enrollments": {
+                  Row: {
+                    "archived_at": string | null,"created_at": string,"id": number,"plan_id": string,"progress_key": string,"start_date": string,"status": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archived_at"?: string | null,"created_at"?: string,"id"?: never,"plan_id": string,"progress_key": string,"start_date": string,"status"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "archived_at"?: string | null,"created_at"?: string,"id"?: never,"plan_id"?: string,"progress_key"?: string,"start_date"?: string,"status"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"user_profiles": {
+                  Row: {
+                    "created_at": string,"id": string,"preferred_mode": string | null,"username": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"id": string,"preferred_mode"?: string | null,"username"?: string | null
+                  }
+                  Update: {
+                    "created_at"?: string,"id"?: string,"preferred_mode"?: string | null,"username"?: string | null
                   }
                   Relationships: [
                     

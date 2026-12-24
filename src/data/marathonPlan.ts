@@ -93,9 +93,6 @@ function addDays(iso: string, n: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`
 }
 
-function weekStart(weekNum: number): string {
-  return addDays(PLAN_START, (weekNum - 1) * 7)
-}
 
 // ─── Week spec: [Mon, Tue, Wed, Thu, Fri, Sat, Sun] ───────────────────────────
 
@@ -478,32 +475,38 @@ const PHASES: { specs: DaySpec[][]; phase: string; phaseNum: number; weeklyKm: n
   },
 ]
 
-export const MARATHON_PLAN: MarathonWeek[] = []
+/** Builds the 26-week sub-3:30 plan starting on the given Monday. */
+export function buildSub330Weeks(startDate: string): MarathonWeek[] {
+  const weeks: MarathonWeek[] = []
+  let weekNum = 1
+  for (const phase of PHASES) {
+    phase.specs.forEach((weekDays, i) => {
+      const wStart = addDays(startDate, (weekNum - 1) * 7)
+      const current = weekNum
+      weeks.push({
+        weekNum:   current,
+        startDate: wStart,
+        phase:     phase.phase,
+        phaseNum:  phase.phaseNum,
+        weeklyKm:  phase.weeklyKm[i],
+        // The race-week focus names the original race date; other starts get a neutral one.
+        focus:     startDate === PLAN_START || phase.phase !== 'Race Week' ? phase.focus[i] : 'Race week — everything for Sunday',
+        days:      weekDays.map((session, dayIndex) => ({
+          date:     addDays(wStart, dayIndex),
+          weekNum:  current,
+          dayIndex,
+          session,
+        })),
+      })
+      weekNum++
+    })
+  }
+  return weeks
+}
+
 export const RACE_DATE = '2027-04-04'
 export const PLAN_START_DATE = PLAN_START
-
-let globalWeekNum = 1
-for (const phase of PHASES) {
-  phase.specs.forEach((weekDays, i) => {
-    const wStart  = weekStart(globalWeekNum)
-    const week: MarathonWeek = {
-      weekNum:   globalWeekNum,
-      startDate: wStart,
-      phase:     phase.phase,
-      phaseNum:  phase.phaseNum,
-      weeklyKm:  phase.weeklyKm[i],
-      focus:     phase.focus[i],
-      days:      weekDays.map((session, dayIndex) => ({
-        date:     addDays(wStart, dayIndex),
-        weekNum:  globalWeekNum,
-        dayIndex,
-        session,
-      })),
-    }
-    MARATHON_PLAN.push(week)
-    globalWeekNum++
-  })
-}
+export const MARATHON_PLAN: MarathonWeek[] = buildSub330Weeks(PLAN_START)
 
 export const TOTAL_WEEKS = MARATHON_PLAN.length  // 26
 

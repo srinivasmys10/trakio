@@ -4,13 +4,13 @@ import {
   loadWeekWorkout, loadDayCompletions,
   addWorkoutSlot, addWorkoutSlots, toggleSlotCompletion, setWorkoutSlotsCompleted,
   setDayCompletion, updateWorkoutSlot, removeWorkoutSlot,
-  copyWorkoutSlots, clearWorkoutDay,
+  copyWorkoutSlots, clearWorkoutDay, restoreWorkoutSlots,
   recordLastPerformed, clearLastPerformedCache, clearActivityCache,
 } from '../lib/workoutPlan'
 import type { NewWorkoutSlotEntry } from '../lib/workoutPlan'
 import { deriveDayCompletion } from '../lib/mappers'
 import { toErrorMessage } from '../lib/errors'
-import type { WorkoutSlot, DayCompletion, Weekday } from '../types'
+import { WEEKDAYS, type WorkoutSlot, type DayCompletion, type Weekday } from '../types'
 
 // ─── Week cache (instant back/forward navigation) ─────────────────────────────
 // Recently viewed weeks are cached in memory so navigating back to a week (or
@@ -100,7 +100,7 @@ function sameExercise(a: WorkoutSlot['exercise'], b: WorkoutSlot['exercise']): b
   if (
     a.id !== b.id || a.name !== b.name || a.description !== b.description ||
     a.exercise_type !== b.exercise_type || a.default_sets !== b.default_sets ||
-    a.default_reps !== b.default_reps || a.audio_url !== b.audio_url ||
+    a.default_reps !== b.default_reps ||
     a.sort_order !== b.sort_order || a.impact_areas.length !== b.impact_areas.length
   ) return false
   for (let i = 0; i < a.impact_areas.length; i++) {
@@ -151,9 +151,12 @@ export interface UseWorkoutPlanResult {
   toggleCompleted: (id: number, completed: boolean, weekday: Weekday, weekStart: string) => Promise<void>
   markDayDone:     (weekStart: string, weekday: Weekday, completed: boolean) => Promise<void>
   updateSlot:      (id: number, fields: { custom_sets?: number | null; custom_reps?: string | null; notes?: string }) => Promise<void>
-  removeSlot:      (id: number) => Promise<void>
+  /** Resolves false when another change was still saving and nothing was removed. */
+  removeSlot:      (id: number) => Promise<boolean>
   copySlots:       (slotIds: number[], targetWeekStart: string, targetWeekday: Weekday) => Promise<number>
-  clearDay:        (weekStart: string, weekday: Weekday) => Promise<void>
+  clearDay:        (weekStart: string, weekday: Weekday) => Promise<boolean>
+  /** Puts removed slots back (Undo). `dayWasDone` re-marks the day complete. */
+  restoreSlots:    (removed: WorkoutSlot[], dayWasDone?: boolean) => Promise<void>
   refetch:         () => Promise<void>
 }
 
@@ -490,8 +493,8 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
     }, 'Could not update exercise')
   }, [run, applySlots])
 
-  const removeSlot = useCallback(async (id: number) => {
-    if (savingRef.current) return
+  const removeSlot = useCallback(async (id: number): Promise<boolean> => {
+    if (savingRef.current) return false
     const ws = weekRef.current
     const removed = slotsRef.current.find(s => s.id === id)
     applySlots(prev => prev.filter(s => s.id !== id), ws)
@@ -499,7 +502,32 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
       await removeWorkoutSlot(id)
       if (removed?.completed) clearLastPerformedCache()
     }, 'Could not remove exercise')
+    return true
   }, [run, applySlots])
+
+  // Undo: re-insert removed slots with their original order and completion.
+  const restoreSlots = useCallback(async (removed: WorkoutSlot[], dayWasDone = false): Promise<void> => {
+    if (removed.length === 0) return
+    if (savingRef.current) throw new Error('Another change is still saving. Please try again.')
+    const ws = removed[0].week_start
+    const weekday = removed[0].weekday
+    await run(async () => {
+      const created = await restoreWorkoutSlots(removed)
+      const dayRow = dayWasDone ? await setDayCompletion(ws, weekday, true) : null
+      if (ws === weekRef.current) {
+        const dayOrder = (day: string) => WEEKDAYS.indexOf(day as Weekday)
+        applySlots(prev => [...prev, ...created].sort(
+          (a, b) => dayOrder(a.weekday) - dayOrder(b.weekday) || a.sort_order - b.sort_order,
+        ), ws)
+        if (dayRow) {
+          applyDays(prev => [...prev.filter(d => !(d.weekday === weekday && d.week_start === ws)), dayRow], ws)
+        }
+      } else {
+        invalidateWeek(ws)
+      }
+      if (created.some(s => s.completed)) clearLastPerformedCache()
+    }, 'Could not restore exercises')
+  }, [run, applySlots, applyDays])
 
   // Copy exercises to another day (possibly in another week, e.g. "today")
   const copySlots = useCallback(async (slotIds: number[], targetWeekStart: string, targetWeekday: Weekday) => {
@@ -545,8 +573,8 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
   }, [run, applySlots, applyDays])
 
   // Delete all exercises for a day
-  const clearDay = useCallback(async (ws: string, weekday: Weekday) => {
-    if (savingRef.current) return
+  const clearDay = useCallback(async (ws: string, weekday: Weekday): Promise<boolean> => {
+    if (savingRef.current) return false
     applySlots(prev => prev.filter(s => !(s.weekday === weekday && s.week_start === ws)), ws)
     applyDays(prev => prev.filter(d => !(d.weekday === weekday && d.week_start === ws)), ws)
     if (ws !== weekRef.current) invalidateWeek(ws)
@@ -554,6 +582,7 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
       await clearWorkoutDay(ws, weekday)
       clearLastPerformedCache()
     }, 'Could not clear day')
+    return true
   }, [run, applySlots, applyDays])
 
   const clearError = useCallback(() => setError(null), [])
@@ -576,6 +605,6 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
     saving,
     clearError,
     addSlot, addSlots, toggleCompleted, markDayDone, updateSlot, removeSlot, copySlots, clearDay,
-    refetch,
+    restoreSlots, refetch,
   }
 }

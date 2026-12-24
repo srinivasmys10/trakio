@@ -14,8 +14,8 @@ interface LibraryPanelProps {
   saving:        boolean
   currentUserId: string | null
   onOpen:        (exercise: ExerciseLibraryItem) => void
-  onAdd:         (item: NewExerciseLibraryItem, blob: Blob | null) => Promise<void>
-  onUpdate:      (id: number, item: Partial<NewExerciseLibraryItem>, blob: Blob | null, previousAudioUrl: string | null) => Promise<void>
+  onAdd:         (item: NewExerciseLibraryItem) => Promise<void>
+  onUpdate:      (id: number, item: Partial<NewExerciseLibraryItem>) => Promise<void>
   onRemove:      (id: number) => Promise<void>
 }
 
@@ -54,7 +54,6 @@ const ExerciseRow = memo(function ExerciseRow({
             <span className="lib-row-meta">
               <span className="lib-row-type" style={{ color: info.color }}>{info.label}</span>
               <span className="lib-row-sets">{ex.default_sets} sets · {ex.default_reps}</span>
-              {ex.audio_url && <span className="lib-row-audio"><span aria-hidden="true" className="emoji">🎙</span> audio</span>}
             </span>
           </span>
         </button>
@@ -207,9 +206,9 @@ function LibraryPanel({
           <ExerciseForm
             initial={editItem ?? undefined}
             saving={saving}
-            onSave={async (item, blob) => {
-              if (editItem) await onUpdate(editItem.id, item, blob, editItem.audio_url)
-              else await onAdd(item, blob)
+            onSave={async (item) => {
+              if (editItem) await onUpdate(editItem.id, item)
+              else await onAdd(item)
               setShowForm(false); setEditItem(null)
             }}
             onCancel={() => { setShowForm(false); setEditItem(null) }}

@@ -30,6 +30,8 @@ describe('migrations', () => {
       '20261223000000_typed_columns_and_completion_sync.sql',
       '20261223000001_exercise_archive_progress_tables.sql',
       '20261223000002_contract_drop_completed_boolean.sql',
+      '20261224000000_modes_run_logs_arcade_xp.sql',
+      '20261224000001_running_enrollments_free_runs.sql',
     ])
   })
 
@@ -385,5 +387,156 @@ describe('exercise archive protection', () => {
       [exerciseId],
     )
     expect(deleted.rows).toHaveLength(1)
+  })
+})
+
+describe('modes, run logs and Arcade XP migration', () => {
+  it('stores a valid preferred mode on the own profile and rejects unknown modes', async () => {
+    await signInAs(db, USER_A)
+    await db.query(`update public.user_profiles set preferred_mode = 'paper' where id = $1`, [USER_A])
+    const rows = await queryAsSuperuser<{ preferred_mode: string | null }>(
+      db, 'select preferred_mode from public.user_profiles where id = $1', [USER_A],
+    )
+    expect(rows).toEqual([{ preferred_mode: 'paper' }])
+
+    await signInAs(db, USER_A)
+    await expectRejected(db.query(`update public.user_profiles set preferred_mode = 'neon' where id = $1`, [USER_A]))
+
+    // Another user's profile is invisible, so the update changes nothing.
+    await signInAs(db, USER_B)
+    await db.query(`update public.user_profiles set preferred_mode = 'kinetic' where id = $1`, [USER_A])
+    const after = await queryAsSuperuser<{ preferred_mode: string | null }>(
+      db, 'select preferred_mode from public.user_profiles where id = $1', [USER_A],
+    )
+    expect(after).toEqual([{ preferred_mode: 'paper' }])
+  })
+
+  it('keeps marathon run logs private, validated and one per date', async () => {
+    await signInAs(db, USER_A)
+    await db.query(
+      `insert into public.marathon_run_logs (plan_id, date, distance_m, duration_s, notes)
+       values ('sub-3-30', '2026-12-20', 12000, 3600, 'Easy')`,
+    )
+    await expectRejected(db.query(
+      `insert into public.marathon_run_logs (plan_id, date, distance_m) values ('sub-3-30', '2026-12-21', 250000)`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.marathon_run_logs (plan_id, date, duration_s) values ('sub-3-30', '2026-12-22', -1)`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.marathon_run_logs (plan_id, date) values ('sub-3-30', '2026-12-20')`,
+    ))
+    await db.query(`update public.marathon_run_logs set distance_m = 13000 where date = '2026-12-20'`)
+
+    await signInAs(db, USER_B)
+    const seen = await db.query('select * from public.marathon_run_logs')
+    expect(seen.rows).toEqual([])
+    await db.query(`delete from public.marathon_run_logs where date = '2026-12-20'`)
+    await expectRejected(db.query(
+      `insert into public.marathon_run_logs (user_id, plan_id, date) values ($1, 'sub-3-30', '2026-12-23')`, [USER_A],
+    ))
+
+    const rows = await queryAsSuperuser<{ distance_m: number }>(db, 'select distance_m from public.marathon_run_logs')
+    expect(rows).toEqual([{ distance_m: 13000 }])
+  })
+
+  it('makes the XP ledger append-only, once per reward and fixed per kind', async () => {
+    await signInAs(db, USER_A)
+    await db.query(
+      `insert into public.arcade_xp_events (ref_key, kind, xp, earned_on)
+       values ('s:2026-12-21:Monday:1', 'strength_slot', 25, '2026-12-21')`,
+    )
+    // Same reward again is ignored, never paid twice.
+    await db.query(
+      `insert into public.arcade_xp_events (ref_key, kind, xp, earned_on)
+       values ('s:2026-12-21:Monday:1', 'strength_slot', 25, '2026-12-21')
+       on conflict (user_id, ref_key) do nothing`,
+    )
+    // XP values are fixed per kind.
+    await expectRejected(db.query(
+      `insert into public.arcade_xp_events (ref_key, kind, xp, earned_on)
+       values ('cheat', 'strength_slot', 9999, '2026-12-21')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.arcade_xp_events (ref_key, kind, xp, earned_on) values ('x', 'bonus', 25, '2026-12-21')`,
+    ))
+    // No update or delete: earned XP cannot be edited or revoked from the client.
+    await expectRejected(db.query(`update public.arcade_xp_events set xp = 50`))
+    await expectRejected(db.query(`delete from public.arcade_xp_events`))
+
+    await signInAs(db, USER_B)
+    expect((await db.query('select * from public.arcade_xp_events')).rows).toEqual([])
+    await expectRejected(db.query(
+      `insert into public.arcade_xp_events (user_id, ref_key, kind, xp, earned_on)
+       values ($1, 'steal', 'strength_slot', 25, '2026-12-21')`, [USER_A],
+    ))
+
+    const rows = await queryAsSuperuser<{ ref_key: string; xp: number }>(db, 'select ref_key, xp from public.arcade_xp_events')
+    expect(rows).toEqual([{ ref_key: 's:2026-12-21:Monday:1', xp: 25 }])
+  })
+})
+
+describe('generic running migration', () => {
+  it('backfills an active sub-3-30 enrolment for users with marathon history', async () => {
+    const history = await createTestDb({
+      afterMigration: async (file, testDb) => {
+        if (file !== '20261224000000_modes_run_logs_arcade_xp.sql') return
+        await testDb.query(
+          `insert into auth.users (id, email) values ($1, 'h@example.com')`, [USER_A],
+        )
+        await testDb.query(
+          `insert into public.marathon_completions (user_id, plan_id, date) values ($1, 'sub-3-30', '2026-10-06')`, [USER_A],
+        )
+      },
+    })
+    const rows = await queryAsSuperuser<{ plan_id: string; start_date: string; progress_key: string; status: string }>(
+      history, `select plan_id, start_date::text as start_date, progress_key, status from public.running_enrollments`,
+    )
+    expect(rows).toEqual([{ plan_id: 'sub-3-30', start_date: '2026-10-05', progress_key: 'sub-3-30', status: 'active' }])
+    await history.close()
+  })
+
+  it('allows one active enrolment per user, Monday starts only, and keeps them private', async () => {
+    await signInAs(db, USER_A)
+    await db.query(
+      `insert into public.running_enrollments (plan_id, start_date, progress_key) values ('5k-8', '2026-12-21', '5k-8@2026-12-21')`,
+    )
+    await expectRejected(db.query(
+      `insert into public.running_enrollments (plan_id, start_date, progress_key) values ('10k-10', '2026-12-28', '10k-10@2026-12-28')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.running_enrollments (plan_id, start_date, progress_key, status) values ('10k-10', '2026-12-24', 'x', 'archived')`,
+    ))
+    // Switching: archive the active one, then start another.
+    await db.query(`update public.running_enrollments set status = 'archived', archived_at = now() where status = 'active'`)
+    await db.query(
+      `insert into public.running_enrollments (plan_id, start_date, progress_key) values ('10k-10', '2026-12-28', '10k-10@2026-12-28')`,
+    )
+
+    await signInAs(db, USER_B)
+    expect((await db.query('select * from public.running_enrollments')).rows).toEqual([])
+    await expectRejected(db.query(
+      `insert into public.running_enrollments (user_id, plan_id, start_date, progress_key) values ($1, 'base-8', '2026-12-28', 'k')`, [USER_A],
+    ))
+  })
+
+  it('stores free runs with a measure, privately, and keeps the ref on restore', async () => {
+    await signInAs(db, USER_A)
+    const created = await db.query<{ ref: string }>(
+      `insert into public.free_runs (run_date, distance_m, duration_s, notes) values ('2026-12-24', 5000, 1500, 'Park loop') returning ref`,
+    )
+    const ref = created.rows[0].ref
+    expect(ref).toMatch(/^[0-9a-f-]{36}$/)
+    await expectRejected(db.query(`insert into public.free_runs (run_date) values ('2026-12-24')`))
+    await expectRejected(db.query(`insert into public.free_runs (run_date, distance_m) values ('2026-12-24', 999999)`))
+    await db.query(`delete from public.free_runs where ref = $1`, [ref])
+    await db.query(`insert into public.free_runs (ref, run_date, distance_m) values ($1, '2026-12-24', 5000)`, [ref])
+    await expectRejected(db.query(`insert into public.free_runs (ref, run_date, distance_m) values ($1, '2026-12-25', 1000)`, [ref]))
+
+    await signInAs(db, USER_B)
+    expect((await db.query('select * from public.free_runs')).rows).toEqual([])
+    await db.query(`delete from public.free_runs`)
+    const rows = await queryAsSuperuser<{ distance_m: number }>(db, 'select distance_m from public.free_runs')
+    expect(rows).toEqual([{ distance_m: 5000 }])
   })
 })

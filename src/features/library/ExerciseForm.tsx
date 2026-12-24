@@ -1,5 +1,4 @@
 import { useId, useState, type FormEvent } from 'react'
-import AudioRecorder from './AudioRecorder'
 import {
   EXERCISE_TYPES, EXERCISE_TYPE_LABELS,
   type ExerciseLibraryItem, type NewExerciseLibraryItem, type ExerciseType,
@@ -16,7 +15,7 @@ const inputStyle: React.CSSProperties = {
 interface ExerciseFormProps {
   initial?:  ExerciseLibraryItem
   saving:    boolean
-  onSave:    (item: NewExerciseLibraryItem, blob: Blob | null) => Promise<void>
+  onSave:    (item: NewExerciseLibraryItem) => Promise<void>
   onCancel:  () => void
 }
 
@@ -28,8 +27,6 @@ export default function ExerciseForm({ initial, saving, onSave, onCancel }: Exer
   const [impactText,   setImpactText]   = useState((initial?.impact_areas ?? []).join(', '))
   const [sets,         setSets]         = useState(String(initial?.default_sets ?? 3))
   const [reps,         setReps]         = useState(initial?.default_reps   ?? '10')
-  const [audioBlob,    setAudioBlob]    = useState<Blob | null>(null)
-  const [clearAudio,   setClearAudio]   = useState(false)   // user wants to remove existing
   const [err,          setErr]          = useState('')
 
   const handleSubmit = async (e: FormEvent) => {
@@ -38,7 +35,6 @@ export default function ExerciseForm({ initial, saving, onSave, onCancel }: Exer
     setErr('')
 
     const impactAreas = impactText.split(',').map(s => s.trim()).filter(Boolean)
-    const audioUrl    = clearAudio ? null : (initial?.audio_url ?? null)
 
     try {
       await onSave({
@@ -48,9 +44,8 @@ export default function ExerciseForm({ initial, saving, onSave, onCancel }: Exer
         impact_areas:  impactAreas,
         default_sets:  Math.min(20, Math.max(1, parseInt(sets, 10) || 3)),
         default_reps:  reps.trim() || '10',
-        audio_url:     audioUrl,
         sort_order:    initial?.sort_order ?? 99,
-      }, audioBlob)
+      })
     } catch (e: unknown) {
       setErr(toErrorMessage(e, 'Could not save the exercise. Please try again.'))
     }
@@ -114,15 +109,6 @@ export default function ExerciseForm({ initial, saving, onSave, onCancel }: Exer
           Impact Areas <span style={{ textTransform: 'none', fontWeight: 400 }}>(comma-separated)</span>
         </label>
         <input id={`${idPrefix}-areas`} type="text" value={impactText} onChange={e => setImpactText(e.target.value)} placeholder="e.g. quads, glutes, hamstrings" autoComplete="off" style={inputStyle} />
-      </div>
-
-      {/* Audio recorder */}
-      <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 12 }}>
-        <AudioRecorder
-          existingUrl={clearAudio ? null : initial?.audio_url}
-          onRecorded={blob => { setAudioBlob(blob); setClearAudio(false) }}
-          onClear={() => { setAudioBlob(null); setClearAudio(true) }}
-        />
       </div>
 
       {err && <div role="alert" style={{ fontSize: 12, color: 'var(--red)' }}>⚠ {err}</div>}

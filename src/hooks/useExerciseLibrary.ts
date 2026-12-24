@@ -1,7 +1,7 @@
 import { useState, useLayoutEffect, useCallback, useRef } from 'react'
 import {
   loadExerciseLibrary, getCachedExerciseLibrary, addExercise, updateExercise,
-  deleteExercise, clearExerciseCache, uploadAudio, deleteAudio,
+  deleteExercise, clearExerciseCache,
 } from '../lib/exerciseLibrary'
 import { toErrorMessage } from '../lib/errors'
 import type { ExerciseLibraryItem, NewExerciseLibraryItem } from '../types'
@@ -12,8 +12,8 @@ export interface UseExerciseLibraryResult {
   error:     string | null
   saving:    boolean
   clearError: () => void
-  add:       (item: NewExerciseLibraryItem, blob?: Blob | null) => Promise<ExerciseLibraryItem>
-  update:    (id: number, fields: Partial<NewExerciseLibraryItem>, blob?: Blob | null, previousAudioUrl?: string | null) => Promise<void>
+  add:       (item: NewExerciseLibraryItem) => Promise<ExerciseLibraryItem>
+  update:    (id: number, fields: Partial<NewExerciseLibraryItem>) => Promise<void>
   remove:    (id: number) => Promise<void>
   refetch:   () => Promise<void>
 }
@@ -83,31 +83,18 @@ export function useExerciseLibrary(): UseExerciseLibraryResult {
     }
   }, [fetch])
 
-  const add = useCallback(async (item: NewExerciseLibraryItem, blob?: Blob | null) => {
+  const add = useCallback(async (item: NewExerciseLibraryItem) => {
     return run(async () => {
-      let audioUrl = item.audio_url
-      if (blob) audioUrl = await uploadAudio(blob) // upload failure surfaces to the form
-      const created = await addExercise({ ...item, audio_url: audioUrl ?? null })
+      const created = await addExercise(item)
       setExercises(prev => [...prev, created])
       return created
     }, 'Could not save exercise')
   }, [run])
 
-  const update = useCallback(async (
-    id: number,
-    fields: Partial<NewExerciseLibraryItem>,
-    blob?: Blob | null,
-    previousAudioUrl?: string | null,
-  ) => {
+  const update = useCallback(async (id: number, fields: Partial<NewExerciseLibraryItem>) => {
     await run(async () => {
-      let audioUrl = fields.audio_url
-      if (blob) audioUrl = await uploadAudio(blob)
-      const updated = await updateExercise(id, { ...fields, audio_url: audioUrl ?? null })
+      const updated = await updateExercise(id, fields)
       setExercises(prev => prev.map(ex => ex.id === id ? updated : ex))
-      // Best-effort cleanup of the replaced/cleared recording.
-      if (previousAudioUrl && previousAudioUrl !== updated.audio_url) {
-        try { await deleteAudio(previousAudioUrl) } catch { /* non-fatal */ }
-      }
     }, 'Could not update exercise')
   }, [run])
 

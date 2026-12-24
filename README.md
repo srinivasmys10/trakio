@@ -5,12 +5,28 @@ A mobile-first training companion with two focused features:
 - **Workout Planner** — plan a Monday-based week, build a day or the week from
   a focus like full body, upper/lower body, biceps or triceps, track
   per-exercise and per-day completion, review a six-month activity heatmap, and
-  maintain a shared exercise library with optional voice cues.
-- **Marathon Plan** — follow a 26-week sub-3:30 marathon plan with a week view,
-  an all-weeks overview, per-plan progress and a race countdown.
+  maintain a shared exercise library.
+- **Running** — log any run (date, distance, time, notes, pace), or start one of
+  five prebuilt plans: Aerobic Base Builder (8 weeks), First 5K, Faster (8),
+  10K Strong (10), Half Marathon, Confident (12) and Sub-3:30 Marathon (26).
+  A plan has a week view, an all-weeks overview, progress and, for race plans,
+  a countdown. The Runs tab has stats: this week vs last week, 4-week average,
+  week streak, average and best pace, longest run, biggest week, and charts of
+  weekly distance and average pace (with a table view). Switch the charts
+  between **4 wk**, **12 wk** and **1 yr**; the summary line shows that range's
+  distance, runs, weekly average and pace, and the change against the same
+  span before it. The choice is remembered on the device. With a plan running,
+  each plan week shows its planned distance as a dashed outline behind the bar
+  (bars that reach 90% of plan are highlighted), the "This week" tile shows
+  planned and due-so-far distance, a "Plan vs actual" line gives the share of
+  due distance covered and how many finished weeks were on target, and the
+  weekly table gets a Plan column.
+- **Modes** — five alternative ways to use the same data, each with its own
+  pages: **Arcade Quest**, **Paper Ledger**, **Body Atlas**, **Training
+  Blueprint** and **Kinetic Pop**. See [Modes](#modes).
 
 Trakio is a static React single-page app that talks directly to Supabase for
-authentication, Postgres data and file storage.
+authentication and Postgres data.
 
 ---
 
@@ -21,12 +37,16 @@ authentication, Postgres data and file storage.
   and whole-day completion.
 - Exercise library shared by all signed-in users; only the creator can edit or
   delete an exercise.
-- Optional in-browser voice notes recorded with `MediaRecorder` and uploaded to
-  Supabase Storage.
+- Removing an exercise or clearing a day happens straight away, with **Undo**
+  in the notification (no confirm dialogs).
+- Five modes on the same real data, opened from **Modes** in the header, with an
+  optional saved default mode per account.
+- Run logs everywhere: free runs and plan sessions with distance, duration,
+  notes and average pace. Deleting a run offers Undo.
 - Six-month activity heatmap with streaks, recent sessions and per-day
   tooltips.
-- Marathon plan with week navigation, all-weeks overview, date-keyed progress
-  and a race countdown.
+- Prebuilt running plans, started this week or next; one plan is active at a
+  time, and switching keeps the old plan's progress.
 - Dark and light themes, keyboard navigation, visible focus states, screen
   reader labels, reduced-motion support and mobile safe-area handling.
 - URL-addressable UI state for tabs, weeks and the open exercise.
@@ -105,6 +125,16 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order**:
 6. `20261223000002_contract_drop_completed_boolean.sql` — drops the legacy
    `completed` boolean and its sync trigger; the client reads and writes
    `completed_at` only.
+7. `20261224000000_modes_run_logs_arcade_xp.sql` — **additive only**: adds
+   `user_profiles.preferred_mode` (the saved default mode), `marathon_run_logs`
+   (distance, duration and notes per session date) and the append-only
+   `arcade_xp_events` ledger, all with owner-only RLS. Nothing existing is
+   changed or dropped.
+8. `20261224000001_running_enrollments_free_runs.sql` — **additive only**: adds
+   `running_enrollments` (which prebuilt plan a user follows, from which
+   Monday; one active per user) and `free_runs` (runs logged without a plan),
+   both owner-only. Users with sub-3:30 progress get an active enrolment on the
+   original dates, so their ticks and run logs carry over unchanged.
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -143,16 +173,11 @@ npm run db:types     # generate src/types/supabase.ts from the local schema
 
 #### Storage
 
-The baseline migration creates the public `exercise-audio` bucket with:
-
-- a 5 MB file-size limit,
-- an audio MIME allow-list (`audio/webm`, `audio/ogg`, `audio/mp4`,
-  `audio/mpeg`, `audio/wav`),
-- public read access,
-- insert/update/delete policies restricted to the authenticated owner's folder
-  (`{userId}/…`).
-
-No manual bucket creation is required when the migration is applied.
+The app no longer uses file storage: audio cues were removed. The baseline
+migration still creates the `exercise-audio` bucket and the
+`exercise_library.audio_url` column still exists, because migrations here only
+add things. Both are unused; you can empty or delete the bucket and drop the
+column yourself once you no longer need old recordings.
 
 ### 4. Run locally
 
@@ -185,15 +210,22 @@ Vite prints the local URL (normally `http://localhost:5173`).
 ```text
 src/
 ├── App.tsx                 # auth gate, app shell, routes, feature registry
+├── modes/                  # Arcade, Paper Ledger, Body Atlas, Blueprint, Kinetic Pop
+│   ├── registry.ts         # mode list, URLs and default-mode redirects
+│   ├── ModeContext.tsx     # shared shell: data-mode, theme, Exit, Make default
+│   ├── data.ts             # week / library / activity / running hooks for modes
+│   ├── ui.tsx              # shared dialogs: build a day, exercise sheet, run log
+│   ├── modes.css           # dialog + toast chrome driven by --md-* variables
+│   └── <mode>/             # shell, four pages and a stylesheet per mode
 ├── features/
 │   ├── workout/            # planner, week plan, day cards, grouping
-│   ├── library/            # exercise list, detail, form, audio, body diagram
+│   ├── library/            # exercise list, detail, form, body diagram
 │   ├── overview/           # activity heatmap
-│   └── marathon/           # marathon plan, week nav, day cards, overview
+│   └── running/            # Running page, shared running store, plan views, run form
 ├── components/             # shared shell components (auth, nav, pickers)
 ├── hooks/                  # React state/effect wrappers
 ├── lib/                    # data access and pure helpers (no React imports)
-├── data/                   # marathon plan definitions
+├── data/                   # prebuilt running plans (sub-3:30 marathon + generated plans)
 ├── types/                  # domain and database row types
 └── pages/                  # thin route entry points
 ```
@@ -202,6 +234,60 @@ Dependency direction is one-way:
 `pages → features → components/hooks → lib → supabase-js`, with
 `features → data`. See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full
 contract, security model and route/query-parameter details.
+
+---
+
+## Modes
+
+The standard app stays as it is. Each mode is a separate area with its own URL,
+header, navigation and four pages, built on the same planner, library and
+marathon data, so a tick, a removed exercise or a logged run shows up
+everywhere.
+
+| Mode | Idea | Sections |
+|---|---|---|
+| Arcade Quest | Quests, XP, levels, badges and boss runs | Today `/arcade` · Campaign `/arcade/campaign` · Codex `/arcade/codex` · Runs `/arcade/runs` |
+| Paper Ledger | A printed training register | Today `/paper` · The Week `/paper/week` · The Index `/paper/index` · Road Notes `/paper/road` |
+| Body Atlas | Every view read from the body diagram | Today `/atlas` · Week `/atlas/week` · Movements `/atlas/movements` · Cardio `/atlas/cardio` |
+| Training Blueprint | Drawing sheets, parts lists, a route profile | Assembly `/blueprint` · Arrangement `/blueprint/arrangement` · Parts `/blueprint/parts` · Route `/blueprint/route` |
+| Kinetic Pop | A loud magazine issue | Today `/kinetic` · Week `/kinetic/week` · Library `/kinetic/library` · Running `/kinetic/running` |
+
+- **Opening:** **Modes** in the header opens any mode for a visit. **Make
+  default** inside a mode saves it to `user_profiles.preferred_mode`; while a
+  default is set, `/`, `/workout` (Overview, Week Plan, Library) and
+  `/running` redirect to the matching section. **Exit** clears the default
+  and returns to `/workout`.
+- **Everywhere:** tick exercises, remove one or clear a day with Undo, mark a
+  day complete, build a day (auto-build by focus or pick manually), browse
+  weeks, search and filter the library by type, muscle or favourites, open
+  how-to steps and the body diagram, log any run, start or switch a prebuilt
+  plan, and tick or log plan sessions with distance, time and notes.
+- **Light/dark:** the four new modes follow the app theme and have their own
+  toggle. Arcade is always dark.
+- **Performance:** every mode is its own lazy chunk with its own stylesheet
+  and fonts (`public/fonts/modes/`), so the standard app's startup is
+  unchanged.
+- **Muscle names:** impact areas are free text, so `src/modes/muscles.ts`
+  folds spellings such as “delts”, “pecs” or “quadriceps” onto one list for
+  grouping and filtering.
+
+### Arcade Quest XP
+
+| Reward | XP |
+|---|---|
+| Exercise cleared | 25 |
+| Every exercise on a day cleared | 50 |
+| Run logged (plan session or free run) | 80 |
+| Long-run bonus | +40 |
+| Plan phase cleared (every session in it) | 150 |
+| Plan race day | 500 |
+
+Rewards are paid once each, stored in `arcade_xp_events` and never taken back:
+unticking, removing a quest or removing a run log keeps XP already earned. The
+first time Arcade opens it credits your existing history. Levels follow
+`75 × (level − 1) × level` total XP (level 2 at 150, 3 at 450, 4 at 900, up to
+99). Ten badges include Long Hauler (5 long runs), Phase Breaker (a whole phase)
+and Finisher (race day). The rules are in `src/lib/arcade.ts`.
 
 ---
 
@@ -221,13 +307,20 @@ contract, security model and route/query-parameter details.
   before ownership was tracked (`created_by is null`) are read-only. Deleting
   an exercise archives it (`archived_at`): it disappears from the library while
   plans that already reference it keep their slots.
-- **Progress and favourites:** marathon completion dates and exercise
-  favourites are stored per user in `marathon_completions` and
+- **Progress and favourites:** plan completion dates and exercise
+  favourites are stored per user in `marathon_completions` (keyed by the
+  enrolment's progress key) and
   `exercise_favourites` (owner-only RLS). Legacy device-local values are
   imported once on first load.
-- **Audio:** uploads are validated client-side for size and MIME type, stored
-  under the user's own folder, and written with `upsert: false`. Storage RLS
-  independently enforces the folder owner.
+- **Runs, plans and default mode:** `marathon_run_logs` and `free_runs`
+  (distance 0–200 km, duration 0–24 h, notes ≤ 500 characters),
+  `running_enrollments` (Monday starts, one active plan) and
+  `user_profiles.preferred_mode` are owner-only and validated by check
+  constraints.
+- **Arcade XP:** `arcade_xp_events` is append-only. Users can read and insert
+  their own rows but there are no update or delete policies, every reward has
+  a unique `(user_id, ref_key)`, and a check constraint fixes the XP for each
+  kind, so XP cannot be edited, revoked or inflated from the client.
 - **Auth:** email-only sign-in (no username-to-email lookup), PKCE OAuth,
   sanitized error messages, and sign-out clears device-local user data and
   in-memory caches.
@@ -276,17 +369,24 @@ build.
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all three migrations in order and confirm they succeed.
+- [ ] Apply all eight migrations in order and confirm they succeed.
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.
 - [ ] Sign in with email, sign in with Google (if enabled), and sign out.
 - [ ] With two test users, verify user B can read user A's exercises but cannot
       edit or delete them, and cannot read user A's workout rows.
-- [ ] Upload a valid audio cue; confirm it lands under the user's folder and
-      plays back.
-- [ ] Try an oversized file (>5 MB) and a non-audio file; confirm both are
-      rejected.
+- [ ] Remove an exercise and clear a day, then press **Undo**; confirm both come
+      back in the same order and with the same completion.
+- [ ] On **Running**, log a run, delete it and press **Undo**. Start the 5K plan
+      this week, tick a session, log another with distance and time, then
+      switch to the 10K plan and confirm the 5K run still shows in **Runs**.
+- [ ] With an account that had sub-3:30 ticks, confirm the marathon plan is
+      active with its ticks after the migration.
+- [ ] Open each mode from **Modes**, tick an exercise, log a run, start a plan, then
+      **Exit**. Make one mode the default and confirm `/` opens in it.
+- [ ] Open Arcade with existing history and confirm past training is credited
+      as XP once (reopening Arcade must not add more).
 - [ ] Navigate weeks and tabs, reload the page, and confirm URL state restores
       the same view.
 - [ ] Check light/dark themes, keyboard-only navigation, focus visibility and a
@@ -300,8 +400,17 @@ Run this once against the target Supabase project and deployment:
   sign-out and is not migrated; newer `trakio_marathon_v2_{planId}` and
   `trakio_exercise_favourites_v1` values are imported into the database once on
   first load.
-- Deleting an exercise archives it; its audio object is left in storage for
-  plans that still reference it.
+- Undo restores removed exercises as new rows (new ids) with the same day,
+  order, sets, reps, notes and completion.
+- Arcade XP is reconciled in the browser from real completions; XP for
+  exercises removed before Arcade was first opened is not credited.
+- Plans start on a Monday (this week or next). Restarting a plan from a new
+  Monday starts fresh progress; the old progress is kept but not shown.
+- New accounts (and accounts with no sub-3:30 history) start with no plan.
+- Stats use logged distance and time only: a plan session ticked without
+  details counts as a run but adds no distance. Best pace ignores runs under
+  1 km.
+- `/marathon` links redirect to `/running`.
 - Exercise-library rows with no recorded owner are read-only.
 - There is no offline mode or background sync.
 

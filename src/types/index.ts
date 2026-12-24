@@ -15,7 +15,7 @@ export interface AuthState {
 
 // ─── Navigation types ─────────────────────────────────────────────────────────
 
-export type NavId = 'workout' | 'marathon'
+export type NavId = 'workout' | 'running'
 
 export interface NavItem {
   id: NavId
@@ -89,7 +89,6 @@ export interface ExerciseLibraryItem {
   impact_areas: string[]      // e.g. ['chest','triceps']
   default_sets: number
   default_reps: string        // e.g. "8-12" or "30 sec"
-  audio_url: string | null    // Supabase Storage public URL (validated before playback)
   sort_order: number
   created_by: string | null   // owner user id (null for legacy rows)
   created_at: string

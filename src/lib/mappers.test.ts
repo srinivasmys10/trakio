@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  deriveDayCompletion, isBucketAudioUrl, rowToDayCompletion, rowToExercise,
+  deriveDayCompletion, rowToDayCompletion, rowToExercise,
   rowToSlot, safeAvatarUrl,
 } from './mappers'
 import type { ExerciseLibraryRow, WorkoutPlanRowWithExercise } from '../types/rows'
@@ -66,18 +66,6 @@ describe('mappers', () => {
       id: 4, user_id: 'u', week_start: '2026-10-05', weekday: 'Saturday',
       completed_at: null,
     })).toMatchObject({ completed: false })
-  })
-
-  it('only accepts audio URLs from our storage bucket', () => {
-    const base = 'https://abc.supabase.co'
-    expect(isBucketAudioUrl(
-      'https://abc.supabase.co/storage/v1/object/public/exercise-audio/u1/a.webm', base,
-    )).toBe(true)
-    expect(isBucketAudioUrl('https://evil.example/storage/v1/object/public/exercise-audio/u1/a.webm', base)).toBe(false)
-    expect(isBucketAudioUrl('https://abc.supabase.co/storage/v1/object/public/other/u1/a.webm', base)).toBe(false)
-    expect(isBucketAudioUrl('javascript:alert(1)', base)).toBe(false)
-    expect(isBucketAudioUrl(null, base)).toBe(false)
-    expect(isBucketAudioUrl('https://abc.supabase.co/x', '')).toBe(false)
   })
 
   it('only accepts https avatar URLs from known providers', () => {

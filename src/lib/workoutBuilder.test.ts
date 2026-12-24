@@ -11,7 +11,7 @@ function ex(
 ): ExerciseLibraryItem {
   return {
     id: nextId++, name, description: '', exercise_type, impact_areas,
-    default_sets: 3, default_reps: '10', audio_url: null,
+    default_sets: 3, default_reps: '10',
     sort_order, created_by: null, created_at: '2026-01-01T00:00:00Z',
   }
 }

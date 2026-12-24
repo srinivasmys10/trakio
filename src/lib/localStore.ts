@@ -7,6 +7,9 @@ export const LS_KEYS = {
   favourites: 'trakio_exercise_favourites_v1',
   marathonPrefix: 'trakio_marathon_v2_',
   legacyMarathon: 'marathon_completed_v1',
+  preferredMode: 'trakio_mode_v1',
+  /** Running stats chart range in weeks (a device display preference, kept on sign-out). */
+  runStatsRange: 'trakio_run_stats_range_v1',
 } as const
 
 export function readStringArray(key: string): string[] {
@@ -46,6 +49,7 @@ export function clearLocalUserData(): void {
   try {
     localStorage.removeItem(LS_KEYS.favourites)
     localStorage.removeItem(LS_KEYS.legacyMarathon)
+    localStorage.removeItem(LS_KEYS.preferredMode)
     const toRemove: string[] = []
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)

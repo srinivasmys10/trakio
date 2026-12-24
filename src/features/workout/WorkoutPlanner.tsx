@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import WorkoutCalendar from '../overview/WorkoutCalendar'
 import WeekPlanTab from './WeekPlanTab'
@@ -11,6 +11,8 @@ import { useExerciseLibrary } from '../../hooks/useExerciseLibrary'
 import { useWorkoutPlan } from '../../hooks/useWorkoutPlan'
 import { useLastPerformed } from '../../hooks/useLastPerformed'
 import { useToday } from '../../hooks/useToday'
+import { useToast } from '../../components/toastContext'
+import { toErrorMessage } from '../../lib/errors'
 import {
   isValidISODate, localISO, mondayOf, parseISO, weekdayIndex,
 } from '../../lib/dates'
@@ -94,7 +96,7 @@ export default function WorkoutPlanner() {
   const {
     slots, dayCompletions, loading: planLoading, error: planError, saving: planSaving,
     addSlot, addSlots, toggleCompleted, markDayDone, removeSlot, copySlots, clearDay,
-    refetch: refetchPlan,
+    restoreSlots, refetch: refetchPlan,
   } = useWorkoutPlan(weekStart)
   const {
     lastPerformed, loading: lastPerformedLoading, error: lastPerformedError,
@@ -113,17 +115,12 @@ export default function WorkoutPlanner() {
     }
   }, [libLoading, selectedExerciseId, exercises, patchParams])
 
-  const handleAdd = useCallback(async (item: NewExerciseLibraryItem, blob: Blob | null) => {
-    await add(item, blob)
+  const handleAdd = useCallback(async (item: NewExerciseLibraryItem) => {
+    await add(item)
   }, [add])
 
-  const handleUpdate = useCallback(async (
-    id: number,
-    item: Partial<NewExerciseLibraryItem>,
-    blob: Blob | null,
-    previousAudioUrl: string | null,
-  ) => {
-    await update(id, item, blob, previousAudioUrl)
+  const handleUpdate = useCallback(async (id: number, item: Partial<NewExerciseLibraryItem>) => {
+    await update(id, item)
   }, [update])
 
   const handlePlanExercise = async (ex: ExerciseLibraryItem) => {
@@ -135,6 +132,54 @@ export default function WorkoutPlanner() {
       p.delete('exercise')
     })
   }
+
+  // ── Remove / clear with Undo ──────────────────────────────────────────────
+  // Refs keep the handlers stable so memoized day cards don't re-render on
+  // every slot change (see PERFORMANCE.md).
+  const toast = useToast()
+  const slotsRef = useRef(slots)
+  const daysRef = useRef(dayCompletions)
+  useEffect(() => {
+    slotsRef.current = slots
+    daysRef.current = dayCompletions
+  }, [slots, dayCompletions])
+
+  const undo = useCallback((removed: typeof slots, dayWasDone: boolean) => {
+    void restoreSlots(removed, dayWasDone)
+      .then(() => toast({
+        title: removed.length === 1 ? 'Exercise restored' : `${removed.length} exercises restored`,
+        tone: 'success',
+      }))
+      .catch((e: unknown) => toast({ title: 'Could not restore', description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
+  }, [restoreSlots, toast])
+
+  const removeSlotWithUndo = useCallback(async (id: number) => {
+    const slot = slotsRef.current.find(s => s.id === id)
+    const dayWasDone = slot
+      ? daysRef.current.some(d => d.week_start === slot.week_start && d.weekday === slot.weekday && d.completed)
+      : false
+    const removed = await removeSlot(id)
+    if (!removed || !slot) return
+    toast({
+      title: 'Exercise removed',
+      description: `${slot.exercise.name} is off ${slot.weekday}.`,
+      tone: 'info',
+      action: { label: 'Undo', onAction: () => undo([slot], dayWasDone) },
+    })
+  }, [removeSlot, toast, undo])
+
+  const clearDayWithUndo = useCallback(async (ws: string, weekday: Weekday) => {
+    const removedSlots = slotsRef.current.filter(s => s.week_start === ws && s.weekday === weekday)
+    const dayWasDone = daysRef.current.some(d => d.week_start === ws && d.weekday === weekday && d.completed)
+    const cleared = await clearDay(ws, weekday)
+    if (!cleared || removedSlots.length === 0) return
+    toast({
+      title: 'Day cleared',
+      description: `${removedSlots.length} exercise${removedSlots.length === 1 ? '' : 's'} removed from ${weekday}.`,
+      tone: 'info',
+      action: { label: 'Undo', onAction: () => undo(removedSlots, dayWasDone) },
+    })
+  }, [clearDay, toast, undo])
 
   const retryWeek = useCallback(() => {
     if (planError) void refetchPlan()
@@ -170,8 +215,8 @@ export default function WorkoutPlanner() {
               <ExerciseForm
                 initial={selectedExercise}
                 saving={libSaving}
-                onSave={async (item, blob) => {
-                  await update(selectedExercise.id, item, blob, selectedExercise.audio_url)
+                onSave={async (item) => {
+                  await update(selectedExercise.id, item)
                   setDetailEditItem(null)
                 }}
                 onCancel={() => setDetailEditItem(null)}
@@ -247,9 +292,9 @@ export default function WorkoutPlanner() {
                   onAddSlots={addSlots}
                   onToggleCompleted={toggleCompleted}
                   onMarkDayDone={markDayDone}
-                  onRemoveSlot={removeSlot}
+                  onRemoveSlot={removeSlotWithUndo}
                   onCopySlots={copySlots}
-                  onClearDay={clearDay}
+                  onClearDay={clearDayWithUndo}
                   onOpenExercise={openExercise}
                 />
               </div>

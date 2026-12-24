@@ -24,9 +24,8 @@ vi.mock('./supabase', () => ({
 vi.mock('./auth', () => ({ getAuthUserId: authIdMock }))
 
 import {
-  addExercise, clearExerciseCache, deleteAudio, deleteExercise,
-  getCachedExerciseLibrary, loadExerciseLibrary, MAX_AUDIO_BYTES,
-  updateExercise, uploadAudio,
+  addExercise, clearExerciseCache, deleteExercise,
+  getCachedExerciseLibrary, loadExerciseLibrary, updateExercise,
 } from './exerciseLibrary'
 import type { ExerciseLibraryRow } from '../types/rows'
 
@@ -52,12 +51,11 @@ const exRow: ExerciseLibraryRow = {
 
 const newItem = {
   name: 'Squat', description: 'Bend', exercise_type: 'lower_body' as const,
-  impact_areas: ['quads'], default_sets: 3, default_reps: '10', audio_url: null,
+  impact_areas: ['quads'], default_sets: 3, default_reps: '10',
   sort_order: 1,
 }
 
 const transient = { status: 503, message: 'Service unavailable' }
-const ownAudioUrl = 'https://project.supabase.co/storage/v1/object/public/exercise-audio/user-1/abc.webm'
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -226,7 +224,7 @@ describe('deleteExercise', () => {
     expect((error as Error).message).toMatch(/only delete exercises you created/i)
   })
 
-  it('archives the exercise instead of deleting it and keeps the audio', async () => {
+  it('archives the exercise instead of deleting it', async () => {
     const q = query({ data: [{ id: 7 }], error: null })
     supabaseMock.from.mockReturnValueOnce(q)
 
@@ -237,72 +235,5 @@ describe('deleteExercise', () => {
     expect(q.is).toHaveBeenCalledWith('archived_at', null)
     expect(q.delete).not.toHaveBeenCalled()
     expect(bucketMock.remove).not.toHaveBeenCalled()
-  })
-})
-
-describe('uploadAudio', () => {
-  it('rejects empty, oversized and unsupported recordings before any network call', async () => {
-    await expect(uploadAudio(new Blob([], { type: 'audio/webm' }))).rejects.toThrow(/empty/i)
-    await expect(uploadAudio(new Blob([new Uint8Array(MAX_AUDIO_BYTES + 1)], { type: 'audio/webm' })))
-      .rejects.toThrow(/too large/i)
-    await expect(uploadAudio(new Blob([new Uint8Array(1)], { type: 'text/plain' })))
-      .rejects.toThrow(/Unsupported audio format/i)
-    expect(supabaseMock.storage.from).not.toHaveBeenCalled()
-  })
-
-  it('uploads under the user folder and returns the public URL', async () => {
-    bucketMock.upload.mockResolvedValueOnce({ data: { path: 'p' }, error: null })
-    const blob = new Blob([new Uint8Array(4)], { type: 'audio/webm' })
-
-    const url = await uploadAudio(blob)
-    expect(url).toContain('/exercise-audio/user-1/')
-    expect(bucketMock.upload).toHaveBeenCalledWith(
-      expect.stringMatching(/^user-1\/[^/]+\.webm$/),
-      blob,
-      { contentType: 'audio/webm', upsert: false },
-    )
-  })
-
-  it('maps storage failures to a safe message and still retries 503', async () => {
-    vi.useFakeTimers()
-    bucketMock.upload
-      .mockResolvedValueOnce({ data: null, error: transient })
-      .mockResolvedValueOnce({ data: { path: 'p' }, error: null })
-    const promise = uploadAudio(new Blob([new Uint8Array(4)], { type: 'audio/webm' }))
-    await vi.runAllTimersAsync()
-    await expect(promise).resolves.toContain('/exercise-audio/user-1/')
-    expect(bucketMock.upload).toHaveBeenCalledTimes(2)
-  })
-
-  it('surfaces a safe error when upload ultimately fails', async () => {
-    bucketMock.upload.mockResolvedValue({
-      data: null, error: { statusCode: 403, message: 'new row violates row-level security policy' },
-    })
-    const error = await uploadAudio(new Blob([new Uint8Array(4)], { type: 'audio/webm' }))
-      .catch((e: unknown) => e)
-    expect(isAppError(error)).toBe(true)
-    expect((error as Error).message).toBe('Could not upload the audio recording. Please try again.')
-  })
-})
-
-describe('deleteAudio', () => {
-  it('ignores URLs outside the bucket or another user folder', async () => {
-    await deleteAudio('https://evil.example.com/exercise-audio/user-1/a.webm')
-    await deleteAudio('https://project.supabase.co/storage/v1/object/public/exercise-audio/other-user/a.webm')
-    expect(bucketMock.remove).not.toHaveBeenCalled()
-  })
-
-  it('deletes the decoded path for the user own audio', async () => {
-    bucketMock.remove.mockResolvedValueOnce({ data: null, error: null })
-    await deleteAudio('https://project.supabase.co/storage/v1/object/public/exercise-audio/user-1/my%20file.webm')
-    expect(bucketMock.remove).toHaveBeenCalledWith(['user-1/my file.webm'])
-  })
-
-  it('maps remove failures safely', async () => {
-    bucketMock.remove.mockResolvedValueOnce({
-      data: null, error: { status: 403, message: 'internal' },
-    })
-    const error = await deleteAudio(ownAudioUrl).catch((e: unknown) => e)
-    expect((error as Error).message).toBe('Could not delete the audio recording. Please try again.')
   })
 })

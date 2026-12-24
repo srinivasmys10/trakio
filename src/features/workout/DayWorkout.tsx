@@ -106,7 +106,7 @@ function DayWorkout({
   }
 
   const doClear = async () => {
-    if (!window.confirm(`Delete all ${slots.length} exercise${slots.length !== 1 ? 's' : ''} on ${day}?`)) return
+    // No confirm: clearing shows a notification with Undo.
     try {
       await onClearDay()
       setSelected(new Set())
