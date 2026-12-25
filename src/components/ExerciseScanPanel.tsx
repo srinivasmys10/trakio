@@ -7,7 +7,7 @@ import { toErrorMessage } from '../lib/errors'
 import {
   DEFAULT_SCAN_REPS,
   clampScanSets, createScanRows, matchScannedExercise, normalizeExerciseName,
-  parseExerciseListText, resolveScanSelection,
+  parseExerciseListText, resolveScanRowMatch, resolveScanSelection, scanRowNeedsDecision,
   type ResolvedScanSelection, type ScanRow,
 } from '../lib/exerciseScan'
 import {
@@ -30,6 +30,8 @@ export interface ExerciseScanPanelProps {
   onCreateExercise: (item: NewExerciseLibraryItem) => Promise<ExerciseLibraryItem>
   /** Adds resolved library exercise ids to the day; returns how many were added. */
   onAdd: (exerciseIds: number[]) => Promise<number>
+  /** Removes a newly created exercise when adding the batch fails (best-effort rollback). */
+  onRollbackCreatedExercise?: (id: number) => Promise<void>
   onCancel: () => void
   onDone: (result: ExerciseScanResult) => void
   /** Notifies the surrounding dialog when submitting so it cannot be closed mid-save. */
@@ -43,7 +45,8 @@ function sameCachedName(cachedName: string, currentName: string): boolean {
 }
 
 export default function ExerciseScanPanel({
-  exercises, existingIds, saving = false, onCreateExercise, onAdd, onCancel, onDone, onBusyChange,
+  exercises, existingIds, saving = false, onCreateExercise, onAdd, onRollbackCreatedExercise,
+  onCancel, onDone, onBusyChange,
 }: ExerciseScanPanelProps) {
   const rawId = useId()
   const baseId = rawId.replace(/[^a-zA-Z0-9_-]/g, '')
@@ -61,10 +64,12 @@ export default function ExerciseScanPanel({
   const [ocrError, setOcrError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [confirmingCreate, setConfirmingCreate] = useState(false)
 
   const mountedRef = useRef(true)
   const ocrAbortRef = useRef<AbortController | null>(null)
   const createdRef = useRef(new Map<string, { name: string; id: number }>())
+  const confirmRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -95,7 +100,17 @@ export default function ExerciseScanPanel({
     [resolved],
   )
 
+  useEffect(() => {
+    if (resolved.newExercises.length === 0) setConfirmingCreate(false)
+  }, [resolved.newExercises.length])
+
+  useEffect(() => {
+    if (!confirmingCreate) return
+    confirmRef.current?.focus()
+  }, [confirmingCreate])
+
   const updateRow = (id: string, patch: Partial<ScanRow>) => {
+    setConfirmingCreate(false)
     setRows(prev => prev.map(row => (row.id === id ? { ...row, ...patch } : row)))
   }
 
@@ -168,26 +183,39 @@ export default function ExerciseScanPanel({
       )
       return
     }
-    createdRef.current.clear()
+    setConfirmingCreate(false)
     setRows(createScanRows(parsed.items, exercises, `${baseId}-row`))
     setParseWarnings(parsed.warnings)
     setPhase('review')
   }
 
   const handleRowNameChange = (row: ScanRow, name: string) => {
-    const match = matchScannedExercise(name, exercises).match
-    updateRow(row.id, { name, matchId: match?.id ?? null })
+    const matchState = resolveScanRowMatch(name, exercises)
+    updateRow(row.id, { name, ...matchState })
   }
 
   const handleMatchChange = (row: ScanRow, value: string) => {
+    if (value === 'undecided') return
     if (value === 'new') {
-      updateRow(row.id, { matchId: null })
+      const exact = matchScannedExercise(row.name, exercises).match
+      if (exact) {
+        updateRow(row.id, {
+          matchId: exact.id, suggestedMatchId: null, include: true, createNew: false,
+        })
+        return
+      }
+      updateRow(row.id, {
+        matchId: null, suggestedMatchId: null, createNew: true, include: true,
+      })
       return
     }
     const id = Number(value)
     const exercise = exercises.find(ex => ex.id === id)
     if (!exercise) return
-    updateRow(row.id, { matchId: exercise.id, name: exercise.name })
+    updateRow(row.id, {
+      matchId: exercise.id, suggestedMatchId: null, createNew: false,
+      name: exercise.name, include: true,
+    })
   }
 
   const countCachedCreated = (selection: ResolvedScanSelection) =>
@@ -196,14 +224,29 @@ export default function ExerciseScanPanel({
       return cached !== undefined && sameCachedName(cached.name, item.name)
     }).length
 
-  const submit = async () => {
+  const pendingNewCount = (selection: ResolvedScanSelection) =>
+    selection.newExercises.filter(item => {
+      const cached = createdRef.current.get(item.rowId)
+      return !(cached && sameCachedName(cached.name, item.name))
+    }).length
+
+  const submit = async (confirmed = false) => {
     if (locked) return
     setSubmitError(null)
     const selection = resolveScanSelection(rows, existingIds)
     if (selection.readyCount === 0) {
-      setSubmitError('Choose at least one exercise to add.')
+      setSubmitError(
+        selection.needsDecisionCount > 0
+          ? 'Choose a library match or confirm a new exercise for each row that needs a decision.'
+          : 'Choose at least one exercise to add.',
+      )
       return
     }
+    if (pendingNewCount(selection) > 0 && !confirmed) {
+      setConfirmingCreate(true)
+      return
+    }
+    setConfirmingCreate(false)
 
     setSubmitting(true)
     try {
@@ -234,11 +277,41 @@ export default function ExerciseScanPanel({
       const createdCount = countCachedCreated(selection)
       onDone({ added, created: createdCount })
     } catch (error) {
-      const savedNew = countCachedCreated(selection)
+      // If adding the batch fails, remove any new library exercises created for
+      // this attempt so an abandoned scan cannot leave junk in the shared library.
+      const rollbackTargets = selection.newExercises.flatMap(item => {
+        const cached = createdRef.current.get(item.rowId)
+        return cached && sameCachedName(cached.name, item.name)
+          ? [{ rowId: item.rowId, ...cached }]
+          : []
+      })
+      let rolledBack = 0
+      let rollbackFailed = 0
+      if (onRollbackCreatedExercise) {
+        for (const target of rollbackTargets) {
+          try {
+            await onRollbackCreatedExercise(target.id)
+            const current = createdRef.current.get(target.rowId)
+            if (current?.id === target.id) createdRef.current.delete(target.rowId)
+            rolledBack += 1
+          } catch {
+            rollbackFailed += 1
+          }
+        }
+      } else {
+        rollbackFailed = rollbackTargets.length
+      }
       const detail = toErrorMessage(error, 'Could not add the scanned exercises.')
-      const note = savedNew > 0
-        ? ` ${savedNew} new exercise${savedNew === 1 ? ' was' : 's were'} saved to your library and won’t be created again.`
-        : ''
+      let note = ''
+      if (rollbackTargets.length > 0) {
+        if (rollbackFailed === 0) {
+          note = ` Removed ${rolledBack} new exercise${rolledBack === 1 ? '' : 's'} from your library so nothing was left behind.`
+        } else if (!onRollbackCreatedExercise) {
+          note = ` ${rollbackTargets.length} new exercise${rollbackTargets.length === 1 ? ' was' : 's were'} saved to your library and won’t be created again.`
+        } else {
+          note = ` ${rollbackFailed} new exercise${rollbackFailed === 1 ? ' could' : 's could'} not be removed from your library; retrying won’t recreate ${rollbackFailed === 1 ? 'it' : 'them'}.`
+        }
+      }
       setSubmitError(`${detail}${note}`)
     } finally {
       setSubmitting(false)
@@ -370,7 +443,10 @@ export default function ExerciseScanPanel({
               const outcome = outcomeById.get(row.id)
               const reason = outcome?.reason ?? null
               const isAdded = outcome?.outcome === 'add'
-              const checkDisabled = busy || reason === 'already-planned' || reason === 'duplicate' || reason === 'empty-name'
+              const needsDecision = scanRowNeedsDecision(row)
+              const awaitingDecision = row.matchId === null && !row.createNew
+              const checkDisabled = busy || awaitingDecision || reason === 'already-planned' ||
+                reason === 'duplicate' || reason === 'empty-name'
               const suggestions = row.matchId === null
                 ? matchScannedExercise(row.name, exercises).suggestions.slice(0, 3)
                 : []
@@ -408,10 +484,11 @@ export default function ExerciseScanPanel({
                           <span>Library match</span>
                           <select
                             id={`${row.id}-match`}
-                            value={row.matchId === null ? 'new' : String(row.matchId)}
+                            value={row.matchId !== null ? String(row.matchId) : row.createNew ? 'new' : 'undecided'}
                             onChange={(event) => handleMatchChange(row, event.target.value)}
                             disabled={busy}
                           >
+                            <option value="undecided" disabled>Choose match or create…</option>
                             <option value="new">
                               {row.name.trim() ? `Create new: ${row.name.trim()}` : 'Create new exercise'}
                             </option>
@@ -423,8 +500,25 @@ export default function ExerciseScanPanel({
                       </div>
 
                       <div className="es-row-badges">
-                        <span className={cx('es-badge', row.matchId !== null ? 'es-badge--match' : 'es-badge--new')}>
-                          {row.matchId !== null ? 'Matched' : 'New exercise'}
+                        <span
+                          className={cx(
+                            'es-badge',
+                            needsDecision
+                              ? 'es-badge--warn'
+                              : row.matchId !== null
+                                ? 'es-badge--match'
+                                : row.createNew
+                                  ? 'es-badge--new'
+                                  : 'es-badge--muted',
+                          )}
+                        >
+                          {needsDecision
+                            ? 'Needs a decision'
+                            : row.matchId !== null
+                              ? 'Matched'
+                              : row.createNew
+                                ? 'New exercise'
+                                : 'Not selected'}
                         </span>
                         {reason === 'already-planned' && (
                           <span className="es-badge es-badge--warn">Already on this day</span>
@@ -435,14 +529,20 @@ export default function ExerciseScanPanel({
                         {reason === 'empty-name' && (
                           <span className="es-badge es-badge--warn">Needs a name</span>
                         )}
-                        {reason === 'excluded' && (
+                        {reason === 'excluded' && !awaitingDecision && (
                           <span className="es-badge es-badge--muted">Not added</span>
                         )}
                       </div>
 
-                      {row.matchId === null && suggestions.length > 0 && (
-                        <div className="es-suggestions">
-                          <span className="es-sublabel">Did you mean</span>
+                      {row.matchId === null && (suggestions.length > 0 || awaitingDecision) && (
+                        <div className="es-decision">
+                          <span className="es-sublabel">
+                            {needsDecision
+                              ? 'Did you mean one of these, or is it a new exercise?'
+                              : suggestions.length > 0
+                                ? 'Library suggestions'
+                                : 'Not in the library yet'}
+                          </span>
                           <div className="es-chip-row">
                             {suggestions.map(exercise => (
                               <button
@@ -452,14 +552,29 @@ export default function ExerciseScanPanel({
                                 onClick={() => handleMatchChange(row, String(exercise.id))}
                                 disabled={busy}
                               >
-                                {exercise.name}
+                                Use {exercise.name}
                               </button>
                             ))}
+                            {awaitingDecision && (
+                              <button
+                                type="button"
+                                className="es-chip es-chip--create"
+                                onClick={() => handleMatchChange(row, 'new')}
+                                disabled={busy}
+                              >
+                                + Create new exercise
+                              </button>
+                            )}
                           </div>
+                          {needsDecision && (
+                            <p className="es-note es-note--small">
+                              This row won’t be added until you pick a match or confirm a new exercise.
+                            </p>
+                          )}
                         </div>
                       )}
 
-                      {row.matchId === null ? (
+                      {row.matchId === null && row.createNew ? (
                         <div className="es-new-fields">
                           <div className="es-new-grid">
                             <label className="es-field" htmlFor={`${row.id}-sets`}>
@@ -519,7 +634,7 @@ export default function ExerciseScanPanel({
                             </label>
                           </div>
                           <p className="es-note es-note--small">
-                            Will be created in your exercise library with these defaults.
+                            Will be created in the shared exercise library with these defaults.
                           </p>
                         </div>
                       ) : matched ? (
@@ -550,10 +665,65 @@ export default function ExerciseScanPanel({
                 ? ` · ${resolved.newExercises.length} new`
                 : ''}
             </span>
-            {resolved.alreadyPlannedCount > 0 && (
-              <span>{resolved.alreadyPlannedCount} already on this day</span>
-            )}
+            <span>
+              {resolved.needsDecisionCount > 0 && (
+                <span className="es-summary-warn">
+                  {resolved.needsDecisionCount} need{resolved.needsDecisionCount === 1 ? 's' : ''} a decision
+                </span>
+              )}
+              {resolved.needsDecisionCount > 0 && resolved.alreadyPlannedCount > 0 ? ' · ' : null}
+              {resolved.alreadyPlannedCount > 0 && (
+                <span>{resolved.alreadyPlannedCount} already on this day</span>
+              )}
+            </span>
           </div>
+
+          {confirmingCreate && pendingNewCount(resolved) > 0 && (
+            <div
+              ref={confirmRef}
+              className="es-confirm"
+              role="alertdialog"
+              aria-labelledby={`${baseId}-confirm-title`}
+              aria-describedby={`${baseId}-confirm-desc`}
+              tabIndex={-1}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setConfirmingCreate(false)
+                }
+              }}
+            >
+              <h4 id={`${baseId}-confirm-title`} className="es-confirm-title">
+                Create {pendingNewCount(resolved)} new exercise{pendingNewCount(resolved) === 1 ? '' : 's'} in the shared library?
+              </h4>
+              <p id={`${baseId}-confirm-desc`} className="es-confirm-text">
+                New exercises are visible to everyone using trakio. Check the names are real exercises
+                and not OCR misreads before creating them.
+              </p>
+              <div className="es-actions">
+                <button
+                  type="button"
+                  className="es-btn es-btn--primary"
+                  onClick={() => void submit(true)}
+                  disabled={busy}
+                  data-testid="exercise-scan-confirm-create"
+                >
+                  {submitting
+                    ? 'Creating…'
+                    : `Yes, create ${pendingNewCount(resolved)} & add ${resolved.readyCount}`}
+                </button>
+                <button
+                  type="button"
+                  className="es-btn es-btn--ghost"
+                  onClick={() => setConfirmingCreate(false)}
+                  disabled={locked}
+                >
+                  Back to review
+                </button>
+              </div>
+            </div>
+          )}
 
           {submitError && <p className="es-error" role="alert">⚠ {submitError}</p>}
 
@@ -562,7 +732,7 @@ export default function ExerciseScanPanel({
               type="button"
               className="es-btn es-btn--primary"
               onClick={() => void submit()}
-              disabled={busy || resolved.readyCount === 0}
+              disabled={busy || resolved.readyCount === 0 || confirmingCreate}
               data-testid="exercise-scan-add"
             >
               {submitting
@@ -570,7 +740,7 @@ export default function ExerciseScanPanel({
                 : resolved.readyCount === 0
                   ? 'Add exercises'
                   : resolved.newExercises.length > 0
-                    ? `Create ${resolved.newExercises.length} new & add ${resolved.readyCount}`
+                    ? `Review & add ${resolved.readyCount}`
                     : `Add ${resolved.readyCount} exercise${resolved.readyCount === 1 ? '' : 's'}`}
             </button>
             <button

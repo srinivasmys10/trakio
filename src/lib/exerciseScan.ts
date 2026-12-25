@@ -9,8 +9,37 @@ export const DEFAULT_SCAN_SETS = 3
 export const DEFAULT_SCAN_REPS = '10'
 export const MIN_SCAN_SETS = 1
 export const MAX_SCAN_SETS = 20
+export const SUGGESTION_DECISION_THRESHOLD = 0.55
 const MAX_NAME_LENGTH = 120
 const MAX_REPS_LENGTH = 50
+const MAX_EXERCISE_NAME_WORDS = 8
+
+const NON_EXERCISE_HEADINGS = new Set([
+  'workout', 'workout list', 'workout plan', 'workout routine', 'workout schedule', 'workout log',
+  'exercise list', 'exercise plan', 'exercise', 'exercises', 'training', 'training plan', 'training log',
+  'gym', 'routine', 'session', 'program', 'plan', 'schedule', 'list', 'notes', 'note', 'date',
+  'upper body', 'lower body', 'full body', 'push', 'pull', 'legs', 'arms', 'chest', 'back',
+  'shoulders', 'core', 'rest', 'today', "today's workout", 'my workout',
+  'warm up', 'warmup', 'warm-up', 'cool down', 'cool-down', 'cooldown', 'summary', 'total',
+  'duration', 'time', 'comments', 'comment',
+])
+const DAY_WORD = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)'
+const DAY_HEADING = new RegExp(`^${DAY_WORD}(?:\\s+(?:workout|plan|routine|session))?$`, 'i')
+const DAY_PLAN_HEADING = /^(?:[a-z][a-z /&'-]{0,24}\s+)?day(?:\s*\d+)?$/i
+const WEEK_HEADING = /^week\s*\d+(?:\s+(?:workout|plan|routine|schedule))?$/i
+const PROSE_SENTENCE = /[.!?]\s+\p{L}/u
+
+function nonExerciseReason(name: string, strippedLine: string, hasSetsOrReps: boolean): string | null {
+  const normalized = name.toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim()
+  if (!hasSetsOrReps && strippedLine.trim().endsWith(':')) return 'looks like a heading'
+  if (NON_EXERCISE_HEADINGS.has(normalized)) return 'looks like a heading'
+  if (DAY_HEADING.test(normalized) || DAY_PLAN_HEADING.test(normalized) || WEEK_HEADING.test(normalized)) {
+    return 'looks like a heading'
+  }
+  if (normalized.split(' ').length > MAX_EXERCISE_NAME_WORDS) return 'too long to be an exercise name'
+  if (PROSE_SENTENCE.test(name)) return 'looks like a note, not an exercise'
+  return null
+}
 
 export interface ParsedExerciseCandidate {
   /** Cleaned exercise name, e.g. "Bench Press". */
@@ -125,11 +154,17 @@ function parseLine(sourceLine: string): ParsedExerciseCandidate | string | null 
   }
 
   const name = cleanExerciseName(remainder)
-  if (name.length < 2 || !/\p{L}/u.test(name)) {
+  const letterCount = name.replace(/[^\p{L}]/gu, '').length
+  if (name.length < 2 || letterCount < 2) {
     if (sets !== null || reps !== null) {
       return `Skipped “${sourceLine}” — no exercise name found.`
     }
     return null
+  }
+
+  const rejected = nonExerciseReason(name, stripped, sets !== null || reps !== null)
+  if (rejected) {
+    return `Skipped “${sourceLine}” — ${rejected}.`
   }
 
   let finalName = name
@@ -236,6 +271,9 @@ export interface ExerciseMatchResult {
   /** Only a high-confidence, normalized exact match is auto-selected. */
   match: ExerciseLibraryItem | null
   suggestions: ExerciseLibraryItem[]
+  /** Best fuzzy suggestion when there is no exact match. */
+  topSuggestion: ExerciseLibraryItem | null
+  topSuggestionScore: number
   confidence: number
 }
 
@@ -244,7 +282,9 @@ export function matchScannedExercise(
   library: readonly ExerciseLibraryItem[],
 ): ExerciseMatchResult {
   const normalized = normalizeExerciseName(name)
-  if (!normalized) return { match: null, suggestions: [], confidence: 0 }
+  if (!normalized) {
+    return { match: null, suggestions: [], topSuggestion: null, topSuggestionScore: 0, confidence: 0 }
+  }
 
   const scored = library
     .map(exercise => ({ exercise, normalized: normalizeExerciseName(exercise.name) }))
@@ -252,15 +292,21 @@ export function matchScannedExercise(
 
   const exact = scored.find(entry => entry.normalized === normalized)?.exercise ?? null
   const matchId = exact?.id ?? null
-  const suggestions = scored
+  const scoredSuggestions = scored
     .filter(entry => entry.exercise.id !== matchId)
     .map(entry => ({ exercise: entry.exercise, score: exerciseNameSimilarity(normalized, entry.normalized) }))
     .filter(entry => entry.score >= 0.35)
     .sort((a, b) => b.score - a.score || a.exercise.name.localeCompare(b.exercise.name))
-    .slice(0, 5)
-    .map(entry => entry.exercise)
+  const suggestions = scoredSuggestions.slice(0, 5).map(entry => entry.exercise)
+  const top = exact ? null : scoredSuggestions[0] ?? null
 
-  return { match: exact, suggestions, confidence: exact ? 1 : 0 }
+  return {
+    match: exact,
+    suggestions,
+    topSuggestion: top?.exercise ?? null,
+    topSuggestionScore: top?.score ?? 0,
+    confidence: exact ? 1 : 0,
+  }
 }
 
 // ─── Review rows and submission planning ─────────────────────────────────────
@@ -291,11 +337,47 @@ export interface ScanRow {
   sets: number
   reps: string
   include: boolean
-  /** Library exercise id to add, or null to create a new library exercise. */
+  /** Library exercise id to add, or null when unmatched. */
   matchId: number | null
+  /** Best fuzzy suggestion that needs an explicit match-or-create decision. */
+  suggestedMatchId: number | null
+  /** User explicitly chose to create this unmatched row as a new exercise. */
+  createNew: boolean
   exerciseType: ExerciseType
   impactAreasText: string
   warnings: string[]
+}
+
+export type ScanRowMatchState = Pick<ScanRow, 'matchId' | 'suggestedMatchId' | 'include' | 'createNew'>
+
+/**
+ * Exact matches are pre-selected. Unmatched rows start unchecked, and a strong
+ * fuzzy suggestion marks the row as needing a decision instead of defaulting to
+ * creating a duplicate library exercise.
+ */
+export function resolveScanRowMatch(
+  name: string,
+  library: readonly ExerciseLibraryItem[],
+): ScanRowMatchState {
+  const result = matchScannedExercise(name, library)
+  if (result.match) {
+    return { matchId: result.match.id, suggestedMatchId: null, include: true, createNew: false }
+  }
+  const suggested = result.topSuggestion && result.topSuggestionScore >= SUGGESTION_DECISION_THRESHOLD
+    ? result.topSuggestion
+    : null
+  return {
+    matchId: null,
+    suggestedMatchId: suggested?.id ?? null,
+    include: false,
+    createNew: false,
+  }
+}
+
+export function scanRowNeedsDecision(
+  row: Pick<ScanRow, 'matchId' | 'suggestedMatchId' | 'createNew'>,
+): boolean {
+  return row.matchId === null && !row.createNew && row.suggestedMatchId !== null
 }
 
 /** Turns parsed candidates into editable review rows with defaults filled in. */
@@ -304,25 +386,21 @@ export function createScanRows(
   library: readonly ExerciseLibraryItem[],
   idPrefix = 'scan-row',
 ): ScanRow[] {
-  return items.map((item, index) => {
-    const match = matchScannedExercise(item.name, library).match
-    return {
-      id: `${idPrefix}-${index}`,
-      sourceLine: item.sourceLine,
-      name: item.name,
-      sets: clampScanSets(item.sets ?? DEFAULT_SCAN_SETS),
-      reps: item.reps?.trim() || DEFAULT_SCAN_REPS,
-      include: true,
-      matchId: match?.id ?? null,
-      exerciseType: 'other',
-      impactAreasText: '',
-      warnings: [...item.warnings],
-    }
-  })
+  return items.map((item, index) => ({
+    id: `${idPrefix}-${index}`,
+    sourceLine: item.sourceLine,
+    name: item.name,
+    sets: clampScanSets(item.sets ?? DEFAULT_SCAN_SETS),
+    reps: item.reps?.trim() || DEFAULT_SCAN_REPS,
+    ...resolveScanRowMatch(item.name, library),
+    exerciseType: 'other',
+    impactAreasText: '',
+    warnings: [...item.warnings],
+  }))
 }
 
 export type ScanRowKind = 'match' | 'new'
-export type ScanSkipReason = 'excluded' | 'empty-name' | 'already-planned' | 'duplicate'
+export type ScanSkipReason = 'excluded' | 'empty-name' | 'needs-decision' | 'already-planned' | 'duplicate'
 
 export interface ResolvedScanRow {
   id: string
@@ -348,6 +426,7 @@ export interface ResolvedScanSelection {
   /** Per-row decisions, one per input row in the same order. */
   rows: ResolvedScanRow[]
   readyCount: number
+  needsDecisionCount: number
   alreadyPlannedCount: number
 }
 
@@ -365,18 +444,24 @@ export function resolveScanSelection(
   const matchedIds: number[] = []
   const newExercises: NewScanExercise[] = []
   const resolvedRows: ResolvedScanRow[] = []
+  let needsDecisionCount = 0
   let alreadyPlannedCount = 0
 
   for (const row of rows) {
     const kind: ScanRowKind = row.matchId !== null ? 'match' : 'new'
     const name = row.name.trim()
 
-    if (!row.include) {
-      resolvedRows.push({ id: row.id, outcome: 'skip', reason: 'excluded', kind })
+    if (scanRowNeedsDecision(row)) {
+      needsDecisionCount += 1
+      resolvedRows.push({ id: row.id, outcome: 'skip', reason: 'needs-decision', kind })
       continue
     }
 
     if (row.matchId !== null) {
+      if (!row.include) {
+        resolvedRows.push({ id: row.id, outcome: 'skip', reason: 'excluded', kind })
+        continue
+      }
       if (existing.has(row.matchId)) {
         alreadyPlannedCount += 1
         resolvedRows.push({ id: row.id, outcome: 'skip', reason: 'already-planned', kind })
@@ -395,6 +480,10 @@ export function resolveScanSelection(
     const normalized = normalizeExerciseName(name)
     if (!normalized) {
       resolvedRows.push({ id: row.id, outcome: 'skip', reason: 'empty-name', kind })
+      continue
+    }
+    if (!row.include || !row.createNew) {
+      resolvedRows.push({ id: row.id, outcome: 'skip', reason: 'excluded', kind })
       continue
     }
     if (seenNewNames.has(normalized)) {
@@ -418,6 +507,7 @@ export function resolveScanSelection(
     newExercises,
     rows: resolvedRows,
     readyCount: matchedIds.length + newExercises.length,
+    needsDecisionCount,
     alreadyPlannedCount,
   }
 }

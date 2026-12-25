@@ -403,6 +403,7 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
           saving={saving || library.saving}
           onCreateExercise={library.add}
           onAdd={exerciseIds => plan.addMany(date, exerciseIds)}
+          onRollbackCreatedExercise={library.remove}
           onCancel={onClose}
           onBusyChange={setScanBusy}
           onDone={({ added, created }) => {

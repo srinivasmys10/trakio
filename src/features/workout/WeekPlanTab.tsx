@@ -25,6 +25,7 @@ interface WeekPlanTabProps {
   onAddSlot:          (params: { weekStart: string; weekday: string; exerciseId: number; sets?: number | null; reps?: string | null; notes?: string }) => Promise<boolean>
   onAddSlots:         (days: Array<{ weekday: Weekday; exerciseIds: number[] }>) => Promise<WorkoutSlot[]>
   onCreateExercise:   (item: NewExerciseLibraryItem) => Promise<ExerciseLibraryItem>
+  onRollbackCreatedExercise: (id: number) => Promise<void>
   onToggleCompleted:  (id: number, completed: boolean, weekday: Weekday, weekStart: string) => Promise<void>
   onMarkDayDone:      (weekStart: string, weekday: Weekday, completed: boolean) => Promise<void>
   onRemoveSlot:       (id: number) => Promise<void>
@@ -35,7 +36,7 @@ interface WeekPlanTabProps {
 
 function WeekPlanTab({
   weekStart, onWeekStartChange, today, slots, dayCompletions, exercises,
-  loading, error, saving, onRetry, onAddSlot, onAddSlots, onCreateExercise, onToggleCompleted,
+  loading, error, saving, onRetry, onAddSlot, onAddSlots, onCreateExercise, onRollbackCreatedExercise, onToggleCompleted,
   onMarkDayDone, onRemoveSlot, onCopySlots, onClearDay, onOpenExercise,
 }: WeekPlanTabProps) {
   const [showPicker, setShowPicker] = useState(false)
@@ -311,6 +312,7 @@ function WeekPlanTab({
                 onAdd={handlers.onAdd}
                 onBuildDay={handlers.onBuildDay}
                 onCreateExercise={onCreateExercise}
+                onRollbackCreatedExercise={onRollbackCreatedExercise}
                 onRemove={onRemoveSlot}
                 onInspectExercise={handlers.onInspectExercise}
                 onToggle={handlers.onToggle}

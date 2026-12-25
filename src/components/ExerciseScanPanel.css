@@ -192,7 +192,8 @@ html[data-mode] .exercise-scan .es-note--small {
 .exercise-scan .es-field textarea:focus-visible,
 .exercise-scan .es-chip:focus-visible,
 .exercise-scan .es-btn:focus-visible,
-.exercise-scan .es-row-check input:focus-visible {
+.exercise-scan .es-row-check input:focus-visible,
+.exercise-scan .es-confirm:focus-visible {
   outline: 2px solid var(--es-accent);
   outline-offset: 2px;
 }
@@ -403,10 +404,22 @@ html[data-mode] .exercise-scan .es-badge {
   color: var(--es-muted);
 }
 
-.exercise-scan .es-suggestions {
+.exercise-scan .es-decision {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  padding: 8px 10px;
+  border: var(--es-border-width) dashed var(--es-line);
+  border-radius: var(--es-input-radius);
+}
+
+.exercise-scan .es-chip--create {
+  border-color: var(--es-accent);
+  color: var(--es-accent);
+}
+
+.exercise-scan .es-chip--create:hover {
+  background: color-mix(in srgb, var(--es-accent) 12%, transparent);
 }
 
 .exercise-scan .es-sublabel {
@@ -500,6 +513,36 @@ html[data-mode] .exercise-scan .es-badge {
 
 .exercise-scan .es-summary b {
   color: var(--es-ink);
+}
+
+.exercise-scan .es-summary-warn {
+  color: var(--es-warn);
+  font-weight: 700;
+}
+
+.exercise-scan .es-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: var(--es-border-width) solid var(--es-warn);
+  border-radius: var(--es-input-radius);
+  background: color-mix(in srgb, var(--es-warn) 10%, transparent);
+}
+
+.exercise-scan .es-confirm-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--es-ink);
+}
+
+.exercise-scan .es-confirm-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--es-muted);
 }
 
 @media (max-width: 520px) {

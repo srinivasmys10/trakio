@@ -37,6 +37,8 @@ interface DayWorkoutProps {
   onBuildDay:        (exerciseIds: number[]) => Promise<number>
   /** Creates a new library exercise while confirming a scanned list. */
   onCreateExercise:  (item: NewExerciseLibraryItem) => Promise<ExerciseLibraryItem>
+  /** Removes a newly created exercise if adding a scanned batch fails. */
+  onRollbackCreatedExercise: (exerciseId: number) => Promise<void>
   /** Exercise id → date last done, for exercises done in the last week. */
   recentlyDone:      ReadonlyMap<number, string>
   onRemove:          (id: number) => Promise<void>
@@ -49,7 +51,7 @@ interface DayWorkoutProps {
 
 function DayWorkout({
   day, slots, exercises, saving, weekStart, dayDone, isToday, expanded, today, recentlyDone,
-  onToggleExpand, onAdd, onBuildDay, onCreateExercise, onRemove, onToggle, onDayToggle, onCopy,
+  onToggleExpand, onAdd, onBuildDay, onCreateExercise, onRollbackCreatedExercise, onRemove, onToggle, onDayToggle, onCopy,
   onClearDay, onInspectExercise,
 }: DayWorkoutProps) {
   const [showPicker, setShowPicker] = useState(false)
@@ -430,6 +432,7 @@ function DayWorkout({
                   saving={saving}
                   onCreateExercise={onCreateExercise}
                   onAdd={onBuildDay}
+                  onRollbackCreatedExercise={onRollbackCreatedExercise}
                   onCancel={closeBuilder}
                   onDone={handleScanDone}
                 />
@@ -582,6 +585,7 @@ function dayWorkoutPropsEqual(prev: DayWorkoutProps, next: DayWorkoutProps): boo
     prev.today.weekStart !== next.today.weekStart || prev.today.weekday !== next.today.weekday ||
     prev.onToggleExpand !== next.onToggleExpand || prev.onAdd !== next.onAdd ||
     prev.onBuildDay !== next.onBuildDay || prev.onCreateExercise !== next.onCreateExercise ||
+    prev.onRollbackCreatedExercise !== next.onRollbackCreatedExercise ||
     prev.recentlyDone !== next.recentlyDone ||
     prev.onRemove !== next.onRemove || prev.onToggle !== next.onToggle ||
     prev.onDayToggle !== next.onDayToggle || prev.onCopy !== next.onCopy ||

@@ -273,8 +273,12 @@ Tabs:
    served in dev and emitted on build by the `trakio-ocr-assets` plugin in
    `vite.config.ts`. `lib/exerciseScan.ts` parses one-exercise-per-line text
    (bullets, numbering, sets/reps formats) and matches names against the
-   library; unmatched rows can be edited or turned into new library exercises
-   before all selected ids are added in one batch.
+   library; headings, notes and prose from noisy OCR are filtered. Unmatched
+   rows start unselected, strong fuzzy matches are flagged as needing an
+   explicit match-or-create decision, and creating new shared-library exercises
+   requires one confirmation before all selected ids are added in one batch.
+   If the batch add fails, newly created exercises are rolled back through the
+   panel’s `onRollbackCreatedExercise` callback (best effort).
 3. **Library** — `features/library/LibraryPanel.tsx` provides search by name or
    impact area, exercise-type filters, area-grouped results, and add/edit/delete
    actions. Edit and delete controls appear only for exercises created by the

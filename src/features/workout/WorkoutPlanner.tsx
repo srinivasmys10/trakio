@@ -333,6 +333,7 @@ export default function WorkoutPlanner() {
                   onAddSlot={addSlot}
                   onAddSlots={addSlots}
                   onCreateExercise={add}
+                  onRollbackCreatedExercise={remove}
                   onToggleCompleted={toggleCompleted}
                   onMarkDayDone={markDayDone}
                   onRemoveSlot={removeSlotWithUndo}

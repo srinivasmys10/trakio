@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
-  DEFAULT_SCAN_REPS, DEFAULT_SCAN_SETS,
+  DEFAULT_SCAN_REPS, DEFAULT_SCAN_SETS, SUGGESTION_DECISION_THRESHOLD,
   clampScanSets, createScanRows, matchScannedExercise, normalizeExerciseName,
-  parseExerciseListText, parseImpactAreaList, resolveScanSelection,
+  parseExerciseListText, parseImpactAreaList, resolveScanRowMatch, resolveScanSelection,
+  scanRowNeedsDecision,
 } from './exerciseScan'
 import type { ExerciseLibraryItem, ExerciseType } from '../types'
 
@@ -68,6 +69,25 @@ describe('parseExerciseListText', () => {
   it('returns no items and no throw for empty input', () => {
     expect(parseExerciseListText('   \n\n')).toEqual({ items: [], warnings: [] })
   })
+
+  it('filters headings, notes, prose and overlong lines from OCR noise', () => {
+    const parsed = parseExerciseListText([
+      'Upper Body:',
+      'Monday workout',
+      'Week 2 plan',
+      'Warmup 5 min',
+      'Notes:',
+      'Remember to drink water and stretch after every session.',
+      'This is a very long line that could not possibly be a real exercise name at all',
+      'Bench Press 3x10',
+    ].join('\n'))
+
+    expect(parsed.items.map(item => item.name)).toEqual(['Bench Press'])
+    expect(parsed.warnings.length).toBeGreaterThanOrEqual(6)
+    expect(parsed.warnings.some(warning => /heading/i.test(warning))).toBe(true)
+    expect(parsed.warnings.some(warning => /note/i.test(warning))).toBe(true)
+    expect(parsed.warnings.some(warning => /too long/i.test(warning))).toBe(true)
+  })
 })
 
 describe('matching library exercises', () => {
@@ -105,11 +125,63 @@ describe('matching library exercises', () => {
       matchId: rows[0].matchId, exerciseType: 'other',
     })
     expect(rows[0].matchId).not.toBeNull()
-    expect(rows[1]).toMatchObject({ name: 'Cable Fly', matchId: null })
+    expect(rows[1]).toMatchObject({
+      name: 'Cable Fly', matchId: null, include: false, createNew: false, suggestedMatchId: null,
+    })
 
     const plain = createScanRows([{ name: 'New Move', sets: null, reps: null, sourceLine: 'New Move', warnings: [] }], library)
     expect(plain[0].sets).toBe(DEFAULT_SCAN_SETS)
     expect(plain[0].reps).toBe(DEFAULT_SCAN_REPS)
+    expect(plain[0]).toMatchObject({ include: false, createNew: false, suggestedMatchId: null })
+  })
+
+  it('flags a strong fuzzy suggestion as needing a decision instead of auto-selecting it', () => {
+    const library = [ex('Bench Press'), ex('Incline Dumbbell Press')]
+    const typo = 'Bench Pres'
+    const result = matchScannedExercise(typo, library)
+    expect(result.match).toBeNull()
+    expect(result.topSuggestion?.name).toBe('Bench Press')
+    expect(result.topSuggestionScore).toBeGreaterThanOrEqual(SUGGESTION_DECISION_THRESHOLD)
+
+    const state = resolveScanRowMatch(typo, library)
+    expect(state).toEqual({
+      matchId: null,
+      suggestedMatchId: library[0].id,
+      include: false,
+      createNew: false,
+    })
+
+    const rows = createScanRows(parseExerciseListText(typo).items, library)
+    expect(scanRowNeedsDecision(rows[0])).toBe(true)
+
+    const unresolved = resolveScanSelection(rows, [])
+    expect(unresolved.readyCount).toBe(0)
+    expect(unresolved.needsDecisionCount).toBe(1)
+    expect(unresolved.rows[0].reason).toBe('needs-decision')
+
+    rows[0].createNew = true
+    rows[0].include = true
+    const confirmed = resolveScanSelection(rows, [])
+    expect(confirmed.readyCount).toBe(1)
+    expect(confirmed.newExercises.map(item => item.name)).toEqual(['Bench Pres'])
+    expect(confirmed.needsDecisionCount).toBe(0)
+  })
+
+  it('leaves unmatched rows unselected until the user explicitly creates them', () => {
+    const library = [ex('Bench Press')]
+    const rows = createScanRows(parseExerciseListText('Bench Press\nCable Fly').items, library)
+    expect(rows[1]).toMatchObject({ include: false, createNew: false })
+
+    const initial = resolveScanSelection(rows, [])
+    expect(initial.readyCount).toBe(1)
+    expect(initial.newExercises).toEqual([])
+    expect(initial.rows[1].reason).toBe('excluded')
+
+    rows[1].createNew = true
+    rows[1].include = true
+    const afterCreate = resolveScanSelection(rows, [])
+    expect(afterCreate.readyCount).toBe(2)
+    expect(afterCreate.newExercises.map(item => item.name)).toEqual(['Cable Fly'])
   })
 })
 
@@ -124,14 +196,15 @@ describe('resolving a reviewed selection', () => {
     // Bench Press and Squat map to ids; mark Bench Press already planned.
     const benchId = rows[0].matchId!
     rows[1].include = false
-    rows[2].matchId = null
-    rows[3].matchId = null
-    rows[4].matchId = null
+    for (const index of [2, 3, 4, 5]) {
+      rows[index].matchId = null
+      rows[index].createNew = true
+      rows[index].include = true
+    }
     rows[4].sets = 99
     rows[4].reps = '12'
     rows[4].exerciseType = 'core'
     rows[4].impactAreasText = 'core, abs, core'
-    rows[5].matchId = null
 
     const selection = resolveScanSelection(rows, [benchId])
 
@@ -154,7 +227,8 @@ describe('resolving a reviewed selection', () => {
     )
     rows.push({
       id: 'blank', sourceLine: '', name: '   ', sets: 3, reps: '10', include: true,
-      matchId: null, exerciseType: 'other', impactAreasText: '', warnings: [],
+      matchId: null, suggestedMatchId: null, createNew: false,
+      exerciseType: 'other', impactAreasText: '', warnings: [],
     })
 
     const selection = resolveScanSelection(rows, [])
