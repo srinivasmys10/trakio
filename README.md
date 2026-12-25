@@ -69,6 +69,15 @@ authentication and Postgres data.
   saved default mode per account.
 - Run logs everywhere: free runs and plan sessions with distance, duration,
   notes and average pace. Deleting a run offers Undo.
+- Record a run in the browser (`/record`, phones, screen on): GPS status,
+  live distance/time/pace/splits and route, pause and auto-pause, screen kept
+  awake, screen-off time shown as a gap (never guessed), recovery after a
+  reload or crash. Desktop browsers can view runs but not record.
+- Recorded run detail (`/runs/:id`): route (drawn offline, with a MapLibre map
+  when online), summary, kilometre splits, pace/elevation/heart-rate charts,
+  notes and effort, editable title/notes/effort, delete with Undo. Linked from
+  the run history in the standard app and every mode. Map style is set with
+  `VITE_MAP_STYLE_URL` (see `.env.example`).
 - Six-month activity heatmap with streaks, recent sessions and per-day
   tooltips.
 - Prebuilt running plans, started this week, next week or on a date you
@@ -468,7 +477,7 @@ off on a device.
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all fifteen migrations in order and confirm they succeed.
+- [ ] Apply all sixteen migrations in order and confirm they succeed.
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.
@@ -551,6 +560,11 @@ Run this once against the target Supabase project and deployment:
 - [docs/native.md](./docs/native.md) — Capacitor Android/iOS Phase 1 setup,
   native runtime behaviour, build requirements, verification evidence and
   device checklist.
+- [PLAN.md](./PLAN.md) — run recording roadmap: GPS recording on Android and
+  web, location accuracy contract, Health Connect sync, file export/import,
+  run snapshots, and milestones M0–M13 with a progress tracker.
+- [spikes/README.md](./spikes/README.md) — throwaway M0 spike kit (Android GPS
+  test app, web GPS and map-capture pages, trace analyzer) and test protocols.
 - [PERFORMANCE.md](./PERFORMANCE.md) — profiling method, the startup layout
   bottleneck that was found, before/after benchmarks, and why the 10× target
   was not reachable for this workload.

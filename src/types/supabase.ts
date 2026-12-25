@@ -33,6 +33,74 @@ export type Database = {
                   Relationships: [
                     
                   ]
+                },"run_activities": {
+                  Row: {
+                    "avg_cadence_spm": number | null,"avg_heart_rate_bpm": number | null,"calories_kcal": number | null,"client_updated_at": string,"created_at": string,"distance_m": number,"elapsed_s": number,"elevation_gain_m": number | null,"elevation_loss_m": number | null,"engine_version": number,"gps_quality": Json | null,"has_route": boolean,"id": string,"local_date": string,"max_heart_rate_bpm": number | null,"moving_s": number,"moving_time_estimated": boolean,"notes": string | null,"recording_platform": string | null,"route_bounds": Json | null,"rpe": number | null,"source": string,"source_uid": string | null,"started_at": string,"timezone": string,"title": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "avg_cadence_spm"?: number | null,"avg_heart_rate_bpm"?: number | null,"calories_kcal"?: number | null,"client_updated_at"?: string,"created_at"?: string,"distance_m": number,"elapsed_s": number,"elevation_gain_m"?: number | null,"elevation_loss_m"?: number | null,"engine_version"?: number,"gps_quality"?: Json | null,"has_route"?: boolean,"id": string,"local_date": string,"max_heart_rate_bpm"?: number | null,"moving_s": number,"moving_time_estimated"?: boolean,"notes"?: string | null,"recording_platform"?: string | null,"route_bounds"?: Json | null,"rpe"?: number | null,"source": string,"source_uid"?: string | null,"started_at": string,"timezone": string,"title"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "avg_cadence_spm"?: number | null,"avg_heart_rate_bpm"?: number | null,"calories_kcal"?: number | null,"client_updated_at"?: string,"created_at"?: string,"distance_m"?: number,"elapsed_s"?: number,"elevation_gain_m"?: number | null,"elevation_loss_m"?: number | null,"engine_version"?: number,"gps_quality"?: Json | null,"has_route"?: boolean,"id"?: string,"local_date"?: string,"max_heart_rate_bpm"?: number | null,"moving_s"?: number,"moving_time_estimated"?: boolean,"notes"?: string | null,"recording_platform"?: string | null,"route_bounds"?: Json | null,"rpe"?: number | null,"source"?: string,"source_uid"?: string | null,"started_at"?: string,"timezone"?: string,"title"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"run_activity_splits": {
+                  Row: {
+                    "activity_id": string,"avg_cadence_spm": number | null,"avg_heart_rate_bpm": number | null,"distance_m": number,"elapsed_ms": number,"elevation_delta_m": number | null,"end_ms": number,"is_partial": boolean,"moving_ms": number,"pace_s_per_km": number | null,"split_index": number,"start_ms": number,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "activity_id": string,"avg_cadence_spm"?: number | null,"avg_heart_rate_bpm"?: number | null,"distance_m": number,"elapsed_ms": number,"elevation_delta_m"?: number | null,"end_ms": number,"is_partial"?: boolean,"moving_ms": number,"pace_s_per_km"?: number | null,"split_index": number,"start_ms": number,"user_id"?: string
+                  }
+                  Update: {
+                    "activity_id"?: string,"avg_cadence_spm"?: number | null,"avg_heart_rate_bpm"?: number | null,"distance_m"?: number,"elapsed_ms"?: number,"elevation_delta_m"?: number | null,"end_ms"?: number,"is_partial"?: boolean,"moving_ms"?: number,"pace_s_per_km"?: number | null,"split_index"?: number,"start_ms"?: number,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "run_activity_splits_activity_id_fkey"
+      columns: ["activity_id"]
+isOneToOne: false
+      referencedRelation: "run_activities"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"run_activity_streams": {
+                  Row: {
+                    "activity_id": string,"byte_size": number,"created_at": string,"data": string,"encoding": string,"sample_count": number,"sha256": string | null,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "activity_id": string,"byte_size": number,"created_at"?: string,"data": string,"encoding": string,"sample_count": number,"sha256"?: string | null,"user_id"?: string
+                  }
+                  Update: {
+                    "activity_id"?: string,"byte_size"?: number,"created_at"?: string,"data"?: string,"encoding"?: string,"sample_count"?: number,"sha256"?: string | null,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "run_activity_streams_activity_id_fkey"
+      columns: ["activity_id"]
+isOneToOne: true
+      referencedRelation: "run_activities"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"run_activity_tombstones": {
+                  Row: {
+                    "activity_id": string,"deleted_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "activity_id": string,"deleted_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "activity_id"?: string,"deleted_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"hidden_exercises": {
                   Row: {
                     "created_at": string,"exercise_id": number,"user_id": string
@@ -205,6 +273,15 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
+            "delete_run_activity":
+{ Args: { "p_id": string }; Returns: undefined
+                           }
+            "save_run_activity":
+{ Args: { "p_activity": Json; "p_splits"?: Json; "p_stream"?: Json; "p_restore"?: boolean }; Returns: Json
+                           }
+            "update_run_activity_details":
+{ Args: { "p_id": string; "p_title": string; "p_notes": string; "p_rpe": number; "p_client_updated_at": string }; Returns: Json
+                           }
             "get_exercise_last_performed":
 { Args: Record<PropertyKey, never>; Returns: {
               "exercise_id": number,"last_performed": string

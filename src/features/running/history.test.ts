@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('../../lib/supabase', () => ({ supabase: {}, supabaseUrl: 'https://project.supabase.co' }))
 vi.mock('../../lib/auth', () => ({ getAuthUserId: vi.fn() }))
 import { getRunningPlan, datedPlan } from '../../data/runningPlans'
-import { logSummary, runHistory, totalKm } from './history'
+import { logSummary, runDetailPath, runHistory, totalKm } from './history'
 import type { FreeRun } from '../../lib/running'
 
 const plan = datedPlan(getRunningPlan('5k-8')!, '2026-12-21', '5k-8@2026-12-21')
@@ -40,5 +40,24 @@ describe('logSummary', () => {
     expect(logSummary({ distanceM: 5000, durationS: 1500, notes: null })).toBe('5 km · 25 min · 5:00/km')
     expect(logSummary({ distanceM: null, durationS: 1800, notes: null })).toBe('30 min')
     expect(logSummary({ distanceM: null, durationS: null, notes: 'x' })).toBe('')
+  })
+})
+
+describe('rich runs in history', () => {
+  it('links recorded runs to their detail page and uses their title', () => {
+    const rich = new Map([['r2', { title: 'Morning Run' }]])
+    const history = runHistory([freeRun('r1', '2026-12-20', 5000), freeRun('r2', '2026-12-26', 3000, 1200)], null, new Set(), new Map(), rich)
+    expect(history[0]).toMatchObject({ title: 'Morning Run', activityId: 'r2' })
+    expect(history[1].title).toBe('Run')
+    expect(history[1].activityId).toBeUndefined()
+    expect(runDetailPath(history[0])).toBe('/runs/r2')
+    expect(runDetailPath(history[1])).toBeNull()
+  })
+
+  it('stays unchanged for callers that do not pass rich runs', () => {
+    const history = runHistory([freeRun('r1', '2026-12-20', 5000)], null, new Set(), new Map())
+    expect(history[0]).toEqual({
+      key: 'f:r1', date: '2026-12-20', title: 'Run', distanceM: 5000, durationS: null, notes: null, freeRun: freeRun('r1', '2026-12-20', 5000),
+    })
   })
 })

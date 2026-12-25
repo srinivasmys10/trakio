@@ -1,0 +1,217 @@
+import { useMemo } from 'react'
+import type { RecorderSnapshot } from '../../../lib/running/recorder'
+import type { SavedRecording } from '../../../lib/offline/recordingStore'
+import RouteDiagram from '../detail/RouteDiagram'
+import { formatClock, formatDistanceKm, formatPacePerKm, routeGeometry } from '../detail/runDetailModel'
+import { gpsChip, recoveredWhen, wakeLockNote, type Problem } from './recordModel'
+
+// ─── Recorder screen (presentational) ────────────────────────────────────────
+
+export interface ReviewForm {
+  title: string
+  notes: string
+  rpe: string
+  defaultTitle: string
+  saving: boolean
+  error: string | null
+  canSave: boolean
+  onTitle: (v: string) => void
+  onNotes: (v: string) => void
+  onRpe: (v: string) => void
+  onSave: () => void
+}
+
+export interface RecordViewProps {
+  snapshot: RecorderSnapshot
+  problem: Problem | null
+  saved: SavedRecording | null | 'checking'
+  nowWall: number
+  review: ReviewForm
+  onBack: () => void
+  onStart: () => void
+  onAutoPause: (enabled: boolean) => void
+  onPause: () => void
+  onResume: () => void
+  onFinish: () => void
+  onDiscard: () => void
+  onRecover: (resume: boolean) => void
+  onDiscardSaved: () => void
+}
+
+function Stat({ label, value, big }: { label: string; value: string; big?: boolean }) {
+  return (
+    <div className={`rec-stat${big ? ' rec-stat--big' : ''}`}>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </div>
+  )
+}
+
+function LiveRoute({ snapshot }: { snapshot: RecorderSnapshot }) {
+  const geometry = useMemo(() => routeGeometry(snapshot.points, 600, 24, 600), [snapshot.points])
+  if (!geometry) return <div className="rd-card rec-route rec-route--empty">Your route appears here once GPS is moving.</div>
+  return (
+    <div className="rd-card rec-route">
+      <RouteDiagram geometry={geometry} label={`Route so far, ${geometry.paths.length} section${geometry.paths.length === 1 ? '' : 's'}.`} />
+    </div>
+  )
+}
+
+const RPE_OPTIONS = ['', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10']
+
+export default function RecordView(props: RecordViewProps) {
+  const { snapshot: s, problem, saved } = props
+  const chip = gpsChip(s.signal, s.accuracyM)
+  const live = s.live
+  const recording = s.phase === 'recording' || s.phase === 'paused'
+
+  let body: React.ReactNode
+  if (s.phase === 'finished' && s.result) {
+    const sum = s.result.processed.summary
+    const r = props.review
+    body = (
+      <section className="rd-card" aria-labelledby="rec-review-title">
+        <h2 id="rec-review-title" className="rd-h2">Save your run</h2>
+        <dl className="rec-stats">
+          <Stat big label="Distance" value={formatDistanceKm(sum.distanceM)} />
+          <Stat big label="Moving time" value={formatClock(sum.movingMs / 1000)} />
+          <Stat label="Average pace" value={formatPacePerKm(sum.avgPaceSPerKm)} />
+          <Stat label="Elapsed" value={formatClock(sum.elapsedMs / 1000)} />
+        </dl>
+        {!sum.hasRoute ? <p className="rd-note">No GPS route was recorded, so only the time is saved.</p> : null}
+        {r.canSave ? (
+          <form className="rd-form rec-form" onSubmit={(e) => { e.preventDefault(); r.onSave() }}>
+            <label className="rd-field">
+              <span>Title</span>
+              <input type="text" value={r.title} placeholder={r.defaultTitle} maxLength={80} onChange={e => r.onTitle(e.target.value)} autoComplete="off" />
+            </label>
+            <label className="rd-field">
+              <span>Notes</span>
+              <textarea value={r.notes} maxLength={500} rows={3} onChange={e => r.onNotes(e.target.value)} />
+            </label>
+            <label className="rd-field">
+              <span>Effort (RPE 1–10)</span>
+              <select value={r.rpe} onChange={e => r.onRpe(e.target.value)}>
+                {RPE_OPTIONS.map(v => <option key={v} value={v}>{v === '' ? 'Not set' : v}</option>)}
+              </select>
+            </label>
+            {r.error ? <p role="alert" className="rd-form__error">{r.error}</p> : null}
+            <div className="rec-controls">
+              <button type="button" className="rd-btn rd-btn--danger-ghost" onClick={props.onDiscard}>Discard</button>
+              <button type="submit" className="rd-btn rec-btn--primary" disabled={r.saving}>{r.saving ? 'Saving…' : 'Save run'}</button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <p className="rd-note">{sum.exceedsLimits ? 'Runs longer than 200 km or 24 hours can’t be saved.' : 'Nothing was recorded long enough to save.'}</p>
+            <div className="rec-controls">
+              <button type="button" className="rd-btn rd-btn--danger" onClick={props.onDiscard}>Discard</button>
+            </div>
+          </>
+        )}
+      </section>
+    )
+  } else if (recording && live) {
+    const split = live.currentSplit
+    body = (
+      <>
+        <p className={`rec-banner${s.wakeLock === 'held' ? '' : ' rec-banner--warn'}`}>{wakeLockNote(s.wakeLock)}</p>
+        {s.recovered ? <p className="rec-banner">Recovered after the page closed. The time it was closed isn’t counted.</p> : null}
+        <div className="rec-status">
+          <span className={`rec-chip rec-chip--${chip.tone}`}>{chip.text}</span>
+          {s.phase === 'paused' ? <span className="rec-chip rec-chip--paused">Paused</span> : null}
+          {s.phase === 'recording' && live.autoPaused ? <span className="rec-chip rec-chip--paused">Auto-paused</span> : null}
+        </div>
+        <section className="rd-card" aria-label="Live stats">
+          <dl className="rec-stats">
+            <Stat big label="Distance" value={formatDistanceKm(live.distanceM)} />
+            <Stat big label="Moving time" value={formatClock(live.movingMs / 1000)} />
+            <Stat label="Current pace" value={formatPacePerKm(live.currentPaceSPerKm)} />
+            <Stat label="Average pace" value={formatPacePerKm(live.avgPaceSPerKm)} />
+            <Stat label="Elapsed" value={formatClock(live.elapsedMs / 1000)} />
+            {split ? <Stat label={`Km ${split.index} pace`} value={formatPacePerKm(split.paceSPerKm)} /> : null}
+          </dl>
+        </section>
+        <div className="rec-controls rec-controls--main">
+          {s.phase === 'paused'
+            ? <button type="button" className="rd-btn rec-btn--primary rec-btn--big" onClick={props.onResume}>Resume</button>
+            : <button type="button" className="rd-btn rd-btn--ghost rec-btn--big" onClick={props.onPause}>Pause</button>}
+          <button type="button" className="rd-btn rec-btn--finish rec-btn--big" onClick={props.onFinish}>Finish</button>
+        </div>
+        <LiveRoute snapshot={s} />
+        {live.completedSplits.length > 0 ? (
+          <section className="rd-card" aria-labelledby="rec-splits-title">
+            <h2 id="rec-splits-title" className="rd-h2">Splits</h2>
+            <ol className="rec-splits">
+              {[...live.completedSplits].reverse().map(sp => (
+                <li key={sp.index}><span>Km {sp.index}</span><span>{formatPacePerKm(sp.paceSPerKm)}</span><span>{formatClock(sp.movingMs / 1000)}</span></li>
+              ))}
+            </ol>
+          </section>
+        ) : null}
+        <div className="rec-controls">
+          <button type="button" className="rd-btn rd-btn--danger-ghost" onClick={props.onDiscard}>Discard run</button>
+        </div>
+      </>
+    )
+  } else if (saved === 'checking') {
+    body = <p className="rd-note" role="status">Checking for an unfinished run…</p>
+  } else if (saved) {
+    body = (
+      <section className="rd-card" aria-labelledby="rec-recover-title">
+        <h2 id="rec-recover-title" className="rd-h2">Unfinished run</h2>
+        <p className="rd-note">A run you started {recoveredWhen(saved.meta.startedAtWall, props.nowWall)} wasn’t finished, probably because the page closed. Everything up to then is saved.</p>
+        <div className="rec-controls">
+          <button type="button" className="rd-btn rec-btn--primary" onClick={() => props.onRecover(true)}>Keep recording</button>
+          <button type="button" className="rd-btn rd-btn--ghost" onClick={() => props.onRecover(false)}>Finish and save</button>
+          <button type="button" className="rd-btn rd-btn--danger-ghost" onClick={props.onDiscardSaved}>Discard</button>
+        </div>
+      </section>
+    )
+  } else if (problem) {
+    body = (
+      <section className="rd-card" role="alert" aria-labelledby="rec-problem-title">
+        <h2 id="rec-problem-title" className="rd-h2">{problem.title}</h2>
+        <p className="rd-note">{problem.body}</p>
+      </section>
+    )
+  } else {
+    const ready = s.signal === 'ready'
+    body = (
+      <>
+        <div className="rec-status"><span className={`rec-chip rec-chip--${chip.tone}`} role="status">{chip.text}</span></div>
+        <section className="rd-card">
+          <h2 className="rd-h2">Before you start</h2>
+          <ul className="rec-tips">
+            <li>Keep Trakio open and the screen on. Browsers stop GPS when the screen locks or you switch apps; that time is shown as a gap, not guessed.</li>
+            <li>Start outdoors with a clear view of the sky, and wait for “GPS ready” for the most accurate distance.</li>
+            <li>For screen-locked runs, use the Trakio Android app.</li>
+          </ul>
+          <label className="rec-toggle">
+            <input type="checkbox" checked={s.autoPause} onChange={e => props.onAutoPause(e.target.checked)} />
+            <span>Auto-pause when I stop</span>
+          </label>
+        </section>
+        <div className="rec-controls rec-controls--main">
+          <button type="button" className="rd-btn rec-btn--primary rec-btn--big" onClick={props.onStart}>Start</button>
+        </div>
+        {!ready ? <p className="rd-note rec-center">You can start now; distance counts from the first good GPS fix.</p> : null}
+      </>
+    )
+  }
+
+  return (
+    <div className="rd-page rec-page">
+      <header className="rd-header">
+        <button type="button" className="rd-back" onClick={props.onBack} aria-label={recording ? 'Back (keeps recording)' : 'Back'}>
+          <span aria-hidden="true">←</span>
+        </button>
+        <div className="rd-header__text">
+          <h1 className="rd-title">{recording ? (s.phase === 'paused' ? 'Paused' : 'Recording') : s.phase === 'finished' ? 'Run finished' : 'Record a run'}</h1>
+        </div>
+      </header>
+      <p className="sr-only" aria-live="polite" aria-atomic="true">{s.announcement?.text ?? ''}</p>
+      <main id="main-content" tabIndex={-1} className="rd-main">{body}</main>
+    </div>
+  )
+}

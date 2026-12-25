@@ -313,20 +313,35 @@ export function buildSharedTemplate(
   }
 }
 
+const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
+
+function isoParts(iso: string): { date: Date; day: number; month: string } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  if (!match) return null
+  const date = new Date(`${iso}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return null
+  const month = SHORT_MONTHS[Number(match[2]) - 1]
+  if (!month) return null
+  return { date, day: Number(match[3]), month }
+}
+
 function startLabel(weekStart: string): string {
-  const date = new Date(`${weekStart}T00:00:00`)
-  if (Number.isNaN(date.getTime())) return weekStart
-  return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  const parts = isoParts(weekStart)
+  if (!parts) return weekStart
+  return `${parts.day} ${parts.month}`
+}
+
+function dayLabel(iso: string): string {
+  const parts = isoParts(iso)
+  if (!parts) return iso
+  return `${SHORT_DAYS[parts.date.getDay()]}, ${parts.day} ${parts.month}`
 }
 
 export function sharedTemplateText(template: SharedTemplate): string {
   const lines = [
     `${template.title} — relay week of ${startLabel(template.weekStart)}`,
-    ...template.days.map(day => {
-      const date = new Date(`${day.date}T00:00:00`)
-      const label = Number.isNaN(date.getTime()) ? day.date : date.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
-      return `${label}: ${day.label}${day.done ? ' [done]' : ''}`
-    }),
+    ...template.days.map(day => `${dayLabel(day.date)}: ${day.label}${day.done ? ' [done]' : ''}`),
     'Copied from my Trakio Relay board (local note — nothing was sent automatically).',
   ]
   return lines.join('\n')

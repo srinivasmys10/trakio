@@ -1,0 +1,3 @@
+// M0 spike app — standalone, NOT part of the Capacitor project in /android.
+rootProject.name = 'trakio-gps-spike'
+include ':app'

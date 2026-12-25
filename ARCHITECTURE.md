@@ -43,13 +43,15 @@ trakio/
 ├── vite.config.ts             # React + self-hosted OCR assets + generated sw.js
 ├── vitest.config.ts           # Vitest (node environment)
 ├── public/_redirects          # SPA fallback → /index.html
+├── PLAN.md                    # run recording roadmap + milestones (M0–M13)
+├── spikes/                    # throwaway M0 spike kit (not built, linted or shipped)
 ├── docs/
 │   ├── SSR_PLAN.md            # server-rendering plan
 │   └── decoupling.md          # backend boundary invariants + export/restore runbook
 ├── scripts/db/
 │   └── export-restore-dry-run.mjs  # PGlite export/restore verification
 ├── supabase/
-│   └── migrations/            # schema/RLS/triggers/RPC, 15 migrations in order
+│   └── migrations/            # schema/RLS/triggers/RPC, 16 migrations in order
 ├── src/
 │   ├── main.tsx               # StrictMode > BrowserRouter > App
 │   ├── App.tsx                # auth gate, shell, routes, feature registry
@@ -83,6 +85,7 @@ trakio/
 │   │   ├── exerciseLibrary.ts # exercise_library CRUD + offline drafts
 │   │   ├── workoutBuilder.ts  # focus-based day/week exercise selection
 │   │   ├── workoutPlan.ts     # workout slots, day completions, heatmap
+│   │   ├── running/           # GPS track engine (pure): accuracy rules, splits, auto-pause, stream codec
 │   │   └── offline/           # IndexedDB cache/queue/drafts, replay, sync, SW source
 │   ├── hooks/
 │   │   ├── useAuth.ts
@@ -181,6 +184,8 @@ bottom navigation update from the registry.
 | `/workout/*` | `WorkoutPlanner` | `?tab=overview\|plan\|library`, `?week=YYYY-MM-DD`, `?exercise=<id>` |
 | `/running/*` | `RunningPage` | `?tab=week\|overview\|runs\|plans`, `?week=<1…N>` |
 | `/marathon/*` | redirect | to `/running` |
+| `/record` | `RecordPage` (lazy) | none; records a run in the browser (screen on). The recorder itself lives in `features/running/record/recorderStore.ts`, so leaving the page keeps recording; `RecordingPill` leads back |
+| `/runs/:activityId` | `RunDetailPage` (lazy) | none; a focused page outside the standard shell and the mode routes, so a recorded run opened from any mode stays on it. Back returns to the previous page, or to `/running?tab=runs` when opened directly |
 | `*` | `WorkoutPlanner` | catch-all |
 
 Workout URL rules:
@@ -675,6 +680,15 @@ Apply in filename order:
     `exercise_library.audio_url`, deletes legacy `exercise-audio` storage
     objects, removes the bucket and drops its four storage policies.
 
+16. `20261227000000_run_activities.sql` — additive: rich run activities
+    (`run_activities`, `run_activity_splits`, `run_activity_streams`,
+    `run_activity_tombstones`) with owner-only RLS; the
+    `save_run_activity`, `update_run_activity_details` and
+    `delete_run_activity` RPCs; a trigger that keeps measured values
+    immutable; and `free_runs` triggers so the existing run form can only
+    edit a mirrored run's notes and deleting it deletes the activity. See
+    "Rich run activities" below.
+
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
 that lands with the cut-over client, which reads and writes `completed_at`
@@ -685,6 +699,28 @@ only. The generated row types live in `src/types/supabase.ts` (regenerate with
 The migrations are not applied automatically by the client; see the README
 rollout checklist. `npm run test:db` applies every migration to embedded
 Postgres (PGlite) and asserts schema, triggers and RLS.
+
+### Rich run activities — per-user (milestone M2, PLAN.md §3.2)
+
+A GPS-recorded or imported run is one `run_activities` row (client-generated
+UUID `id`) with its 1 km `run_activity_splits` and one compressed
+`run_activity_streams` row (route and sensor samples, format in
+`src/lib/running/streamCodec.ts`). Each is mirrored into `free_runs` with
+`ref = run_activities.id`, so history, stats, streaks and Arcade XP need no
+changes. Clients write only through the RPCs, which run as the caller (RLS
+applies):
+
+| RPC | Behaviour |
+|---|---|
+| `save_run_activity(p_activity, p_splits, p_stream, p_restore)` | Inserts activity + splits + stream + `free_runs` mirror in one transaction. Replaying the same save returns `exists` and only applies newer title/notes/RPE. Returns `deleted` for a tombstoned id unless `p_restore` (Undo). |
+| `update_run_activity_details(p_id, p_title, p_notes, p_rpe, p_client_updated_at)` | Last-write-wins by client edit time; mirrors notes to `free_runs`. Returns `updated`, `stale`, `missing` or `deleted`. |
+| `delete_run_activity(p_id)` | Deletes the activity (cascade) and its mirror, and records a tombstone so a delayed save cannot resurrect it. |
+
+Measured columns (times, distance, elevation, sensors, route, source,
+engine version) cannot change after insert (trigger). Splits and streams
+are insert/delete only. Imports are deduplicated by the partial unique index
+on `(user_id, source, source_uid)`. Distance/duration limits match
+`free_runs` (200 km, 24 h); notes ≤ 500 characters.
 
 ### `user_profiles` — per-user
 
@@ -1059,6 +1095,8 @@ npm test          # vitest run
 | `trakio:gauge:*` | Gauge | per-date check-in cache plus pending marker, mirrored to `user_mode_state` | removed |
 | `trakio:relay:*` | Relay | local-only crew board and shareable copy; never synced | removed |
 | IndexedDB `trakio-offline` | `lib/offline/*` | cached read snapshots, pending/failed mutations, temp-ID mappings, library drafts (keys prefixed by user id) | per-user records removed |
+| IndexedDB `trakio-offline` table `recordings` | `lib/offline/recordingStore.ts` | the in-progress recording (metadata + append-only fix chunks) for crash/reload recovery | removed (sign-out asks first while recording) |
+| IndexedDB `trakio-offline` tables `runActivities`, `runStreams`; `meta` keys `runDeleted:*` | `lib/offline/runActivityStore.ts` | rich run records (pending until synced), compressed streams (synced ones evicted LRU above ~200 MB), and deletes not yet synced | per-user records removed |
 | `trakio_offline_sync_lock_v1` | `lib/offline/sync.ts` | short-lived cross-tab sync lease (fallback when `navigator.locks` is unavailable) | expires automatically |
 | Cache Storage `trakio-shell-<hash>` | generated `sw.js` | precached app shell and hashed static assets | replaced on activation |
 | Cache Storage `trakio-ocr-v1` | generated `sw.js` | runtime-cached `/ocr/*` runtime assets | kept for offline OCR |

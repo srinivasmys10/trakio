@@ -110,6 +110,27 @@ export interface ModeStateDeletePayload {
   modeId: string
 }
 
+/** Upload a locally saved rich run. The activity and stream are read from local storage at replay time. */
+export interface RunActivitySavePayload {
+  activityId: string
+  /** Local id of the free_runs summary in the cache; mapped to the server id after sync. */
+  freeRunLocalId: number
+  /** Undo of a delete: clears the server tombstone. */
+  restore: boolean
+}
+
+export interface RunActivityUpdatePayload {
+  activityId: string
+  title: string
+  notes: string | null
+  rpe: number | null
+  clientUpdatedAt: string
+}
+
+export interface RunActivityDeletePayload {
+  activityId: string
+}
+
 export const MUTATION_TYPES = {
   slotAdd: 'slot.addMany',
   slotComplete: 'slot.complete',
@@ -129,4 +150,7 @@ export const MUTATION_TYPES = {
   hiddenSet: 'hidden.set',
   modeStateSave: 'modeState.save',
   modeStateDelete: 'modeState.delete',
+  runActivitySave: 'runActivity.save',
+  runActivityUpdate: 'runActivity.update',
+  runActivityDelete: 'runActivity.delete',
 } as const

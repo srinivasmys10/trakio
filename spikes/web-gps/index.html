@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0b0b" />
+  <title>Trakio spike S3 — web GPS</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0b0b0b; --fg: #f2f2f2; --muted: #9a9a9a; --ok: #3ddc84; --warn: #ffb020; --bad: #ff5a5a; --card: #171717; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    p { margin: 6px 0; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .banner { padding: 10px 12px; border-radius: 8px; margin: 10px 0; background: #2a2208; color: var(--warn); }
+    .banner.bad { background: #2a0e0e; color: var(--bad); }
+    .chip { display: inline-block; padding: 6px 12px; border-radius: 999px; font-weight: 600; background: var(--card); margin: 8px 0; }
+    .chip.ready { color: var(--ok); } .chip.weak { color: var(--warn); } .chip.search { color: var(--muted); } .chip.bad { color: var(--bad); }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+    .stat { background: var(--card); padding: 10px; border-radius: 8px; }
+    .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+    .stat span { color: var(--muted); font-size: 12px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+    button { font: inherit; padding: 12px 16px; border-radius: 8px; border: 1px solid #333; background: #222; color: var(--fg); min-height: 44px; }
+    button.primary { background: #0f5132; border-color: #1c7c4f; }
+    button:disabled { opacity: 0.45; }
+    input[type=text] { font: inherit; width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #333; background: #111; color: var(--fg); }
+    pre { background: #111; padding: 10px; border-radius: 8px; max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Trakio M0 spike S3 — web GPS</h1>
+  <p class="muted">Throwaway test page. Records raw browser geolocation to a trace file for <code>spikes/analyze/analyze-trace.mjs</code>. Nothing is uploaded.</p>
+  <div id="context" class="banner" hidden></div>
+  <label class="muted" for="label">Label (route / test name)</label>
+  <input id="label" type="text" placeholder="e.g. Park loop 5 km, screen on" />
+  <div id="chip" class="chip search" role="status" aria-live="polite">GPS: idle</div>
+  <div id="approx" class="banner bad" hidden>Accuracy looks like approximate or desktop location (Wi-Fi/IP). Turn on precise location, or use a phone outdoors.</div>
+  <div class="grid">
+    <div class="stat"><b id="elapsed">0:00</b><span>Elapsed</span></div>
+    <div class="stat"><b id="dist">0.000</b><span>Distance km (filtered)</span></div>
+    <div class="stat"><b id="raw">0.000</b><span>Distance km (raw)</span></div>
+    <div class="stat"><b id="acc">—</b><span>Accuracy now / median (m)</span></div>
+    <div class="stat"><b id="fixes">0</b><span>Fixes (accepted / total)</span></div>
+    <div class="stat"><b id="rate">—</b><span>Fix coverage % of seconds</span></div>
+    <div class="stat"><b id="speed">—</b><span>GPS speed m/s (null = not provided)</span></div>
+    <div class="stat"><b id="gaps">0</b><span>Hidden/frozen periods</span></div>
+    <div class="stat"><b id="wake">—</b><span>Screen wake lock</span></div>
+    <div class="stat"><b id="vis">visible</b><span>Page visibility</span></div>
+  </div>
+  <div class="row">
+    <button id="start" class="primary">Start</button>
+    <button id="stop" disabled>Stop</button>
+  </div>
+  <div class="row">
+    <button id="download">Download trace (.jsonl)</button>
+    <button id="gpx">Download GPX</button>
+    <button id="clear">Clear saved trace</button>
+  </div>
+  <pre id="log" aria-label="Event log"></pre>
+
+  <script>
+  (() => {
+    'use strict'
+
+    // ── Spike distance rules (shared verbatim by web-gps/index.html and analyze-trace.mjs) ──
+    // Throwaway prototype of the M1 engine. Thresholds here are starting points to tune
+    // from spike traces; the production values will live in src/lib/running/accuracyConstants.ts.
+    const SPIKE_RULES = {
+      maxAcceptedAccuracyM: 30,   // PLAN §3.5.2
+      maxRunSpeedMps: 12,         // reject implausible jumps
+      gapMs: 10000,               // new segment after this long without an accepted fix
+      movingSpeedMps: 0.7,        // GPS speed at/above this counts as moving
+      derivedMovingSpeedMps: 1.2, // same, when speed must be derived from positions (web)
+      derivedSpeedWindowMs: 10000,
+      chordAccuracyFactor: 0.75,  // moving chord length = max(minStepM, factor × accuracy)
+      minStepM: 4,                // stationary-jitter floor
+      readyAccuracyM: 20,         // GPS-ready gate (3 consecutive fixes)
+      smoothWindow: 3,            // causal, accuracy-weighted average of the last N accepted fixes
+      elevationWindow: 10,        // samples averaged before the elevation hysteresis
+      elevationHysteresisM: 3,
+    }
+
+    function haversineM(aLat, aLon, bLat, bLon) {
+      const R = 6371008.8
+      const toRad = Math.PI / 180
+      const dLat = (bLat - aLat) * toRad
+      const dLon = (bLon - aLon) * toRad
+      const s = Math.sin(dLat / 2) ** 2
+        + Math.cos(aLat * toRad) * Math.cos(bLat * toRad) * Math.sin(dLon / 2) ** 2
+      return 2 * R * Math.asin(Math.min(1, Math.sqrt(s)))
+    }
+
+    /** Incremental distance tracker: raw (every fix) and filtered (accuracy, jump, gap, jitter rules). */
+    function createDistanceTracker(rules = SPIKE_RULES) {
+      let prevRaw = null
+      let anchor = null
+      let lastAccepted = null
+      let win = []
+      let hist = []
+      const smooth = (fix) => {
+        win.push(fix)
+        if (win.length > rules.smoothWindow) win.shift()
+        let w = 0, lat = 0, lon = 0
+        for (const p of win) {
+          const a = Number.isFinite(p.acc) && p.acc > 0 ? p.acc : rules.maxAcceptedAccuracyM
+          const wi = 1 / (a * a)
+          w += wi; lat += p.lat * wi; lon += p.lon * wi
+        }
+        return { lat: lat / w, lon: lon / w, acc: fix.acc, t_ms: fix.t_ms, speed: fix.speed }
+      }
+      const state = { rawM: 0, filteredM: 0, accepted: 0, rejected: 0, segments: 0, mock: 0 }
+      function push(fix) {
+        if (!Number.isFinite(fix.lat) || !Number.isFinite(fix.lon) || Math.abs(fix.lat) > 90 || Math.abs(fix.lon) > 180) {
+          state.rejected++
+          return 'invalid'
+        }
+        if (prevRaw) state.rawM += haversineM(prevRaw.lat, prevRaw.lon, fix.lat, fix.lon)
+        prevRaw = fix
+        if (fix.mock) { state.mock++; state.rejected++; return 'mock' }
+        const acc = Number.isFinite(fix.acc) ? fix.acc : Infinity
+        if (acc > rules.maxAcceptedAccuracyM) { state.rejected++; return 'accuracy' }
+        if (lastAccepted && fix.t_ms <= lastAccepted.t_ms) { state.rejected++; return 'time' }
+        if (lastAccepted && fix.t_ms - lastAccepted.t_ms > rules.gapMs) {
+          win = []
+          hist = []
+          anchor = smooth(fix)
+          lastAccepted = fix
+          state.accepted++
+          state.segments++
+          return 'gap'
+        }
+        if (!anchor) {
+          anchor = smooth(fix)
+          lastAccepted = fix
+          state.accepted++
+          state.segments++
+          return 'first'
+        }
+        const stepFromLast = haversineM(lastAccepted.lat, lastAccepted.lon, fix.lat, fix.lon)
+        const dtS = Math.max(0.001, (fix.t_ms - lastAccepted.t_ms) / 1000)
+        if (stepFromLast / dtS > rules.maxRunSpeedMps) { state.rejected++; return 'jump' }
+        lastAccepted = fix
+        state.accepted++
+        const p = smooth(fix)
+        const fromAnchor = haversineM(anchor.lat, anchor.lon, p.lat, p.lon)
+        // Moving? Prefer GPS (Doppler) speed; otherwise speed of the smoothed track over ~10 s.
+        hist.push(p)
+        while (hist.length > 1 && p.t_ms - hist[0].t_ms > rules.derivedSpeedWindowMs) hist.shift()
+        let moving
+        if (Number.isFinite(fix.speed)) moving = fix.speed >= rules.movingSpeedMps
+        else {
+          const first = hist[0]
+          const dt = (p.t_ms - first.t_ms) / 1000
+          moving = dt >= 5 && haversineM(first.lat, first.lon, p.lat, p.lon) / dt >= rules.derivedMovingSpeedMps
+        }
+        const anchorAcc = Number.isFinite(anchor.acc) ? anchor.acc : acc
+        // Moving: add distance in short chords (limits noise inflation). Stopped: add nothing unless
+        // the displacement is clearly larger than both fixes' accuracy (catches very slow walking).
+        const threshold = moving ? Math.max(rules.minStepM, rules.chordAccuracyFactor * acc) : Math.max(rules.minStepM, 1.5 * (anchorAcc + acc))
+        if (fromAnchor >= threshold) {
+          state.filteredM += fromAnchor
+          anchor = p
+          return 'moved'
+        }
+        return 'still'
+      }
+      return { push, state }
+    }
+
+    const STORAGE_KEY = 'trakio-spike-web-gps-v1'
+    const $ = (id) => document.getElementById(id)
+    const ui = {
+      context: $('context'), label: $('label'), chip: $('chip'), approx: $('approx'),
+      elapsed: $('elapsed'), dist: $('dist'), raw: $('raw'), acc: $('acc'), fixes: $('fixes'),
+      rate: $('rate'), speed: $('speed'), gaps: $('gaps'), wake: $('wake'), vis: $('vis'),
+      start: $('start'), stop: $('stop'), download: $('download'), gpx: $('gpx'), clear: $('clear'), log: $('log'),
+    }
+
+    let lines = []
+    let header = null
+    let t0 = 0
+    let watchId = null
+    let wakeLock = null
+    let tracker = null
+    let tick = null
+    let recording = false
+    let hiddenCount = 0
+    let totalFixes = 0
+    const recentAcc = []
+    const allAcc = []
+    const fixSeconds = new Set()
+    const acceptedFixes = []
+    let bestAcc = Infinity
+
+    const nowMs = () => Math.round(performance.now() - t0)
+    function log(msg) {
+      const stamp = recording ? `${(nowMs() / 1000).toFixed(1)}s ` : ''
+      ui.log.textContent = `${stamp}${msg}\n` + ui.log.textContent.slice(0, 6000)
+    }
+    function persist() {
+      try { localStorage.setItem(STORAGE_KEY, lines.join('\n')) } catch (e) { log(`Could not save trace locally: ${e.message}`) }
+    }
+    function push(obj) {
+      lines.push(JSON.stringify(obj))
+      if (lines.length % 10 === 0) persist()
+    }
+    function event(name, extra) {
+      push({ type: 'event', t_ms: recording ? nowMs() : 0, name, ...extra })
+      log(name + (extra ? ` ${JSON.stringify(extra)}` : ''))
+    }
+
+    function checkContext() {
+      const problems = []
+      if (!window.isSecureContext) problems.push('This page is not a secure context (HTTPS or localhost) — the browser will refuse geolocation.')
+      if (!('geolocation' in navigator)) problems.push('Geolocation API not available.')
+      if (!('wakeLock' in navigator)) problems.push('Screen Wake Lock API not available — keep the screen on manually (raise auto-lock time).')
+      const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+      if (!coarse) problems.push('This looks like a desktop/laptop. Desktop location is Wi-Fi/IP based; Trakio will block recording here. Use a phone for S3.')
+      if (problems.length) { ui.context.hidden = false; ui.context.innerHTML = problems.map(p => `• ${p}`).join('<br>') }
+    }
+
+    async function acquireWakeLock() {
+      if (!('wakeLock' in navigator)) { ui.wake.textContent = 'unsupported'; return }
+      try {
+        wakeLock = await navigator.wakeLock.request('screen')
+        ui.wake.textContent = 'held'
+        event('wakelock_acquired')
+        wakeLock.addEventListener('release', () => {
+          ui.wake.textContent = 'released'
+          if (recording) event('wakelock_released')
+        })
+      } catch (e) {
+        ui.wake.textContent = 'denied'
+        event('wakelock_error', { message: String(e && e.message || e) })
+      }
+    }
+
+    function median(values) {
+      if (!values.length) return null
+      const s = [...values].sort((a, b) => a - b)
+      return s[Math.floor(s.length / 2)]
+    }
+
+    function onPosition(p) {
+      if (!recording) return
+      const c = p.coords
+      const fix = {
+        type: 'fix', t_ms: nowMs(), wall: p.timestamp, lat: c.latitude, lon: c.longitude,
+        acc: c.accuracy, speed: c.speed, bearing: c.heading, alt: c.altitude, vAcc: c.altitudeAccuracy,
+        provider: 'browser',
+      }
+      // Drop nulls so the trace matches the Android format (absent = not provided).
+      for (const k of Object.keys(fix)) if (fix[k] === null || fix[k] === undefined || Number.isNaN(fix[k])) delete fix[k]
+      push(fix)
+      totalFixes++
+      const verdict = tracker.push(fix)
+      const accepted = !['invalid', 'mock', 'accuracy', 'time', 'jump'].includes(verdict)
+      if (accepted) { fixSeconds.add(Math.floor(fix.t_ms / 1000)); acceptedFixes.push(fix) }
+      if (Number.isFinite(c.accuracy)) {
+        allAcc.push(c.accuracy)
+        recentAcc.push(c.accuracy)
+        if (recentAcc.length > 3) recentAcc.shift()
+        bestAcc = Math.min(bestAcc, c.accuracy)
+      }
+      // GPS-ready gate (PLAN §2.2): 3 consecutive fixes at or better than readyAccuracyM.
+      const ready = recentAcc.length === 3 && recentAcc.every(a => a <= SPIKE_RULES.readyAccuracyM)
+      ui.chip.className = `chip ${ready ? 'ready' : c.accuracy <= 50 ? 'weak' : 'search'}`
+      ui.chip.textContent = `GPS: ${ready ? 'Ready' : c.accuracy <= 50 ? 'Weak' : 'Searching'} · ±${Math.round(c.accuracy)} m`
+      // Approximate/desktop detection (PLAN §3.5.3).
+      const elapsedS = fix.t_ms / 1000
+      if (c.accuracy > 1000 || (elapsedS > 60 && bestAcc > 100)) ui.approx.hidden = false
+      ui.speed.textContent = Number.isFinite(c.speed) && c.speed !== null ? c.speed.toFixed(2) : 'null'
+      render()
+    }
+
+    function onError(err) {
+      event('geo_error', { code: err.code, message: err.message })
+      if (err.code === 1) { ui.chip.className = 'chip bad'; ui.chip.textContent = 'GPS: permission denied' }
+    }
+
+    function render() {
+      if (!recording && !tracker) return
+      const t = recording ? nowMs() : 0
+      const s = Math.floor(t / 1000)
+      ui.elapsed.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+      ui.dist.textContent = (tracker.state.filteredM / 1000).toFixed(3)
+      ui.raw.textContent = (tracker.state.rawM / 1000).toFixed(3)
+      const m = median(allAcc)
+      ui.acc.textContent = `${recentAcc.length ? Math.round(recentAcc.at(-1)) : '—'} / ${m === null ? '—' : Math.round(m)}`
+      ui.fixes.textContent = `${tracker.state.accepted} / ${totalFixes}`
+      ui.rate.textContent = s > 0 ? `${Math.min(100, (fixSeconds.size / (s + 1)) * 100).toFixed(0)}%` : '—'
+      ui.gaps.textContent = String(hiddenCount)
+    }
+
+    async function start() {
+      if (recording) return
+      if (lines.length && !confirm('Start a new trace? The current one will be replaced (download it first if you need it).')) return
+      lines = []
+      hiddenCount = 0; totalFixes = 0; bestAcc = Infinity
+      recentAcc.length = 0; allAcc.length = 0; fixSeconds.clear(); acceptedFixes.length = 0
+      ui.approx.hidden = true
+      tracker = createDistanceTracker()
+      t0 = performance.now()
+      recording = true
+      header = {
+        type: 'header', version: 1, spike: 'S3', platform: 'web', provider: 'browser',
+        device: navigator.userAgent, ua: navigator.userAgent, label: ui.label.value.trim(),
+        startWall: Date.now(), standalone: window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+        wakeLockSupported: 'wakeLock' in navigator,
+      }
+      push(header)
+      event('start')
+      await acquireWakeLock()
+      watchId = navigator.geolocation.watchPosition(onPosition, onError, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 })
+      ui.chip.className = 'chip search'; ui.chip.textContent = 'GPS: Searching…'
+      tick = setInterval(render, 1000)
+      ui.start.disabled = true; ui.stop.disabled = false; ui.label.disabled = true
+    }
+
+    function stop() {
+      if (!recording) return
+      event('stop', { reason: 'user' })
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId)
+      watchId = null
+      if (wakeLock) wakeLock.release().catch(() => {})
+      wakeLock = null
+      clearInterval(tick)
+      render()
+      recording = false
+      persist()
+      ui.start.disabled = false; ui.stop.disabled = true; ui.label.disabled = false
+      ui.chip.className = 'chip search'; ui.chip.textContent = 'GPS: stopped'
+      log(`Stopped. ${lines.length} lines. Download the trace now.`)
+    }
+
+    function fileName(ext) {
+      const d = new Date(header?.startWall ?? Date.now())
+      const pad = (n) => String(n).padStart(2, '0')
+      return `trakio-web-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext}`
+    }
+    function download(text, name, type) {
+      const url = URL.createObjectURL(new Blob([text], { type }))
+      const a = document.createElement('a')
+      a.href = url; a.download = name
+      document.body.appendChild(a); a.click(); a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 5000)
+    }
+    function gpx() {
+      const fixes = lines.map(l => { try { return JSON.parse(l) } catch { return null } }).filter(o => o && o.type === 'fix')
+      const t = createDistanceTracker()
+      const segs = []; let cur = []; let prev = null
+      for (const f of fixes) {
+        const v = t.push(f)
+        if (['invalid', 'mock', 'accuracy', 'time', 'jump'].includes(v)) continue
+        if (prev && f.t_ms - prev.t_ms > SPIKE_RULES.gapMs && cur.length) { segs.push(cur); cur = [] }
+        cur.push(f); prev = f
+      }
+      if (cur.length) segs.push(cur)
+      const pt = f => `      <trkpt lat="${f.lat.toFixed(7)}" lon="${f.lon.toFixed(7)}">${Number.isFinite(f.alt) ? `<ele>${f.alt.toFixed(1)}</ele>` : ''}${Number.isFinite(f.wall) ? `<time>${new Date(f.wall).toISOString()}</time>` : ''}</trkpt>`
+      return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Trakio M0 spike S3" xmlns="http://www.topografix.com/GPX/1/1">\n  <trk><name>Trakio web spike</name>\n${segs.map(s => `    <trkseg>\n${s.map(pt).join('\n')}\n    </trkseg>`).join('\n')}\n  </trk>\n</gpx>\n`
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      ui.vis.textContent = document.visibilityState
+      if (!recording) return
+      if (document.visibilityState === 'hidden') { hiddenCount++; event('hidden'); persist() }
+      else { event('visible'); if (!wakeLock || wakeLock.released) acquireWakeLock() }
+      render()
+    })
+    // Page Lifecycle (Chrome): freeze/resume tell us when the tab was suspended entirely.
+    document.addEventListener('freeze', () => { if (recording) { event('frozen'); persist() } })
+    document.addEventListener('resume', () => { if (recording) event('resumed') })
+    window.addEventListener('pagehide', () => { if (recording) { event('pagehide'); persist() } })
+
+    ui.start.addEventListener('click', start)
+    ui.stop.addEventListener('click', stop)
+    ui.download.addEventListener('click', () => {
+      if (!lines.length) { log('Nothing to download yet.'); return }
+      persist()
+      download(lines.join('\n') + '\n', fileName('jsonl'), 'application/x-ndjson')
+    })
+    ui.gpx.addEventListener('click', () => {
+      if (!lines.length) { log('Nothing to export yet.'); return }
+      download(gpx(), fileName('gpx'), 'application/gpx+xml')
+    })
+    ui.clear.addEventListener('click', () => {
+      if (recording) { log('Stop recording first.'); return }
+      localStorage.removeItem(STORAGE_KEY); lines = []; header = null; log('Saved trace cleared.')
+    })
+
+    // Recovery: a reload or tab crash keeps whatever was saved (PLAN §3.7 web recorder).
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY)
+      if (saved) {
+        lines = saved.split('\n').filter(Boolean)
+        try { header = JSON.parse(lines[0]) } catch { header = null }
+        const clean = lines.some(l => l.includes('"name":"stop"'))
+        log(`${clean ? 'Saved' : 'RECOVERED interrupted'} trace with ${lines.length} lines — download it before starting a new one.`)
+      }
+    } catch { /* storage unavailable */ }
+    checkContext()
+  })()
+  </script>
+</body>
+</html>

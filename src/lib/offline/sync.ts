@@ -11,7 +11,9 @@ import {
 import { UnresolvedTempIdError } from './tempIds'
 import { replayMutation } from './replay'
 import { getOfflineStorage } from './storage'
-import { MUTATION_TYPES, type SlotAddManyPayload, type FreeRunAddPayload } from './mutationTypes'
+import {
+  MUTATION_TYPES, type SlotAddManyPayload, type FreeRunAddPayload, type RunActivitySavePayload,
+} from './mutationTypes'
 
 // ─── Offline sync manager ─────────────────────────────────────────────────────
 // Replays queued mutations when the app starts, when connectivity returns, on
@@ -244,6 +246,10 @@ function mutationCreatesLocalId(mutation: OfflineMutation, entity: string, local
   if (entity === 'run' && mutation.type === MUTATION_TYPES.freeRunAdd) {
     const data = mutation.payload as FreeRunAddPayload
     return data.localId === localId
+  }
+  if (entity === 'run' && mutation.type === MUTATION_TYPES.runActivitySave) {
+    const data = mutation.payload as RunActivitySavePayload
+    return data.freeRunLocalId === localId
   }
   return false
 }

@@ -1,0 +1,17 @@
+// Same Android Gradle Plugin as the main app (android/build.gradle) so S1 also proves the toolchain.
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:9.4.1'
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}

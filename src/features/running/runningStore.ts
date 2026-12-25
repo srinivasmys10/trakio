@@ -7,6 +7,11 @@ import {
   addFreeRun, deleteFreeRun, loadActiveEnrollment, loadFreeRuns, startEnrollment, stopEnrollment, updateFreeRun,
   type Enrollment, type FreeRun, type FreeRunInput,
 } from '../../lib/running'
+import {
+  deleteRunActivity, loadPendingRichFreeRuns, loadRunActivityIndex, restoreRunActivity, updateRunActivityDetails,
+  type RunActivityBackup, type RunActivitySummary,
+} from '../../lib/runActivities'
+import type { RunActivity, RunActivityDetails } from '../../lib/running/activityRecord'
 import { isConnectivityError, toErrorMessage } from '../../lib/errors'
 import { isBrowserOffline } from '../../lib/offline/readCache'
 import { createStore, useStore } from '../../hooks/useStore'
@@ -25,11 +30,13 @@ export interface RunningState {
   done: ReadonlySet<string>
   logs: ReadonlyMap<string, RunLog>
   freeRuns: readonly FreeRun[]
+  /** GPS-recorded or imported runs, keyed by activity id (= their free run's ref). */
+  activities: ReadonlyMap<string, RunActivitySummary>
 }
 
 const EMPTY: RunningState = {
   owner: null, status: 'idle', error: null, enrollment: null, plan: null,
-  validDates: new Set(), done: new Set(), logs: new Map(), freeRuns: [],
+  validDates: new Set(), done: new Set(), logs: new Map(), freeRuns: [], activities: new Map(),
 }
 
 const store = createStore<RunningState>(EMPTY)
@@ -82,13 +89,18 @@ export function loadRunning(owner: string, force = false): Promise<void> {
   }
   store.set(state => ({ ...(state.owner === owner ? state : EMPTY), owner, status: 'loading', error: null }))
   const request = (async () => {
-    const [enrollment, freeRuns] = await Promise.all([
+    const [enrollment, serverRuns, activities, pending] = await Promise.all([
       loadWithOfflineFallback(loadActiveEnrollment(), null),
       loadWithOfflineFallback(loadFreeRuns(), []),
+      loadRichRuns(),
+      loadPendingRichFreeRuns().catch(() => []),
     ])
     const progress = await loadPlanProgress(enrollment)
     if (store.get().owner !== owner) return
-    store.set({ owner, status: 'ready', error: null, enrollment, ...progress, freeRuns })
+    // A recorded run whose upload is still queued is not in the server list yet.
+    const refs = new Set(serverRuns.map(run => run.ref))
+    const freeRuns = sortRuns([...serverRuns, ...pending.filter(run => !refs.has(run.ref))])
+    store.set({ owner, status: 'ready', error: null, enrollment, ...progress, freeRuns, activities })
   })()
     .catch((e: unknown) => {
       if (store.get().owner !== owner) return
@@ -97,6 +109,18 @@ export function loadRunning(owner: string, force = false): Promise<void> {
     .finally(() => { if (inflight === request) inflight = null })
   inflight = request
   return request
+}
+
+/**
+ * Rich runs never block the Running page: any failure (offline with no cache,
+ * or the run-activities migration not applied yet) just means no detail links.
+ */
+async function loadRichRuns(): Promise<Map<string, RunActivitySummary>> {
+  try {
+    return new Map((await loadRunActivityIndex()).map(summary => [summary.id, summary]))
+  } catch {
+    return new Map()
+  }
 }
 
 function key(): string | null {
@@ -170,13 +194,44 @@ function sortRuns(runs: FreeRun[]): FreeRun[] {
   return runs.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
 }
 
+function isRichRun(run: Pick<FreeRun, 'ref'>): boolean {
+  return store.get().activities.has(run.ref)
+}
+
+function summaryOf(activity: RunActivity): RunActivitySummary {
+  return {
+    id: activity.id, title: activity.title, startedAt: activity.startedAt, localDate: activity.localDate,
+    distanceM: activity.distanceM, movingS: activity.movingS, source: activity.source, hasRoute: activity.hasRoute,
+  }
+}
+
+function withActivity(activities: ReadonlyMap<string, RunActivitySummary>, summary: RunActivitySummary | null, removeId?: string) {
+  const next = new Map(activities)
+  if (removeId) next.delete(removeId)
+  if (summary) next.set(summary.id, summary)
+  return next
+}
+
 export async function saveFreeRun(input: FreeRunInput, id?: number): Promise<FreeRun> {
+  const existing = id === undefined ? undefined : store.get().freeRuns.find(run => run.id === id)
+  if (existing && isRichRun(existing)) {
+    // A recorded run's time, distance and date are measured: the run form may only change its notes.
+    await updateRichRunDetails(existing.ref, { notes: input.notes })
+    return store.get().freeRuns.find(run => run.ref === existing.ref) ?? { ...existing, notes: input.notes }
+  }
   const saved = id === undefined ? await addFreeRun(input) : await updateFreeRun(id, input)
   store.set(state => ({ ...state, freeRuns: sortRuns([...state.freeRuns.filter(run => run.id !== saved.id), saved]) }))
   return saved
 }
 
+/** Backups of deleted rich runs, for Undo (kept for this session only). */
+const richBackups = new Map<string, RunActivityBackup>()
+
 export async function removeFreeRun(run: FreeRun): Promise<void> {
+  if (isRichRun(run)) {
+    await deleteRichRun(run.ref)
+    return
+  }
   store.set(state => ({ ...state, freeRuns: state.freeRuns.filter(item => item.id !== run.id) }))
   try {
     await deleteFreeRun(run.id)
@@ -186,9 +241,58 @@ export async function removeFreeRun(run: FreeRun): Promise<void> {
   }
 }
 
-/** Undo for a deleted free run: re-inserts it with the same ref. */
+/** Undo for a deleted free run: re-inserts it with the same ref (a recorded run comes back with its route). */
 export function restoreFreeRun(run: FreeRun): Promise<FreeRun> {
+  if (richBackups.has(run.ref)) return undoDeleteRichRun(run.ref).then(restored => restored ?? run)
   return saveFreeRun({ date: run.date, distanceM: run.distanceM, durationS: run.durationS, notes: run.notes, ref: run.ref })
+}
+
+// ─── Rich (recorded / imported) runs ──────────────────────────────────────────
+
+/** Deletes a recorded run everywhere (activity, route, run-list entry). Undo with `undoDeleteRichRun`. */
+export async function deleteRichRun(activityId: string): Promise<void> {
+  const before = store.get()
+  store.set(state => ({
+    ...state,
+    freeRuns: state.freeRuns.filter(item => item.ref !== activityId),
+    activities: withActivity(state.activities, null, activityId),
+  }))
+  try {
+    const backup = await deleteRunActivity(activityId)
+    if (backup) richBackups.set(activityId, backup)
+  } catch (e) {
+    if (store.get().owner === before.owner) {
+      store.set(state => ({ ...state, freeRuns: before.freeRuns, activities: before.activities }))
+    }
+    throw e
+  }
+}
+
+/** Restores a recorded run deleted in this session, with its route. Null when there is nothing to restore. */
+export async function undoDeleteRichRun(activityId: string): Promise<FreeRun | null> {
+  const backup = richBackups.get(activityId)
+  if (!backup) return null
+  const activity = await restoreRunActivity(backup)
+  richBackups.delete(activityId)
+  const pending = await loadPendingRichFreeRuns().catch(() => [])
+  const freeRun = pending.find(run => run.ref === activityId) ?? null
+  store.set(state => ({
+    ...state,
+    freeRuns: freeRun ? sortRuns([...state.freeRuns.filter(run => run.ref !== activityId), freeRun]) : state.freeRuns,
+    activities: withActivity(state.activities, summaryOf(activity)),
+  }))
+  return freeRun
+}
+
+/** Edits a recorded run's title, notes or effort and keeps the run list in step. */
+export async function updateRichRunDetails(activityId: string, details: Partial<RunActivityDetails>): Promise<RunActivity> {
+  const updated = await updateRunActivityDetails(activityId, details)
+  store.set(state => ({
+    ...state,
+    freeRuns: state.freeRuns.map(run => (run.ref === activityId ? { ...run, notes: updated.notes } : run)),
+    activities: state.activities.has(activityId) ? withActivity(state.activities, summaryOf(updated)) : state.activities,
+  }))
+  return updated
 }
 
 /** Subscribes to running state and loads it for the signed-in user. */

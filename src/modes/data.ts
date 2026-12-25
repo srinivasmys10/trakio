@@ -376,7 +376,10 @@ export function useRunPlan(today: string) {
     }
   }, [sessions, state.done, today])
 
-  const history = useMemo(() => runHistory(state.freeRuns, plan, state.done, state.logs), [state.freeRuns, plan, state.done, state.logs])
+  const history = useMemo(
+    () => runHistory(state.freeRuns, plan, state.done, state.logs, state.activities),
+    [state.freeRuns, plan, state.done, state.logs, state.activities],
+  )
 
   const sessionsForWeek = useCallback((weekNum: number) => sessions.filter(s => s.weekNum === weekNum), [sessions])
   const weekInfo = (weekNum: number) => plan?.weeks.find(week => week.weekNum === weekNum) ?? null

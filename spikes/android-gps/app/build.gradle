@@ -1,0 +1,21 @@
+apply plugin: 'com.android.application'
+
+// M0 spike S2/S4 — throwaway. Java only, so it builds without adding Kotlin (M5 adds Kotlin to the real app).
+android {
+    namespace = 'com.trakio.spike.gps'
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = 'com.trakio.spike.gps'
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 1
+        versionName = '0.1-spike'
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
+    implementation 'com.google.android.gms:play-services-base:18.5.0'
+    implementation 'androidx.webkit:webkit:1.17.1'
+}

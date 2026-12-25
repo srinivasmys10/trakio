@@ -12,6 +12,8 @@ import ErrorBoundary from './components/ErrorBoundary'
 import ModesMenu from './components/ModesMenu'
 import { ToastProvider } from './components/Toast'
 import OfflineStatusBar from './components/OfflineStatusBar'
+import RecordingPill from './components/RecordingPill'
+import { hasSavedRecording } from './lib/offline/recordingStore'
 import { modeTargetForPath } from './modes/registry'
 import { usePreferredMode } from './modes/preferredMode'
 import type { NavItem, Theme } from './types'
@@ -22,6 +24,18 @@ import WorkoutPlanner from './pages/WorkoutPlanner'
 // initial route never shows a Suspense fallback (React throttles revealing
 // lazy content for ~300ms, which delayed every cold start).
 const Running = lazy(() => import('./pages/Running'))
+// A recorded run's detail page: its own focused route, outside the standard
+// shell and the mode routes, so a run opened from any mode stays on it.
+const RunDetail = lazy(() => import('./features/running/detail/RunDetailPage'))
+const RecordRun = lazy(() => import('./features/running/record/RecordPage'))
+
+/** Signing out wipes this device's data for the account, including a run still being recorded: ask first. */
+async function signOutChecked(userId: string): Promise<void> {
+  let recording = false
+  try { recording = await hasSavedRecording(userId) } catch { /* storage unavailable: nothing to lose */ }
+  if (recording && !window.confirm('A run is still being recorded on this device. Signing out deletes it. Sign out anyway?')) return
+  await signOut()
+}
 
 // Each mode is its own chunk (pages + stylesheet + fonts), loaded only when opened,
 // so the standard app's startup cost is unchanged.
@@ -116,7 +130,7 @@ const Header = memo(function Header({ active, theme, onToggle, user }: HeaderPro
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
             <ModesMenu />
             <ThemeToggle theme={theme} onToggle={onToggle} />
-            <UserMenu user={user} onSignOut={signOut} />
+            <UserMenu user={user} onSignOut={() => signOutChecked(user.id)} />
           </div>
         </div>
       </div>
@@ -260,9 +274,12 @@ function TrainingApp({ user }: { user: AuthUserShape }) {
         <Route path="/fieldlab/*"  element={<ModeRoute><FieldLabMode /></ModeRoute>} />
         <Route path="/relay/*"     element={<ModeRoute><RelayMode /></ModeRoute>} />
         <Route path="/longgame/*"  element={<ModeRoute><LongGameMode /></ModeRoute>} />
+        <Route path="/runs/:activityId" element={<ErrorBoundary><Suspense fallback={<PageFallback />}><RunDetail /></Suspense></ErrorBoundary>} />
+        <Route path="/record" element={<ErrorBoundary><Suspense fallback={<PageFallback />}><RecordRun /></Suspense></ErrorBoundary>} />
         <Route path="*"            element={<StandardApp user={user} />} />
       </Routes>
       <OfflineStatusBar />
+      <RecordingPill />
     </ToastProvider>
   )
 }

@@ -114,15 +114,18 @@ Run the automated dry run with:
 npm run test:restore
 ```
 
-It applies all 15 migrations to two fresh embedded Postgres (PGlite) databases,
-seeds 15 rows across all 13 `public` tables in the source, exports each table
+It applies every migration to two fresh embedded Postgres (PGlite) databases,
+seeds rows across all `public` tables in the source (21 rows across 17 tables
+since the run-activities migration), exports each table
 as JSON rows, restores them into the target in foreign-key order (preserving
 identity columns and resetting sequences), and verifies every table matches
 byte-for-byte. It also asserts that `audio_url`, the `exercise-audio` bucket
 and its storage policies are absent. The script is
 `scripts/db/export-restore-dry-run.mjs`.
 
-Last dry-run result (2026-12-25):
+Last dry-run result (2026-12-25, before the run-activities migration; expect
+21 rows across 17 tables, including `run_activities`, `run_activity_splits`,
+`run_activity_streams` and `run_activity_tombstones`, once re-run):
 
 ```text
 Applied 15 migrations to source and target (PGlite).

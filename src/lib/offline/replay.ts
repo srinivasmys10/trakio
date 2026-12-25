@@ -19,6 +19,9 @@ import {
   type MarathonSetPayload,
   type ModeStateDeletePayload,
   type ModeStateSavePayload,
+  type RunActivityDeletePayload,
+  type RunActivitySavePayload,
+  type RunActivityUpdatePayload,
   type RunLogDeletePayload,
   type RunLogSavePayload,
   type SlotAddManyPayload,
@@ -27,6 +30,11 @@ import {
   type SlotUpdatePayload,
 } from './mutationTypes'
 import { resolveTempId, setTempId } from './tempIds'
+import {
+  clearLocalRunDeleted, deleteLocalRunActivity, getLocalRunActivity, getLocalRunStream, markLocalRunSynced,
+} from './runActivityStore'
+import { toActivityRow, toSplitRows, toStreamRow } from '../running/activityRecord'
+import { removeCachedFreeRunByRef } from '../running'
 
 // ─── Replay queued mutations against Supabase ─────────────────────────────────
 // Every operation is idempotent: natural unique keys are upserted, temp IDs are
@@ -124,6 +132,42 @@ async function applySlotAddMany(userId: string, mutationId: string, payload: Slo
     const row = byClientId.get(`${mutationId}:${index}`) ?? inserted?.[index]
     if (row) await setTempId(userId, 'slot', entry.localId, row.id)
   }
+}
+
+interface RunActivityRpcResult {
+  status?: string
+  free_run_id?: number | null
+}
+
+/** The server says the run was deleted (on any device): drop the local copy too. */
+async function forgetDeletedRun(userId: string, activityId: string): Promise<void> {
+  await deleteLocalRunActivity(userId, activityId)
+  await removeCachedFreeRunByRef(userId, activityId)
+}
+
+async function applyRunActivitySave(userId: string, payload: RunActivitySavePayload): Promise<void> {
+  const local = await getLocalRunActivity(userId, payload.activityId)
+  // Deleted (or the account was cleared) before it synced: nothing to upload.
+  if (!local) return
+  const stream = await getLocalRunStream(userId, payload.activityId)
+  const result = await runDb<RunActivityRpcResult | null>(
+    async () => {
+      const { data, error } = await supabase.rpc('save_run_activity', {
+        p_activity: toActivityRow(local.activity),
+        p_splits: toSplitRows(local.activity.splits),
+        p_stream: stream ? toStreamRow(stream) : null,
+        p_restore: payload.restore,
+      })
+      return { data: (data as RunActivityRpcResult | null) ?? null, error }
+    },
+    { fallback: 'Could not sync that run. Please try again.' },
+  )
+  if (result?.status === 'deleted') {
+    await forgetDeletedRun(userId, payload.activityId)
+    return
+  }
+  if (typeof result?.free_run_id === 'number') await setTempId(userId, 'run', payload.freeRunLocalId, result.free_run_id)
+  await markLocalRunSynced(userId, payload.activityId)
 }
 
 export async function replayMutation(userId: string, mutation: OfflineMutation): Promise<void> {
@@ -535,6 +579,41 @@ export async function replayMutation(userId: string, mutation: OfflineMutation):
         },
         { fallback: 'Could not sync your mode data. Please try again.' },
       )
+      return
+    }
+
+    case MUTATION_TYPES.runActivitySave:
+      return applyRunActivitySave(userId, payload as unknown as RunActivitySavePayload)
+
+    case MUTATION_TYPES.runActivityUpdate: {
+      const data = payload as unknown as RunActivityUpdatePayload
+      const result = await runDb<RunActivityRpcResult | null>(
+        async () => {
+          const { data: rows, error } = await supabase.rpc('update_run_activity_details', {
+            p_id: data.activityId,
+            p_title: data.title,
+            p_notes: data.notes,
+            p_rpe: data.rpe,
+            p_client_updated_at: data.clientUpdatedAt,
+          })
+          return { data: (rows as RunActivityRpcResult | null) ?? null, error }
+        },
+        { fallback: 'Could not sync that run update. Please try again.' },
+      )
+      if (result?.status === 'deleted') await forgetDeletedRun(userId, data.activityId)
+      return
+    }
+
+    case MUTATION_TYPES.runActivityDelete: {
+      const data = payload as unknown as RunActivityDeletePayload
+      await runDb<null>(
+        async () => {
+          const { error } = await supabase.rpc('delete_run_activity', { p_id: data.activityId })
+          return { data: null, error }
+        },
+        { fallback: 'Could not sync removing that run. Please try again.' },
+      )
+      await clearLocalRunDeleted(userId, data.activityId)
       return
     }
 

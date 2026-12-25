@@ -8,7 +8,11 @@
 // every access. Tests can inject a fresh memory adapter via
 // `setOfflineStorageForTests`.
 
-export type OfflineTable = 'cache' | 'mutations' | 'tempIds' | 'drafts' | 'meta'
+// `runActivities` / `runStreams` hold rich run records and their compressed
+// sample streams (src/lib/offline/runActivityStore.ts), kept apart from the
+// read cache so lists never load large stream blobs.
+// `recordings` holds an in-progress GPS recording (offline/recordingStore.ts).
+export type OfflineTable = 'cache' | 'mutations' | 'tempIds' | 'drafts' | 'meta' | 'runActivities' | 'runStreams' | 'recordings'
 
 export interface OfflineEntry<T> {
   key: string

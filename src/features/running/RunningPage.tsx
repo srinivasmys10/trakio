@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import type { MarathonDay, MarathonPlanDefinition } from '../../data/marathonPlan'
 import {
   LEGACY_MARATHON_ID, RUNNING_PLANS, getRunningPlan, startOptions, type RunningPlanTemplate,
@@ -15,7 +15,7 @@ import DayCard from './DayCard'
 import WeekNav from './WeekNav'
 import PlanOverview from './PlanOverview'
 import RunForm, { type RunFormValue } from './RunForm'
-import { logSummary, runHistory, totalKm, type RunEntry } from './history'
+import { logSummary, runDetailPath, runHistory, totalKm, type RunEntry } from './history'
 import RunStats from './RunStats'
 import { useStartChooser } from './useStartChooser'
 import {
@@ -75,8 +75,8 @@ export default function RunningPage() {
   const tab: Tab = tabs.some(([id]) => id === rawTab) ? (rawTab as Tab) : tabs[0][0]
 
   const history = useMemo(
-    () => runHistory(state.freeRuns, plan, state.done, state.logs),
-    [state.freeRuns, plan, state.done, state.logs],
+    () => runHistory(state.freeRuns, plan, state.done, state.logs, state.activities),
+    [state.freeRuns, plan, state.done, state.logs, state.activities],
   )
 
   const patchParams = useCallback((mutate: (p: URLSearchParams) => void, replace = false) => {
@@ -326,7 +326,10 @@ function PlanHeader({ plan, template, done, onLog }: {
             <span style={chip}>{template.level}</span>
             <span style={chip}>{plan.weeks.length} weeks</span>
           </div>
-          <button type="button" onClick={onLog} style={{ ...pill(false), marginTop: 12 }}>➕ Log a run</button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
+            <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run</Link>
+            <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run</button>
+          </div>
         </div>
         {template.hasRace && (
           <div style={{ textAlign: 'center', flexShrink: 0 }}>
@@ -366,7 +369,8 @@ function NoPlanHeader({ history, onLog, onBrowse }: { history: RunEntry[]; onLog
           : 'Log any run, or start a prebuilt plan from 5K to marathon.'}
       </p>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button type="button" onClick={onLog} style={pill(true)}>➕ Log a run</button>
+        <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run</Link>
+        <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run</button>
         <button type="button" onClick={onBrowse} style={pill(false)}>📋 Browse plans</button>
       </div>
     </div>
@@ -475,12 +479,14 @@ function RunList({ history, onEdit, onDelete, onLog }: {
       <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {history.map(entry => {
           const summary = logSummary(entry)
+          const detail = runDetailPath(entry)
           return (
             <li key={entry.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderTop: '1px solid var(--border)' }}>
               <span style={{ width: 56, flexShrink: 0, fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{formatDayMonth(entry.date)}</span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
-                  {entry.title}{' '}
+                  {detail ? <Link to={detail} style={{ color: 'inherit', textDecoration: 'none' }}>{entry.title}</Link> : entry.title}{' '}
+                  {detail && <span style={{ ...chip, fontSize: 9, padding: '2px 8px', textTransform: 'uppercase' }}>GPS</span>}
                   {!entry.freeRun && <span style={{ ...chip, fontSize: 9, padding: '2px 8px', textTransform: 'uppercase' }}>Plan</span>}
                 </span>
                 <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
@@ -489,7 +495,9 @@ function RunList({ history, onEdit, onDelete, onLog }: {
               </span>
               {entry.freeRun && (
                 <span style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                  <button type="button" aria-label={`Edit run on ${formatDayMonth(entry.date)}`} onClick={() => { if (entry.freeRun) onEdit(entry.freeRun) }} style={{ width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'var(--bg-input)', cursor: 'pointer' }}>✏️</button>
+                  {detail
+                    ? <Link to={detail} aria-label={`View run on ${formatDayMonth(entry.date)}`} style={{ width: 40, height: 40, borderRadius: '50%', background: 'var(--bg-input)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none', fontSize: 18 }}>›</Link>
+                    : <button type="button" aria-label={`Edit run on ${formatDayMonth(entry.date)}`} onClick={() => { if (entry.freeRun) onEdit(entry.freeRun) }} style={{ width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'var(--bg-input)', cursor: 'pointer' }}>✏️</button>}
                   <button type="button" aria-label={`Delete run on ${formatDayMonth(entry.date)}`} onClick={() => { if (entry.freeRun) onDelete(entry.freeRun) }} style={{ width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'var(--bg-input)', cursor: 'pointer' }}>🗑️</button>
                 </span>
               )}

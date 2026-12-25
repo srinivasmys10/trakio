@@ -1,0 +1,46 @@
+/* ─── Recorder (/record). Builds on runDetail.css (rd-* page, card, buttons, dialogs). */
+
+.rec-page .rd-main { padding-bottom: 24px; }
+.rec-center { text-align: center; }
+
+.rec-banner {
+  margin: 0 0 10px; padding: 10px 14px; border-radius: 14px;
+  background: var(--bg-input); font-size: 13px; line-height: 1.45; color: var(--text-secondary);
+}
+.rec-banner--warn { background: color-mix(in srgb, var(--amber) 18%, var(--bg-input)); color: var(--text-primary); }
+
+.rec-status { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 6px 0 12px; }
+.rec-chip {
+  display: inline-flex; align-items: center; min-height: 32px; padding: 6px 14px; border-radius: 999px;
+  font-size: 13px; font-weight: 700; background: var(--bg-input); color: var(--text-secondary);
+}
+.rec-chip--ready { background: var(--green); color: var(--on-accent); }
+.rec-chip--weak { background: var(--amber); color: var(--on-accent); }
+.rec-chip--lost { background: var(--red); color: #fff; }
+.rec-chip--paused { background: var(--text-primary); color: var(--bg); }
+
+.rec-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px 12px; margin: 0; }
+.rec-stat dt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.rec-stat dd { margin: 4px 0 0; font-family: var(--font-mono); font-size: 22px; font-variant-numeric: tabular-nums; }
+.rec-stat--big dd { font-size: 40px; line-height: 1.05; }
+
+.rec-controls { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin: 14px 0; }
+.rec-controls--main { gap: 14px; }
+.rec-btn--big { min-width: 132px; min-height: 64px; font-size: 18px; }
+.rec-btn--primary { background: var(--green); color: var(--on-accent); }
+.rec-btn--finish { background: var(--red); color: #fff; }
+
+.rec-route { padding: 8px; }
+.rec-route .rd-route { max-height: 40vh; }
+.rec-route--empty { padding: 20px; text-align: center; font-size: 13px; color: var(--text-muted); }
+
+.rec-splits { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 14px; }
+.rec-splits li { display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 8px 0; border-top: 1px solid var(--border); }
+.rec-splits li:first-child { border-top: none; }
+.rec-splits li span:not(:first-child) { text-align: right; }
+
+.rec-tips { margin: 0 0 12px; padding-left: 18px; font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
+.rec-tips li + li { margin-top: 6px; }
+.rec-toggle { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; font-weight: 600; }
+.rec-toggle input { width: 22px; height: 22px; accent-color: var(--green); }
+.rec-form { margin-top: 14px; }

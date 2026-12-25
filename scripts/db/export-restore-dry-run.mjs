@@ -161,6 +161,37 @@ async function insertSampleData(db) {
      values ($1, '2026-12-24', 5000, 1500, 'Park loop')`,
     [USER_A],
   )
+  // Rich run activity with splits, stream and its free_runs mirror, plus a tombstone.
+  const runId = 'aaaaaaaa-0000-4000-8000-000000000001'
+  await db.query(
+    `insert into public.run_activities
+       (id, user_id, title, notes, rpe, started_at, timezone, local_date, elapsed_s, moving_s, distance_m,
+        elevation_gain_m, source, recording_platform, has_route, route_bounds, gps_quality, client_updated_at)
+     values ($1, $2, 'Morning Run', 'Track session', 6, '2026-12-26T19:30:00Z', 'Australia/Sydney', '2026-12-27',
+             1900, 1800, 5012, 12.5, 'phone', 'android', true, $3::jsonb, $4::jsonb, '2026-12-26T20:05:00Z')`,
+    [runId, USER_A, JSON.stringify({ minLat: -33.9, minLon: 151.2, maxLat: -33.89, maxLon: 151.21 }), JSON.stringify({ medianAccuracyM: 4.2 })],
+  )
+  await db.query(
+    `insert into public.run_activity_splits
+       (activity_id, user_id, split_index, start_ms, end_ms, distance_m, elapsed_ms, moving_ms, pace_s_per_km, is_partial)
+     values ($1, $2, 1, 0, 355000, 1000, 355000, 355000, 355, false),
+            ($1, $2, 2, 355000, 380000, 12, 25000, 20000, 1666.7, true)`,
+    [runId, USER_A],
+  )
+  await db.query(
+    `insert into public.run_activity_streams (activity_id, user_id, encoding, data, sample_count, byte_size, sha256)
+     values ($1, $2, 'base64-json-v1', 'eyJ2ZXJzaW9uIjoxfQ==', 0, 13, null)`,
+    [runId, USER_A],
+  )
+  await db.query(
+    `insert into public.free_runs (user_id, ref, run_date, distance_m, duration_s, notes)
+     values ($1, $2, '2026-12-27', 5012, 1800, 'Track session')`,
+    [USER_A, runId],
+  )
+  await db.query(
+    `insert into public.run_activity_tombstones (user_id, activity_id) values ($1, 'aaaaaaaa-0000-4000-8000-0000000000ff')`,
+    [USER_A],
+  )
   await db.query(
     `insert into public.saved_week_splits (user_id, name, days)
      values ($1, 'Strength block', $2::jsonb)`,

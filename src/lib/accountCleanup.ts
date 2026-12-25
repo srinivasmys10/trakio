@@ -4,9 +4,21 @@ import { clearLocalUserData } from './localStore'
 // Sign-out, session expiry and account switches must leave no previous user's
 // cached data in memory, localStorage or the offline IndexedDB store on a
 // shared device. Dynamic imports keep this helper free of import cycles.
+// Rich run activities, streams and an in-progress recording are user-keyed
+// IndexedDB records, so `clearOfflineUserData` removes them with the rest; the
+// app asks before signing out while a run is recording (App.tsx).
 
 export async function clearAccountLocalState(offlineUserId: string | null): Promise<void> {
   clearLocalUserData()
+
+  // Stop a live recorder first so it cannot write the old account's run back
+  // after the offline store is cleared.
+  try {
+    const { disposeActiveRecorder } = await import('../features/running/record/recorderStore')
+    disposeActiveRecorder()
+  } catch {
+    /* recorder never loaded */
+  }
 
   try {
     const { clearOfflineUserData, setActiveOfflineUser } = await import('./offline/sync')

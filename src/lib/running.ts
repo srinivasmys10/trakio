@@ -90,6 +90,25 @@ async function patchFreeRunsIfCached(
   await patchCachedValue<FreeRun[]>(userId, FREE_RUNS_KEY, value => update(value ?? current))
 }
 
+// ─── Cache helpers for rich runs (src/lib/runActivities.ts) ──────────────────
+// A recorded or imported run is mirrored into free_runs server-side by the
+// save_run_activity RPC; these keep the cached run list in step meanwhile.
+
+/** Adds (or replaces, matched by ref) the cached summary of a rich run. */
+export async function cacheLinkedFreeRun(userId: string, run: FreeRun): Promise<void> {
+  await patchFreeRunsCache(userId, current => [run, ...current.filter(item => item.ref !== run.ref)])
+}
+
+/** Removes the cached summary of a rich run. */
+export async function removeCachedFreeRunByRef(userId: string, ref: string): Promise<void> {
+  await patchFreeRunsIfCached(userId, current => current.filter(item => item.ref !== ref))
+}
+
+/** Updates the cached notes of a rich run's summary. */
+export async function patchCachedFreeRunNotes(userId: string, ref: string, notes: string | null): Promise<void> {
+  await patchFreeRunsIfCached(userId, current => current.map(item => item.ref === ref ? { ...item, notes } : item))
+}
+
 /** The active enrolment, or null. Enrolments for plans no longer in the catalogue are ignored. */
 export async function loadActiveEnrollment(): Promise<Enrollment | null> {
   const userId = await getAuthUserId()

@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import BodyDiagram from '../features/library/BodyDiagram'
 import { useExerciseLibrary } from '../hooks/useExerciseLibrary'
 import { BUILD_FOCUSES, buildWorkout, daysAgo, newBuildSeed, type BuildFocusId } from '../lib/workoutBuilder'
@@ -13,6 +14,7 @@ import { toErrorMessage } from '../lib/errors'
 import { useToast } from '../components/toastContext'
 import { useMode } from './ModeContext'
 import { entryLine, toModeExercise, type ModeExercise, type RunPlan, type WeekPlan } from './data'
+import { runDetailPath } from '../features/running/history'
 import { startOptions, type RunningPlanTemplate } from '../data/runningPlans'
 import { useStartChooser } from '../features/running/useStartChooser'
 import RunStats from '../features/running/RunStats'
@@ -889,7 +891,10 @@ export function RunningPanel({ runs, showCatalogue = true, showStats = true, his
       <section className="md-section" aria-labelledby="md-runs-title">
         <div className="md-section__head">
           <h2 id="md-runs-title" className="md-subtitle">Your runs</h2>
-          <button type="button" className="md-btn" onClick={() => setLogOpen(true)}>Log a run</button>
+          <span className="md-row__actions">
+            <Link to="/record" className="md-btn">Record</Link>
+            <button type="button" className="md-btn md-btn--ghost" onClick={() => setLogOpen(true)}>Log a run</button>
+          </span>
         </div>
         <p className="md-note">{runs.history.length ? `${plural(runs.history.length, 'run')} · ${totalKm} km logged` : 'No runs yet. Log one, or start a plan below.'}</p>
         {history.length > 0 ? (
@@ -903,7 +908,9 @@ export function RunningPanel({ runs, showCatalogue = true, showStats = true, his
                 </span>
                 {entry.freeRun ? (
                   <span className="md-row__actions">
-                    <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => setEditing(entry.freeRun)} aria-label={`Edit run on ${entry.date}`}>Edit</button>
+                    {entry.activityId
+                      ? <Link to={runDetailPath(entry) ?? '/running'} className="md-btn md-btn--ghost md-btn--sm" aria-label={`View run on ${entry.date}`}>View</Link>
+                      : <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => setEditing(entry.freeRun)} aria-label={`Edit run on ${entry.date}`}>Edit</button>}
                     <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => { if (entry.freeRun) void runs.deleteFreeRun(entry.freeRun) }} aria-label={`Delete run on ${entry.date}`}>Delete</button>
                   </span>
                 ) : <span className="md-row__tag">Plan</span>}

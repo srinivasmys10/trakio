@@ -12,19 +12,36 @@ export interface RunEntry {
   notes: string | null
   /** Set for free runs (editable and deletable). */
   freeRun: FreeRun | null
+  /** Set when the run was GPS-recorded or imported: it has a detail page at `/runs/:activityId`. */
+  activityId?: string
 }
 
-/** Newest first. Pure, so the standard page and every mode list runs the same way. */
+/** What history needs to know about a rich run (see lib/runActivities). */
+export interface RichRunInfo {
+  title: string
+}
+
+/**
+ * Newest first. Pure, so the standard page and every mode list runs the same way.
+ * `richRuns` (keyed by activity id = free run ref) marks recorded/imported runs
+ * and gives them their own title; callers that omit it get plain entries.
+ */
 export function runHistory(
   freeRuns: readonly FreeRun[],
   plan: MarathonPlanDefinition | null,
   done: ReadonlySet<string>,
   logs: ReadonlyMap<string, RunLog>,
+  richRuns?: ReadonlyMap<string, RichRunInfo>,
 ): RunEntry[] {
-  const entries: RunEntry[] = freeRuns.map(run => ({
-    key: `f:${run.ref}`, date: run.date, title: 'Run',
-    distanceM: run.distanceM, durationS: run.durationS, notes: run.notes, freeRun: run,
-  }))
+  const entries: RunEntry[] = freeRuns.map((run) => {
+    const rich = richRuns?.get(run.ref)
+    const entry: RunEntry = {
+      key: `f:${run.ref}`, date: run.date, title: rich?.title ?? 'Run',
+      distanceM: run.distanceM, durationS: run.durationS, notes: run.notes, freeRun: run,
+    }
+    if (rich) entry.activityId = run.ref
+    return entry
+  })
   for (const week of plan?.weeks ?? []) {
     for (const day of week.days) {
       if (day.session.type === 'rest' || !done.has(day.date)) continue
@@ -50,4 +67,9 @@ export function logSummary(log: Pick<RunLog, 'distanceM' | 'durationS' | 'notes'
     log.durationS ? `${Math.round(log.durationS / 60)} min` : null,
     formatPace(paceSecondsPerKm(log)) || null,
   ].filter(Boolean).join(' · ')
+}
+
+/** Link target for a history entry's detail page, or null for plain logs. */
+export function runDetailPath(entry: Pick<RunEntry, 'activityId'>): string | null {
+  return entry.activityId ? `/runs/${encodeURIComponent(entry.activityId)}` : null
 }

@@ -1,0 +1,199 @@
+<!doctype html>
+<!-- Copy of spikes/map-capture/index.html for the WebView test. Keep in sync. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Trakio spike S4 — map capture</title>
+  <!-- Spike only: MapLibre from a CDN. Production bundles maplibre-gl via npm and lazy-loads it. -->
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); background: #0b0b0b; color: #f2f2f2; font: 15px/1.4 system-ui, sans-serif; }
+    h1 { font-size: 18px; margin: 0 0 4px; }
+    .muted { color: #9a9a9a; font-size: 13px; }
+    #map { width: 360px; height: 360px; max-width: 100%; border-radius: 8px; overflow: hidden; margin: 12px 0; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    td { border-top: 1px solid #262626; padding: 6px 4px; vertical-align: top; }
+    td:first-child { color: #9a9a9a; width: 45%; }
+    .pass { color: #3ddc84; } .fail { color: #ff5a5a; } .info { color: #f2f2f2; }
+    button { font: inherit; padding: 12px 16px; border-radius: 8px; border: 1px solid #333; background: #222; color: #f2f2f2; min-height: 44px; margin: 8px 8px 0 0; }
+    img { max-width: 100%; border-radius: 8px; margin-top: 12px; }
+    pre { background: #111; padding: 10px; border-radius: 8px; font-size: 12px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Trakio M0 spike S4 — map capture</h1>
+  <p class="muted">Checks that a free vector map renders and can be captured into a PNG for run snapshots (PLAN §3.9, §3.11). Query options: <code>?style=&lt;style URL&gt;</code>, <code>?center=lon,lat</code>.</p>
+  <div id="map" role="img" aria-label="Test map with a sample 5 km route"></div>
+  <table id="results"><tbody></tbody></table>
+  <button id="rerun">Run again</button>
+  <button id="copy">Copy results</button>
+  <img id="out" alt="Captured snapshot test image" hidden />
+  <pre id="text" hidden></pre>
+
+  <script>
+  (() => {
+    'use strict'
+    const params = new URLSearchParams(location.search)
+    const STYLE = params.get('style') || 'https://tiles.openfreemap.org/styles/liberty'
+    const center = (params.get('center') || '-0.1527,51.5313').split(',').map(Number)
+    const tbody = document.querySelector('#results tbody')
+    const results = []
+    function result(name, status, detail) {
+      results.push({ name, status, detail })
+      const tr = document.createElement('tr')
+      tr.innerHTML = `<td></td><td class="${status}"></td>`
+      tr.children[0].textContent = name
+      tr.children[1].textContent = `${status === 'info' ? '' : status.toUpperCase() + ' '}${detail ?? ''}`
+      tbody.appendChild(tr)
+    }
+
+    function environment() {
+      result('User agent', 'info', navigator.userAgent)
+      result('Origin', 'info', location.origin)
+      result('Device pixel ratio', 'info', String(window.devicePixelRatio))
+      const probe = document.createElement('canvas')
+      const gl = probe.getContext('webgl2') || probe.getContext('webgl')
+      if (!gl) { result('WebGL', 'fail', 'not available — map must fall back to the route-only diagram'); return false }
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info')
+      result('WebGL', 'pass', `${gl instanceof (window.WebGL2RenderingContext || Object) ? 'WebGL2' : 'WebGL1'} · ${dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'renderer hidden'}`)
+      result('MAX_TEXTURE_SIZE', 'info', String(gl.getParameter(gl.MAX_TEXTURE_SIZE)))
+      return true
+    }
+
+    // Large 2D canvas limits decide how tall a long-run snapshot can be (iOS caps canvas area).
+    async function canvasLimits() {
+      for (const h of [4000, 8000, 16000]) {
+        const c = document.createElement('canvas')
+        c.width = 1080; c.height = h
+        const ctx = c.getContext('2d')
+        let ok = false
+        if (ctx) {
+          ctx.fillStyle = '#123'; ctx.fillRect(0, 0, 1080, h)
+          const blob = await new Promise(r => { try { c.toBlob(r, 'image/png') } catch { r(null) } })
+          ok = !!blob && blob.size > 0
+        }
+        result(`2D canvas 1080×${h} → PNG`, ok ? 'pass' : 'fail', ok ? '' : 'too large on this device — use columns / cap height')
+      }
+    }
+
+    function sampleRoute() {
+      // ~5 km wobbly loop around the centre, as a stand-in for a recorded run.
+      const [lon0, lat0] = center
+      const R = 5000 / (2 * Math.PI)
+      const mLat = 111320
+      const mLon = 111320 * Math.cos(lat0 * Math.PI / 180)
+      const coords = []
+      for (let i = 0; i <= 360; i++) {
+        const a = (i / 360) * 2 * Math.PI
+        const r = R * (1 + 0.12 * Math.sin(5 * a))
+        coords.push([lon0 + (r * Math.sin(a)) / mLon, lat0 + (r * (1 - Math.cos(a)) - R) / mLat])
+      }
+      return coords
+    }
+
+    function run() {
+      tbody.innerHTML = ''
+      results.length = 0
+      document.getElementById('out').hidden = true
+      if (!environment() || !window.maplibregl) {
+        if (!window.maplibregl) result('MapLibre script', 'fail', 'did not load (offline or CDN blocked)')
+        return
+      }
+      result('Style URL', 'info', STYLE)
+      const el = document.getElementById('map')
+      const pixelRatio = 1080 / el.clientWidth
+      const t0 = performance.now()
+      let settled = false
+      const map = new maplibregl.Map({
+        container: el, style: STYLE, center, zoom: 13, pixelRatio,
+        preserveDrawingBuffer: true, attributionControl: { compact: true }, interactive: false,
+      })
+      const timeout = setTimeout(() => {
+        if (!settled) result('Tiles settled (idle) within 20 s', 'fail', 'map never went idle — slow network, blocked tiles or WebGL issue')
+      }, 20000)
+      map.on('error', (e) => result('Map error', 'fail', String(e && e.error && e.error.message || e)))
+      map.once('load', () => {
+        result('Style loaded', 'pass', `${Math.round(performance.now() - t0)} ms`)
+        const coords = sampleRoute()
+        map.addSource('route', { type: 'geojson', data: { type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} } })
+        map.addLayer({ id: 'route-casing', type: 'line', source: 'route', paint: { 'line-color': '#000', 'line-width': 7, 'line-opacity': 0.5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } })
+        map.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': '#fc4c02', 'line-width': 4 }, layout: { 'line-cap': 'round', 'line-join': 'round' } })
+        // Start/finish drawn as GL layers: DOM markers are NOT part of the canvas capture.
+        map.addSource('ends', { type: 'geojson', data: { type: 'FeatureCollection', features: [
+          { type: 'Feature', geometry: { type: 'Point', coordinates: coords[0] }, properties: { kind: 'start' } },
+          { type: 'Feature', geometry: { type: 'Point', coordinates: coords.at(-1) }, properties: { kind: 'finish' } },
+        ] } })
+        map.addLayer({ id: 'ends', type: 'circle', source: 'ends', paint: { 'circle-radius': 7, 'circle-color': ['match', ['get', 'kind'], 'start', '#3ddc84', '#ff5a5a'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } })
+        const lons = coords.map(c => c[0]); const lats = coords.map(c => c[1])
+        map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], { padding: 30, animate: false })
+        map.once('idle', () => {
+          settled = true
+          clearTimeout(timeout)
+          result('Tiles settled (idle)', 'pass', `${Math.round(performance.now() - t0)} ms from start`)
+          capture(map)
+        })
+      })
+    }
+
+    async function capture(map) {
+      const mapCanvas = map.getCanvas()
+      result('Map canvas size', 'info', `${mapCanvas.width}×${mapCanvas.height} px`)
+      try {
+        const url = mapCanvas.toDataURL('image/png')
+        result('Map canvas toDataURL', url.length > 1000 ? 'pass' : 'fail', `${Math.round(url.length / 1024)} KB data URL`)
+      } catch (e) {
+        result('Map canvas toDataURL', 'fail', `${e.name}: ${e.message} (tainted canvas → tiles lack CORS)`)
+      }
+      // Compose like the snapshot renderer: map + text on a 2D canvas, then PNG.
+      try {
+        const out = document.createElement('canvas')
+        out.width = 1080; out.height = 1500
+        const ctx = out.getContext('2d')
+        ctx.fillStyle = '#0b0b0b'; ctx.fillRect(0, 0, out.width, out.height)
+        ctx.drawImage(mapCanvas, 0, 0, 1080, 1080)
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 56px system-ui, sans-serif'
+        ctx.fillText('Morning Run · 5.00 km', 48, 1180)
+        ctx.font = '36px system-ui, sans-serif'; ctx.fillStyle = '#bbb'
+        ctx.fillText('25:12 · 5:02 /km · +42 m', 48, 1250)
+        ctx.font = '24px system-ui, sans-serif'
+        ctx.fillText('© OpenFreeMap © OpenMapTiles Data from OpenStreetMap', 48, 1450)
+        const blob = await new Promise((resolve, reject) => {
+          try { out.toBlob(b => (b ? resolve(b) : reject(new Error('toBlob returned null'))), 'image/png') } catch (e) { reject(e) }
+        })
+        result('Composite 1080×1500 PNG', 'pass', `${Math.round(blob.size / 1024)} KB`)
+        const img = document.getElementById('out')
+        img.src = URL.createObjectURL(blob)
+        img.hidden = false
+        // Blank-capture check: sample the map canvas; getImageData also throws if the canvas is tainted.
+        const probe = document.createElement('canvas')
+        probe.width = 64; probe.height = 64
+        const pctx = probe.getContext('2d')
+        pctx.drawImage(mapCanvas, 0, 0, 64, 64)
+        const px = pctx.getImageData(0, 0, 64, 64).data
+        const colours = new Set()
+        for (let i = 0; i < px.length; i += 4) colours.add((px[i] >> 4) << 8 | (px[i + 1] >> 4) << 4 | (px[i + 2] >> 4))
+        result('Captured map is not blank', colours.size > 12 ? 'pass' : 'fail', `${colours.size} distinct colours in a 64×64 sample${colours.size > 12 ? '' : ' — capture is blank (preserveDrawingBuffer/WebView issue)'}`)
+      } catch (e) {
+        result('Composite 1080×1500 PNG', 'fail', `${e.name}: ${e.message}`)
+      }
+      result('Attribution in canvas?', 'info', 'No — the attribution control is HTML. The snapshot must draw attribution text itself (as the composite does).')
+      await canvasLimits()
+      result('Done', 'info', `${new Date().toISOString()}`)
+    }
+
+    document.getElementById('rerun').addEventListener('click', () => location.reload())
+    document.getElementById('copy').addEventListener('click', async () => {
+      const text = results.map(r => `${r.status.toUpperCase().padEnd(5)} ${r.name}: ${r.detail ?? ''}`).join('\n')
+      const pre = document.getElementById('text')
+      pre.textContent = text
+      pre.hidden = false
+      try { await navigator.clipboard.writeText(text) } catch { /* WebView: select the text below instead */ }
+    })
+    window.addEventListener('load', run)
+  })()
+  </script>
+</body>
+</html>

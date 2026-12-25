@@ -39,6 +39,7 @@ describe('migrations', () => {
       '20261225000001_user_mode_state.sql',
       '20261226000000_offline_idempotency.sql',
       '20261226000001_remove_exercise_audio.sql',
+      '20261227000000_run_activities.sql',
     ])
   })
 
