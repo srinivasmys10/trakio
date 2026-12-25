@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Trakio</string>
+    <string name="title_activity_main">Trakio</string>
+    <string name="package_name">com.trakio.app</string>
+    <string name="custom_url_scheme">com.trakio.app</string>
+</resources>

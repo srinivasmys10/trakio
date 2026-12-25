@@ -441,6 +441,17 @@ export async function clearOfflineUserData(userId: string): Promise<void> {
   await refreshOfflineStatus()
 }
 
+/**
+ * Refresh status and drain the queue when the app comes back to the
+ * foreground (used by the native shell as well as browser focus events).
+ */
+export function syncWhenForeground(): void {
+  if (typeof window === 'undefined') return
+  publishSnapshot({ online: !isBrowserOffline() })
+  void refreshOfflineStatus()
+  if (!isBrowserOffline()) void syncNow()
+}
+
 export function startOfflineSync(initialUserId?: string | null): void {
   ensureSubscriptions()
   if (initialUserId !== undefined) setActiveOfflineUser(initialUserId)
@@ -460,9 +471,8 @@ export function startOfflineSync(initialUserId?: string | null): void {
     void refreshOfflineStatus()
   }
   const onVisibility = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && !isBrowserOffline()) {
-      void refreshOfflineStatus()
-      void syncNow()
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      syncWhenForeground()
     }
   }
   window.addEventListener('online', onOnline)

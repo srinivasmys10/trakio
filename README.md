@@ -254,6 +254,9 @@ Vite prints the local URL (normally `http://localhost:5173`).
 | `npm run test:integration` | Run the two-user RLS suite against the local Supabase stack (`db:start` + `db:reset` first) |
 | `npm run db:start` / `db:stop` / `db:reset` | Start / stop the local Supabase stack, re-apply migrations |
 | `npm run db:types` | Generate TypeScript database types from the local schema |
+| `npm run native:sync` | Build the web app and sync `dist/` + config into Android and iOS |
+| `npm run mobile:assets` | Regenerate native app icons and splash screens from `assets/icon.svg` |
+| `npm run android:open` / `npm run ios:open` | Open the native project in Android Studio / Xcode |
 
 ---
 
@@ -545,6 +548,9 @@ Run this once against the target Supabase project and deployment:
   contract, security policies, design system and local persistence keys.
 - [docs/decoupling.md](./docs/decoupling.md) — backend seam invariants, auth
   gateway, authorization checklist and export/restore runbook.
+- [docs/native.md](./docs/native.md) — Capacitor Android/iOS Phase 1 setup,
+  native runtime behaviour, build requirements, verification evidence and
+  device checklist.
 - [PERFORMANCE.md](./PERFORMANCE.md) — profiling method, the startup layout
   bottleneck that was found, before/after benchmarks, and why the 10× target
   was not reachable for this workload.

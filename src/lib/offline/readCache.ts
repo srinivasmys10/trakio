@@ -1,3 +1,4 @@
+import { isDeviceOffline } from '../connectivity'
 import { isConnectivityError } from '../errors'
 import { getOfflineStorage, userScopedKey } from './storage'
 
@@ -12,7 +13,7 @@ export interface CachedEntry<T> {
 }
 
 export function isBrowserOffline(): boolean {
-  return typeof navigator !== 'undefined' && navigator.onLine === false
+  return isDeviceOffline()
 }
 
 function cacheKey(userId: string, key: string): string {

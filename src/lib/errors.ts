@@ -1,3 +1,4 @@
+import { isDeviceOffline } from './connectivity'
 import { getErrorStatus, isNetworkError, isTimeoutError } from './retry'
 
 export interface AppError extends Error {
@@ -23,12 +24,7 @@ export function isConnectivityError(e: unknown): boolean {
 
 /** True when a write should be queued for later sync instead of failing. */
 export function isQueueableError(e: unknown): boolean {
-  return isBrowserOfflineSafe() || isConnectivityError(e)
-}
-
-// Kept local so errors.ts stays free of browser storage imports.
-function isBrowserOfflineSafe(): boolean {
-  return typeof navigator !== 'undefined' && navigator.onLine === false
+  return isDeviceOffline() || isConnectivityError(e)
 }
 
 const NETWORK_MESSAGE = 'Network error. Please check your connection and try again.'

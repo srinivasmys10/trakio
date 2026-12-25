@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import BodyDiagram from './BodyDiagram'
 import { useAuth } from '../../hooks/useAuth'
 import { useFavourites } from '../../hooks/useFavourites'
@@ -51,6 +51,17 @@ export default function ExerciseDetail({
   const [confirmPublish, setConfirmPublish] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [discarding, setDiscarding] = useState(false)
+  const publishTriggerRef = useRef<HTMLButtonElement>(null)
+  const publishCancelRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (confirmPublish) publishCancelRef.current?.focus()
+  }, [confirmPublish])
+
+  const closePublishConfirm = () => {
+    setConfirmPublish(false)
+    publishTriggerRef.current?.focus()
+  }
 
   const isFavourite = favourites.has(exercise.id)
   const toggleFavourite = () => toggleFavouriteId(exercise.id)
@@ -167,6 +178,7 @@ export default function ExerciseDetail({
               </button>
               {canManage && isDraft && onPublish && (
                 <button
+                  ref={publishTriggerRef}
                   type="button"
                   onClick={() => { setConfirmPublish(true); setDeleteError('') }}
                   disabled={saving || publishing || discarding}
@@ -255,6 +267,11 @@ export default function ExerciseDetail({
               role="alertdialog"
               aria-labelledby={`${confirmId}-title`}
               aria-describedby={`${confirmId}-desc`}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || publishing) return
+                event.preventDefault()
+                closePublishConfirm()
+              }}
               style={{
                 marginTop: 14, padding: 14, borderRadius: 16,
                 border: '1px solid color-mix(in srgb, var(--green) 45%, var(--border))',
@@ -281,8 +298,9 @@ export default function ExerciseDetail({
                   }}
                 >{publishing ? 'Publishing…' : 'Yes, publish'}</button>
                 <button
+                  ref={publishCancelRef}
                   type="button"
-                  onClick={() => setConfirmPublish(false)}
+                  onClick={closePublishConfirm}
                   disabled={publishing}
                   style={{
                     minHeight: 44, padding: '0 16px', borderRadius: 999,
