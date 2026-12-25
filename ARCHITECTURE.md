@@ -1,7 +1,7 @@
 # Trakio — Architecture
 
 > A mobile-first training companion with two features: a flexible weekly
-> **Workout Planner** (with a shared exercise library and optional voice cues)
+> **Workout Planner** (with a shared exercise library)
 > and **Running** (free run logging plus five prebuilt plans). Built as a static React SPA
 > that talks directly to Supabase.
 
@@ -11,7 +11,7 @@
 
 | Feature | Routes | Persistence |
 |---|---|---|
-| **Workout Planner** — week plan, per-exercise and per-day completion, six-month activity heatmap, shared exercise library with optional voice cues | `/`, `/workout` | Supabase tables `workout_plans`, `workout_day_completions`, `exercise_library`; audio in Supabase Storage |
+| **Workout Planner** — week plan, per-exercise and per-day completion, six-month activity heatmap, shared exercise library | `/`, `/workout` | Supabase tables `workout_plans`, `workout_day_completions`, `exercise_library` |
 | **Running** — log any run, or start a prebuilt plan (base, 5K, 10K, half, sub-3:30 marathon) with week view and all-weeks overview | `/running` (`/marathon` redirects) | Supabase tables `running_enrollments`, `free_runs`, `marathon_completions`, `marathon_run_logs` |
 
 Authentication is required for all routes. The legacy 14K plan, gym splits,
@@ -28,7 +28,7 @@ removed.
 | Language | TypeScript 5.9 (strict project references) |
 | Build | Vite 8 + `@vitejs/plugin-react` + React Compiler (Babel preset) |
 | Styling | Plain CSS custom properties + inline style objects (no CSS framework) |
-| Backend | Supabase: Postgres, Auth (email/password + optional Google OAuth with PKCE), Storage |
+| Backend | Supabase: Postgres, Auth (email/password + optional Google OAuth with PKCE); no file storage |
 | Testing | Vitest (`src/**/*.test.ts`) |
 | Linting | ESLint 9 flat config, `typescript-eslint`, React Hooks/Refresh plugins |
 | Hosting | Static build (`dist/`) with `public/_redirects` SPA fallback |
@@ -43,8 +43,13 @@ trakio/
 ├── vite.config.ts             # React + self-hosted OCR assets + generated sw.js
 ├── vitest.config.ts           # Vitest (node environment)
 ├── public/_redirects          # SPA fallback → /index.html
+├── docs/
+│   ├── SSR_PLAN.md            # server-rendering plan
+│   └── decoupling.md          # backend boundary invariants + export/restore runbook
+├── scripts/db/
+│   └── export-restore-dry-run.mjs  # PGlite export/restore verification
 ├── supabase/
-│   └── migrations/            # baseline schema/RLS, completion timestamp, indexes
+│   └── migrations/            # schema/RLS/triggers/RPC, 15 migrations in order
 ├── src/
 │   ├── main.tsx               # StrictMode > BrowserRouter > App
 │   ├── App.tsx                # auth gate, shell, routes, feature registry
@@ -57,20 +62,25 @@ trakio/
 │   │   ├── marathonPlan.ts    # sub-3:30 definitions, session metadata
 │   │   └── runningPlans.ts    # prebuilt plan catalogue, dating, progress keys
 │   ├── lib/                   # data access + pure helpers (no React imports)
-│   │   ├── supabase.ts        # Supabase client (PKCE, fetch timeout wrapper)
+│   │   ├── supabase.ts        # compatibility re-export of backend/supabase/client
+│   │   ├── backend/
+│   │   │   ├── auth.ts        # backend-neutral AuthGateway contract
+│   │   │   └── supabase/
+│   │   │       ├── client.ts  # only @supabase/supabase-js importer (PKCE, fetch timeout)
+│   │   │       └── auth.ts    # Supabase AuthGateway implementation
 │   │   ├── http.ts            # fetchWithTimeout
 │   │   ├── retry.ts           # backoff + jitter, retry classification
 │   │   ├── db.ts              # runDb: retry + safe error mapping
 │   │   ├── errors.ts          # safe user-facing errors, AppError
 │   │   ├── authErrors.ts      # auth/OAuth error sanitization
-│   │   ├── auth.ts            # sign-up / sign-in / Google / sign-out
+│   │   ├── auth.ts            # app-facing auth API + access token helper
 │   │   ├── accountCleanup.ts  # sign-out/account-switch cache + offline cleanup
 │   │   ├── localStore.ts      # typed localStorage helpers + sign-out cleanup
 │   │   ├── dates.ts           # local-time ISO date/week helpers
 │   │   ├── mappers.ts         # DB row → domain mappers + URL validation
 │   │   ├── favourites.ts      # server favourites + legacy localStorage import
 │   │   ├── marathonProgress.ts# server per-plan, date-keyed progress + legacy import
-│   │   ├── exerciseLibrary.ts # exercise_library CRUD + audio upload/delete
+│   │   ├── exerciseLibrary.ts # exercise_library CRUD + offline drafts
 │   │   ├── workoutBuilder.ts  # focus-based day/week exercise selection
 │   │   ├── workoutPlan.ts     # workout slots, day completions, heatmap
 │   │   └── offline/           # IndexedDB cache/queue/drafts, replay, sync, SW source
@@ -103,7 +113,6 @@ trakio/
 │   │   │   ├── LibraryPanel.tsx    # search, filter, grouped list, CRUD
 │   │   │   ├── ExerciseDetail.tsx  # detail, favourite, plan, owner actions
 │   │   │   ├── ExerciseForm.tsx
-│   │   │   ├── AudioRecorder.tsx
 │   │   │   └── BodyDiagram.tsx
 │   │   ├── overview/
 │   │   │   └── WorkoutCalendar.tsx # heatmap, stats, recent sessions
@@ -128,13 +137,20 @@ trakio/
 Dependency direction is one-way:
 
 ```text
-pages → features → components / hooks → lib → supabase-js
+pages → features → components / hooks → lib app-facing modules
+                                              ↓
+                                      backend adapters → Supabase
 features → data
 ```
 
 `lib/` never imports React. `pages/` are thin route entry points that re-export
 the feature components, so route-level code splitting can lazy-load each
-feature without coupling pages to implementation details.
+feature without coupling pages to implementation details. ESLint enforces the
+backend boundary: UI layers (`features`, `hooks`, `components`, `modes`,
+`pages`, `App`, `main`) cannot import the Supabase client, backend adapters or
+generated database types, and `@supabase/supabase-js` is imported only inside
+`src/lib/backend/supabase/`. See `docs/decoupling.md` for the invariants and
+future migration path.
 
 ---
 
@@ -215,6 +231,16 @@ back/forward restores tabs and weeks and a reload lands on the same view.
 - `getCurrentUser()` (network `auth.getUser`)
 - `getSessionUser()` / `subscribeAuthUser()` for `useAuth`
 - `getAuthUserId()` — cached local-session id used by data queries
+- `getAccessToken()` / `getAuthHeader()` — current bearer token/header for future
+  backend calls (null/empty when signed out)
+
+Auth is behind a gateway seam: `lib/backend/auth.ts` defines the neutral
+`AuthGateway` contract and `lib/backend/supabase/auth.ts` implements it by
+wrapping `supabase.auth` and its localStorage session key. `lib/auth.ts` keeps
+the existing app-facing API and maps gateway users to `AuthUser`, so UI and
+data modules never depend on Supabase Auth types or raw SDK methods. A future
+auth provider only needs to implement `AuthGateway` and replace the adapter
+import.
 
 Sign-in is **email-only**. Username-to-email lookup was removed because it
 required an unauthenticated read of `user_profiles`, which exposed PII and
@@ -249,7 +275,8 @@ hooks:
 
 - `useWorkoutPlan(weekStart)` — slots, day completions, mutations, optimistic
   updates and silent resync after failures.
-- `useExerciseLibrary()` — library list plus add/update/remove and audio upload.
+- `useExerciseLibrary()` — library list plus add/update/remove and explicit
+  offline draft publishing/discarding.
 - `useLastPerformed(selectedExerciseId)` — latest completion date from a
   prefetched cache.
 - `useToday()` — local ISO date that refreshes at midnight and on tab focus.
@@ -293,8 +320,8 @@ Tabs:
 
 Exercise detail is shared between the planner and library. It includes a back
 link, type/area/dose pills, a favourite toggle, title, front/back muscle
-diagram, numbered instructions, a validated audio cue, a “last performed” card,
-and “Plan this exercise” (adds it to today and navigates to the Week Plan).
+diagram, numbered instructions, a “last performed” card, and “Plan this
+exercise” (adds it to today and navigates to the Week Plan).
 Favourites are stored per user in `exercise_favourites` with optimistic toggles
 (`lib/favourites.ts`, `useFavourites`).
 
@@ -316,11 +343,11 @@ request.
 - Owner-scoped update/delete (`id` + `created_by = current user`) plus an
   affected-row check.
 
-Audio cues were removed on 2026-12-24: there is no recording, upload or
-playback any more. `exercise_library.audio_url` and the `exercise-audio`
-bucket remain in the database (migrations are additive) but nothing reads or
-writes them. Avatars are restricted to known HTTPS identity-provider hosts by
-`safeAvatarUrl()`.
+Audio cues were removed completely: there is no recording, upload, playback or
+database column/storage bucket for them. Migration 15 drops
+`exercise_library.audio_url`, deletes any legacy `exercise-audio` objects and
+removes the bucket and its policies. Avatars are restricted to known HTTPS
+identity-provider hosts by `safeAvatarUrl()`.
 
 
 ### Workout builder: shuffle and fresh-first
@@ -607,9 +634,10 @@ mode show a toast with **Undo** after removing an exercise or clearing a day;
 
 Apply in filename order:
 
-1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS, signup trigger,
-   storage bucket and storage policies. Written to be safe on both fresh and
-   existing deployments (`create table if not exists`, `add column if not
+1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS and signup
+   trigger (historical baseline also created the legacy `exercise-audio`
+   bucket/policies, removed by migration 15). Written to be safe on both fresh
+   and existing deployments (`create table if not exists`, `add column if not
    exists`, policies dropped and re-created).
 2. `20261222000000_add_workout_slot_completed_at.sql` — adds
    `workout_plans.completed_at` and backfills it from day completions, then
@@ -643,6 +671,9 @@ Apply in filename order:
     `client_mutation_id` columns plus unique indexes on
     `workout_plans(user_id, client_mutation_id)` and
     `exercise_library(created_by, client_mutation_id)` for idempotent replay.
+15. `20261226000001_remove_exercise_audio.sql` — contract cleanup: drops
+    `exercise_library.audio_url`, deletes legacy `exercise-audio` storage
+    objects, removes the bucket and drops its four storage policies.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -681,7 +712,6 @@ Postgres (PGlite) and asserts schema, triggers and RLS.
 | `impact_areas` | `text[]` | default `'{}'` |
 | `default_sets` | `integer` | default `3` |
 | `default_reps` | `text` | default `'10'` |
-| `audio_url` | `text` | nullable; validated before playback |
 | `sort_order` | `integer` | default `0` |
 | `created_by` | `uuid` | owner id, default `auth.uid()`, FK to `auth.users` |
 | `client_mutation_id` | `text` | nullable idempotency key; unique per creator |
@@ -833,19 +863,12 @@ constraint created by migration 7 without editing history.
 
 ### Storage
 
-Bucket `exercise-audio`:
-
-- public read,
-- 5 MB file-size limit,
-- allowed MIME types: `audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg`,
-  `audio/wav`,
-- object paths `{userId}/{uuid}.{ext}`,
-- insert/update/delete policies require
-  `(storage.foldername(name))[1] = auth.uid()::text`.
-
-The client validates size and MIME type before upload, uses `upsert: false`,
-and only deletes objects inside its own folder. Storage policies remain the
-authoritative control.
+The app uses no Supabase Storage buckets. Migration 15 removes the legacy
+`exercise-audio` bucket, its objects and its storage policies, and drops
+`exercise_library.audio_url`. There is no client upload/download path to keep
+aligned with future storage providers; if file media is added later, route it
+through a small storage gateway and store object keys rather than provider
+URLs.
 
 ### Client-side hardening
 
@@ -859,8 +882,8 @@ authoritative control.
   relations and unknown enum values.
 - Raw Postgres/PostgREST errors are mapped to safe messages by `lib/errors.ts`
   and `lib/authErrors.ts`.
-- Audio and avatar URLs are validated against the storage bucket / known HTTPS
-  identity-provider hosts before being rendered.
+- Avatar URLs are restricted to known HTTPS identity-provider hosts before
+  being rendered.
 
 ### Removed tables
 
@@ -933,9 +956,9 @@ re-implement local-time arithmetic.
   attempts with exponential backoff and jitter. Non-idempotent inserts opt out
   of ambiguous retries and only retry explicit pre-commit rejections
   (429/503), so a retry cannot duplicate rows.
-- `src/lib/supabase.ts` installs a 15-second fetch timeout
-  (`src/lib/http.ts`); stalled requests abort and become retryable instead of
-  hanging the UI.
+- `src/lib/backend/supabase/client.ts` (re-exported by `src/lib/supabase.ts`)
+  installs a 15-second fetch timeout (`src/lib/http.ts`); stalled requests
+  abort and become retryable instead of hanging the UI.
 - `src/lib/errors.ts` maps raw database/network failures to safe user-facing
   messages and tags them with an `AppError` code. Schema details never reach
   the UI.
@@ -1011,8 +1034,11 @@ npm test          # vitest run
 
 - Node.js `^20.19.0` or `>=22.12.0` is required by Vite 8.
 - `.env` requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`;
-  `src/lib/supabase.ts` throws at import time if either is missing. Use
-  `.env.example` as the template. Never put a service-role key in the client.
+  `src/lib/backend/supabase/client.ts` throws at import time if either is
+  missing. Use `.env.example` as the template. Never put a service-role key in
+  the client.
+- `npm run test:db` runs migration/RLS checks in PGlite; `npm run test:restore`
+  performs the export/restore dry run documented in `docs/decoupling.md`.
 - Deploy the static `dist/` output. `public/_redirects` provides the SPA
   fallback; other hosts need an equivalent rewrite to `index.html`.
 - Environment variables are injected at build time.
@@ -1052,7 +1078,8 @@ by the unit suite:
 - Apply migrations in order and verify the signup trigger creates a profile.
 - Two-user RLS check: shared library reads, owner-only library writes,
   per-user workout isolation.
-- Audio upload acceptance and rejection (oversize, wrong MIME, wrong folder).
+- Migration 15 removes the legacy `exercise-audio` bucket, policies and
+  `exercise_library.audio_url` column on the target project.
 - Email confirmation, email sign-in, Google PKCE sign-in, sign-out cleanup.
 - Keyboard navigation, focus visibility, light/dark themes, reduced motion and
   narrow mobile layout.

@@ -1,5 +1,5 @@
 import { isValidISODate } from '../../lib/dates'
-import type { Json } from '../../types/supabase'
+import type { Json } from '../../types/json'
 import { readCheckIn, type GaugeCheckIn, type GaugeStorage } from './model'
 
 // ─── Gauge account payload + local cache helpers ─────────────────────────────

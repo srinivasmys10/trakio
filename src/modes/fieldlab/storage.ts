@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { addDays } from '../../lib/dates'
 import { loadModeState, saveModeState } from '../../lib/modeState'
 import { readString, writeString } from '../../lib/localStore'
-import type { Json } from '../../types/supabase'
+import type { Json } from '../../types/json'
 import { daysBetween } from '../marathon'
 
 // ─── Field Lab notebook (account-backed with local cache) ────────────────────

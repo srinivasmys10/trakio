@@ -8,7 +8,7 @@ import {
 import {
   MUTATION_TYPES, type ModeStateDeletePayload, type ModeStateSavePayload,
 } from './offline/mutationTypes'
-import type { Json } from '../types/supabase'
+import type { Json } from '../types/json'
 import type { UserModeStateRow } from '../types/rows'
 import type { ModeId } from './modeIds'
 

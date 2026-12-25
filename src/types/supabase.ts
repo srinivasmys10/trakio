@@ -69,14 +69,14 @@ isOneToOne: false
                   ]
                 },"exercise_library": {
                   Row: {
-                    "archived_at": string | null,"audio_url": string | null,"client_mutation_id"?: string | null,"created_at": string,"created_by": string | null,"default_reps": string,"default_sets": number,"description": string,"exercise_type": string,"id": number,"impact_areas": (string)[],"name": string,"sort_order": number
+                    "archived_at": string | null,"client_mutation_id"?: string | null,"created_at": string,"created_by": string | null,"default_reps": string,"default_sets": number,"description": string,"exercise_type": string,"id": number,"impact_areas": (string)[],"name": string,"sort_order": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "archived_at"?: string | null,"audio_url"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name": string,"sort_order"?: number
+                    "archived_at"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name": string,"sort_order"?: number
                   }
                   Update: {
-                    "archived_at"?: string | null,"audio_url"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name"?: string,"sort_order"?: number
+                    "archived_at"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name"?: string,"sort_order"?: number
                   }
                   Relationships: [
                     

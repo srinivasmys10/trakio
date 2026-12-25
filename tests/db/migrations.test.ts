@@ -37,6 +37,8 @@ describe('migrations', () => {
       '20261224000004_hidden_exercises.sql',
       '20261225000000_expand_preferred_mode.sql',
       '20261225000001_user_mode_state.sql',
+      '20261226000000_offline_idempotency.sql',
+      '20261226000001_remove_exercise_audio.sql',
     ])
   })
 
@@ -333,20 +335,55 @@ describe('row level security', () => {
     expect((await db.query('select 1 from public.exercise_favourites')).rows).toHaveLength(1)
   })
 
-  it('restricts storage writes to the user folder', async () => {
-    await signInAs(db, USER_A)
-    await db.query(
-      `insert into storage.objects (bucket_id, name) values ('exercise-audio', $1)`,
-      [`${USER_A}/note.webm`],
-    )
-    await expectRejected(
-      db.query(
-        `insert into storage.objects (bucket_id, name) values ('exercise-audio', $1)`,
-        [`${USER_B}/note.webm`],
-      ),
-    )
-    const readable = await db.query('select id from storage.objects')
-    expect(readable.rows).toHaveLength(1)
+  it('removes the unused audio column, bucket, policies and objects', async () => {
+    const upgradeDb = await createTestDb({
+      afterMigration: async (file, testDb) => {
+        if (file !== '20261220000000_baseline_schema_and_rls.sql') return
+        await testDb.query(
+          `insert into storage.objects (bucket_id, name) values ('exercise-audio', $1)`,
+          [`${USER_A}/legacy-note.webm`],
+        )
+        await testDb.query(
+          `insert into public.exercise_library (name, audio_url, created_by) values ('Legacy audio cue', 'https://example.test/cue.webm', $1)`,
+          [USER_A],
+        )
+      },
+    })
+    try {
+      const columns = await queryAsSuperuser<{ column_name: string }>(
+        upgradeDb,
+        `select column_name from information_schema.columns
+          where table_schema = 'public' and table_name = 'exercise_library' and column_name = 'audio_url'`,
+      )
+      expect(columns).toEqual([])
+
+      const buckets = await queryAsSuperuser<{ id: string }>(
+        upgradeDb,
+        `select id from storage.buckets where id = 'exercise-audio'`,
+      )
+      expect(buckets).toEqual([])
+
+      const objects = await queryAsSuperuser<{ id: string }>(
+        upgradeDb,
+        `select id from storage.objects where bucket_id = 'exercise-audio'`,
+      )
+      expect(objects).toEqual([])
+
+      const policies = await queryAsSuperuser<{ policyname: string }>(
+        upgradeDb,
+        `select policyname from pg_policies
+          where schemaname = 'storage' and tablename = 'objects' and policyname like 'exercise_audio_%'`,
+      )
+      expect(policies).toEqual([])
+
+      const exercises = await queryAsSuperuser<{ name: string }>(
+        upgradeDb,
+        `select name from public.exercise_library where name = 'Legacy audio cue'`,
+      )
+      expect(exercises).toHaveLength(1)
+    } finally {
+      await upgradeDb.close()
+    }
   })
 })
 

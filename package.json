@@ -15,6 +15,7 @@
     "db:reset": "supabase db reset",
     "db:types": "supabase gen types typescript --local --schema public > src/types/supabase.ts",
     "test:db": "vitest run --config vitest.db.config.ts",
+    "test:restore": "node scripts/db/export-restore-dry-run.mjs",
     "test:integration": "node scripts/run-integration.mjs"
   },
   "dependencies": {

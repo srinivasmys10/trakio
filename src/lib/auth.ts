@@ -1,13 +1,13 @@
-import { supabase, supabaseUrl } from './supabase'
 import { mapAuthCallbackError, mapAuthError } from './authErrors'
 import { clearLocalUserData } from './localStore'
 import { appError, toAppError } from './errors'
+import { supabaseAuthGateway } from './backend/supabase/auth'
+import type { BackendAuthUser } from './backend/auth'
 import type { AuthUser } from '../types'
-import type { User } from '@supabase/supabase-js'
 
 // ─── Shape helpers ────────────────────────────────────────────────────────────
 
-export function toAuthUser(raw: Pick<User, 'id' | 'email' | 'user_metadata' | 'app_metadata'>): AuthUser {
+export function toAuthUser(raw: BackendAuthUser): AuthUser {
   const meta = (raw.user_metadata ?? {}) as Record<string, unknown>
   const appMeta = (raw.app_metadata ?? {}) as Record<string, unknown>
   const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
@@ -55,21 +55,18 @@ export async function signUpWithEmail(
     normalizedUsername = normalizeUsername(username)
   }
 
-  const { data, error } = await supabase.auth.signUp({
+  const { user, hasSession, error } = await supabaseAuthGateway.signUp({
     email: email.trim().toLowerCase(),
     password,
-    options: {
-      data: {
-        ...(displayName ? { full_name: displayName } : {}),
-        ...(normalizedUsername ? { username: normalizedUsername } : {}),
-      },
+    metadata: {
+      ...(displayName ? { full_name: displayName } : {}),
+      ...(normalizedUsername ? { username: normalizedUsername } : {}),
     },
   })
   if (error) throw new Error(mapAuthError(error, 'signup'))
-  if (!data.user) throw new Error(mapAuthError(null, 'signup'))
+  if (!user) throw new Error(mapAuthError(null, 'signup'))
 
-  const needsEmailConfirmation = !data.session
-  return { user: toAuthUser(data.user), needsEmailConfirmation }
+  return { user: toAuthUser(user), needsEmailConfirmation: !hasSession }
 }
 
 // ─── Sign in with email + password ────────────────────────────────────────────
@@ -77,26 +74,19 @@ export async function signUpWithEmail(
 // unauthenticated read of user_profiles (PII exposure + enumeration oracle).
 
 export async function signInWithEmail(email: string, password: string): Promise<AuthUser> {
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email: email.trim().toLowerCase(),
+  const { user, error } = await supabaseAuthGateway.signInWithPassword(
+    email.trim().toLowerCase(),
     password,
-  })
+  )
   if (error) throw new Error(mapAuthError(error, 'signin'))
-  if (!data.user) throw new Error(mapAuthError(null, 'signin'))
-  return toAuthUser(data.user)
+  if (!user) throw new Error(mapAuthError(null, 'signin'))
+  return toAuthUser(user)
 }
 
 // ─── Sign in with Google ──────────────────────────────────────────────────────
 
 export async function signInWithGoogle(): Promise<void> {
-  const { error } = await supabase.auth.signInWithOAuth({
-    provider: 'google',
-    options: {
-      redirectTo: window.location.origin,
-      // No `access_type: offline` / `prompt: consent`: avoids storing a Google
-      // refresh token in the browser session when offline access isn't needed.
-    },
-  })
+  const { error } = await supabaseAuthGateway.signInWithOAuth('google', window.location.origin)
   if (error) throw new Error(mapAuthError(error, 'google'))
 }
 
@@ -125,7 +115,7 @@ export async function signOut(): Promise<void> {
   const offlineUserId = cachedUserId ?? getStoredSessionUser()?.id ?? null
   let resultError: unknown = null
   try {
-    const { error } = await supabase.auth.signOut()
+    const { error } = await supabaseAuthGateway.signOut()
     resultError = error
   } catch (e: unknown) {
     resultError = e
@@ -145,24 +135,36 @@ export async function signOut(): Promise<void> {
 // ─── Get current user ─────────────────────────────────────────────────────────
 
 export async function getCurrentUser(): Promise<AuthUser | null> {
-  const { data: { user }, error } = await supabase.auth.getUser()
+  const { user, error } = await supabaseAuthGateway.getUser()
   if (error) throw toAppError(error, 'Could not verify your session. Please sign in again.', 'auth')
   return user ? toAuthUser(user) : null
 }
 
-// ─── Session subscription helpers (used by useAuth) ──────────────────────────
+// ─── Session helpers (used by useAuth and future API adapters) ────────────────
 
 export async function getSessionUser(): Promise<AuthUser | null> {
-  const { data, error } = await supabase.auth.getSession()
+  const { session, error } = await supabaseAuthGateway.getSession()
   if (error) throw toAppError(error, 'Could not read your session. Please sign in again.', 'auth')
-  return data.session?.user ? toAuthUser(data.session.user) : null
+  return session?.user ? toAuthUser(session.user) : null
+}
+
+/** Current access token for future backend calls, or null when signed out. */
+export async function getAccessToken(): Promise<string | null> {
+  const { session, error } = await supabaseAuthGateway.getSession()
+  if (error) throw toAppError(error, 'Could not read your session. Please sign in again.', 'auth')
+  return session?.accessToken || null
+}
+
+/** Bearer auth header for future backend calls; empty when signed out. */
+export async function getAuthHeader(): Promise<Record<string, string>> {
+  const token = await getAccessToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
 }
 
 export function subscribeAuthUser(cb: (user: AuthUser | null) => void): () => void {
-  const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+  return supabaseAuthGateway.onAuthStateChange((session) => {
     cb(session?.user ? toAuthUser(session.user) : null)
   })
-  return () => subscription.unsubscribe()
 }
 
 // ─── Fast auth user id (local session, cached) ────────────────────────────────
@@ -177,30 +179,8 @@ export function subscribeAuthUser(cb: (user: AuthUser | null) => void): () => vo
  * malformed entries fall through to the normal async auth flow.
  */
 export function getStoredSessionUser(): AuthUser | null {
-  try {
-    if (typeof localStorage === 'undefined') return null
-    const key = `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token`
-    const raw = localStorage.getItem(key)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as {
-      user?: unknown
-      expires_at?: unknown
-      access_token?: unknown
-      refresh_token?: unknown
-    } | null
-    if (!parsed || typeof parsed !== 'object') return null
-    // Mirror the fields Supabase requires on a persisted session, rejecting
-    // malformed or expired entries before trusting their user id.
-    if (typeof parsed.access_token !== 'string' || !parsed.access_token) return null
-    if (typeof parsed.refresh_token !== 'string' || !parsed.refresh_token) return null
-    if (typeof parsed.expires_at !== 'number' || !Number.isFinite(parsed.expires_at)) return null
-    if (parsed.expires_at * 1000 <= Date.now()) return null
-    const user = parsed.user as Record<string, unknown> | undefined
-    if (!user || typeof user !== 'object' || typeof user.id !== 'string' || !user.id) return null
-    return toAuthUser(user as unknown as Pick<User, 'id' | 'email' | 'user_metadata' | 'app_metadata'>)
-  } catch {
-    return null
-  }
+  const session = supabaseAuthGateway.getStoredSession()
+  return session ? toAuthUser(session.user) : null
 }
 
 let cachedUserId: string | null = null
@@ -210,8 +190,8 @@ let authListenerAttached = false
 function ensureAuthListener(): void {
   if (authListenerAttached) return
   authListenerAttached = true
-  supabase.auth.onAuthStateChange((_event, session) => {
-    cachedUserId = session?.user?.id ?? null
+  supabaseAuthGateway.onAuthStateChange((session) => {
+    cachedUserId = session?.user.id ?? null
   })
 }
 
@@ -225,16 +205,16 @@ export async function getAuthUserId(): Promise<string> {
   }
   if (cachedUserId) return cachedUserId
   if (!inflightUserId) {
-    inflightUserId = supabase.auth.getSession()
-      .then(({ data, error }) => {
+    inflightUserId = supabaseAuthGateway.getSession()
+      .then(({ session, error }) => {
         if (error) {
           throw toAppError(error, 'Could not verify your session. Please sign in again.', 'auth')
         }
-        if (!data.session?.user) {
+        if (!session?.user) {
           throw appError('not-authenticated', 'Not authenticated')
         }
-        cachedUserId = data.session.user.id
-        return data.session.user.id
+        cachedUserId = session.user.id
+        return session.user.id
       })
       .finally(() => { inflightUserId = null })
   }

@@ -88,7 +88,7 @@ authentication and Postgres data.
 | UI | React 19, React Router 6 |
 | Language | TypeScript 5.9 (strict) |
 | Build | Vite 8, React Compiler |
-| Backend | Supabase: Postgres, Auth, Storage |
+| Backend | Supabase: Postgres, Auth |
 | Styling | Plain CSS custom properties and inline styles |
 | Tests | Vitest |
 | Lint | ESLint 9 flat config + `typescript-eslint` |
@@ -135,8 +135,9 @@ file.
 
 Apply the SQL migrations in `supabase/migrations/` **in filename order**:
 
-1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS policies, signup
-   trigger, storage bucket and storage policies.
+1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS policies and
+   signup trigger (the historical baseline also created the legacy
+   `exercise-audio` bucket and policies, dropped by migration 15).
 2. `20261222000000_add_workout_slot_completed_at.sql` — adds the per-slot
    completion timestamp and backfills it.
 3. `20261222000001_add_performance_indexes.sql` — indexes plus the
@@ -178,6 +179,14 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order**:
     `user_mode_state`, one size-limited JSON object per `(user, mode)` with
     owner-only RLS for mode-native account data (Field Lab notebook, Gauge
     check-ins).
+14. `20261226000000_offline_idempotency.sql` — **additive only**: adds nullable
+    `client_mutation_id` columns and unique indexes on
+    `workout_plans(user_id, client_mutation_id)` and
+    `exercise_library(created_by, client_mutation_id)` for idempotent offline
+    replay.
+15. `20261226000001_remove_exercise_audio.sql` — removes the unused audio
+    schema: drops `exercise_library.audio_url`, deletes legacy objects from the
+    `exercise-audio` bucket, removes the bucket and drops its storage policies.
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -216,11 +225,10 @@ npm run db:types     # generate src/types/supabase.ts from the local schema
 
 #### Storage
 
-The app no longer uses file storage: audio cues were removed. The baseline
-migration still creates the `exercise-audio` bucket and the
-`exercise_library.audio_url` column still exists, because migrations here only
-add things. Both are unused; you can empty or delete the bucket and drop the
-column yourself once you no longer need old recordings.
+No Supabase Storage bucket is used. Audio cues were removed entirely, and
+migration 15 deletes any legacy objects in the `exercise-audio` bucket, removes
+the bucket and its policies, and drops `exercise_library.audio_url`. If you
+still want to keep old recordings, export them before applying migration 15.
 
 ### 4. Run locally
 
@@ -242,6 +250,7 @@ Vite prints the local URL (normally `http://localhost:5173`).
 | `npm run lint` | Run ESLint |
 | `npm test` | Run the Vitest suite once |
 | `npm run test:db` | Apply all migrations to embedded Postgres (PGlite) and run schema/RLS tests — no Docker needed |
+| `npm run test:restore` | Export/restore dry run of all `public` tables between fresh migrated PGlite databases |
 | `npm run test:integration` | Run the two-user RLS suite against the local Supabase stack (`db:start` + `db:reset` first) |
 | `npm run db:start` / `db:stop` / `db:reset` | Start / stop the local Supabase stack, re-apply migrations |
 | `npm run db:types` | Generate TypeScript database types from the local schema |
@@ -274,9 +283,12 @@ src/
 ```
 
 Dependency direction is one-way:
-`pages → features → components/hooks → lib → supabase-js`, with
-`features → data`. See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full
-contract, security model and route/query-parameter details.
+`pages → features → components/hooks → lib app-facing modules → backend adapters`,
+with `features → data`. UI code cannot import Supabase clients, adapters or
+generated types (enforced by ESLint). See [ARCHITECTURE.md](./ARCHITECTURE.md)
+for the full contract, security model and route/query-parameter details, and
+[docs/decoupling.md](./docs/decoupling.md) for backend boundaries and the
+export/restore runbook.
 
 ---
 
@@ -412,8 +424,12 @@ The database suite (`npm run test:db`) applies every migration to an embedded
 Postgres (PGlite) with minimal `auth`/`storage` stubs and checks column types,
 the contract drop of the legacy `completed` boolean, the signup trigger, the
 archive-on-delete trigger and RLS for two users across all tables, the
-last-performed RPC and storage writes. `npm run test:integration` repeats the RLS checks through PostgREST
-with two real Auth users against a running local Supabase stack.
+last-performed RPC, offline idempotency keys and removal of the legacy audio
+schema. `npm run test:restore` exports every `public` table from a migrated
+fresh database and verifies the rows restore identically into another one
+(see `docs/decoupling.md`). `npm run test:integration` repeats the RLS checks
+through PostgREST with two real Auth users against a running local Supabase
+stack.
 
 There are no browser end-to-end tests; use the manual checklist below for UI
 and auth verification.
@@ -449,7 +465,7 @@ off on a device.
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all fourteen migrations in order and confirm they succeed.
+- [ ] Apply all fifteen migrations in order and confirm they succeed.
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.
@@ -527,6 +543,8 @@ Run this once against the target Supabase project and deployment:
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — routing, feature modules, database
   contract, security policies, design system and local persistence keys.
+- [docs/decoupling.md](./docs/decoupling.md) — backend seam invariants, auth
+  gateway, authorization checklist and export/restore runbook.
 - [PERFORMANCE.md](./PERFORMANCE.md) — profiling method, the startup layout
   bottleneck that was found, before/after benchmarks, and why the 10× target
   was not reachable for this workload.

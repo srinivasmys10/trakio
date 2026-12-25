@@ -1,25 +1,5 @@
-import { createClient } from '@supabase/supabase-js'
-import { fetchWithTimeout, DEFAULT_REQUEST_TIMEOUT_MS } from './http'
-
-export const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string
-const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string
-
-if (!supabaseUrl || !supabaseKey) {
-  throw new Error('Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY in .env')
-}
-
-export const supabase = createClient(supabaseUrl, supabaseKey, {
-  // Abort stalled requests instead of hanging the UI forever; data-layer
-  // retries then run with backoff on timeout/network failures.
-  global: {
-    fetch: (input, init) => fetchWithTimeout(input, init, DEFAULT_REQUEST_TIMEOUT_MS),
-  },
-  auth: {
-    // PKCE binds the OAuth callback to a verifier in this browser, preventing
-    // login CSRF / session fixation via crafted token fragments.
-    flowType: 'pkce',
-    detectSessionInUrl: true,
-    persistSession: true,
-    autoRefreshToken: true,
-  },
-})
+// Compatibility import path for the existing data layer. The Supabase SDK is
+// configured in `src/lib/backend/supabase/client.ts`; new UI/domain code should
+// use app-facing modules and must not import this file directly (enforced by
+// ESLint).
+export { supabase, supabaseUrl } from './backend/supabase/client'

@@ -4,7 +4,7 @@ import { appError } from './errors'
 import { runDb } from './db'
 import { LS_KEYS, readString, writeString } from './localStore'
 import { DEFAULT_SPLIT, parseSplit, type WeekSplit } from './weekSplit'
-import type { Json } from '../types/supabase'
+import type { Json } from '../types/json'
 
 // ─── Build-my-week split, saved with the account ─────────────────────────────
 // Stored on `user_profiles.week_split` and mirrored in localStorage (tagged with

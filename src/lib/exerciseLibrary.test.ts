@@ -1,21 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isAppError } from './errors'
 
-const { supabaseMock, authIdMock, bucketMock } = vi.hoisted(() => {
-  const bucketMock = {
-    upload: vi.fn(),
-    remove: vi.fn(),
-    getPublicUrl: vi.fn(),
-  }
-  return {
-    bucketMock,
-    supabaseMock: {
-      from: vi.fn(),
-      storage: { from: vi.fn() },
-    },
-    authIdMock: vi.fn(),
-  }
-})
+const { supabaseMock, authIdMock } = vi.hoisted(() => ({
+  supabaseMock: { from: vi.fn() },
+  authIdMock: vi.fn(),
+}))
 
 vi.mock('./supabase', () => ({
   supabase: supabaseMock,
@@ -47,7 +36,7 @@ function query(result: QueryResult) {
 
 const exRow: ExerciseLibraryRow = {
   id: 7, name: 'Squat', description: 'Bend', exercise_type: 'lower_body',
-  impact_areas: ['quads'], default_sets: 3, default_reps: '10', audio_url: null,
+  impact_areas: ['quads'], default_sets: 3, default_reps: '10',
   sort_order: 1, created_by: 'user-1', archived_at: null, created_at: '2026-01-01T00:00:00Z',
 }
 
@@ -64,10 +53,6 @@ beforeEach(() => {
   resetOfflineStorageForTests()
   clearExerciseCache()
   authIdMock.mockResolvedValue('user-1')
-  bucketMock.getPublicUrl.mockReturnValue({
-    data: { publicUrl: 'https://project.supabase.co/storage/v1/object/public/exercise-audio/user-1/new.webm' },
-  })
-  supabaseMock.storage.from.mockReturnValue(bucketMock)
 })
 
 afterEach(() => {
@@ -267,7 +252,6 @@ describe('deleteExercise', () => {
     expect(q.eq).toHaveBeenCalledWith('created_by', 'user-1')
     expect(q.is).toHaveBeenCalledWith('archived_at', null)
     expect(q.delete).not.toHaveBeenCalled()
-    expect(bucketMock.remove).not.toHaveBeenCalled()
   })
 })
 
