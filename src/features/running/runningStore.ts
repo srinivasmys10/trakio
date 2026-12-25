@@ -7,7 +7,8 @@ import {
   addFreeRun, deleteFreeRun, loadActiveEnrollment, loadFreeRuns, startEnrollment, stopEnrollment, updateFreeRun,
   type Enrollment, type FreeRun, type FreeRunInput,
 } from '../../lib/running'
-import { toErrorMessage } from '../../lib/errors'
+import { isConnectivityError, toErrorMessage } from '../../lib/errors'
+import { isBrowserOffline } from '../../lib/offline/readCache'
 import { createStore, useStore } from '../../hooks/useStore'
 
 // ─── Running state shared by the standard Running page and every mode ────────
@@ -45,11 +46,32 @@ function planFor(enrollment: Enrollment | null): { plan: MarathonPlanDefinition 
   return { plan, validDates: new Set(plan.weeks.flatMap(week => week.days.map(day => day.date))) }
 }
 
+function canUseOfflineFallback(error: unknown): boolean {
+  return isBrowserOffline() || isConnectivityError(error)
+}
+
+async function loadWithOfflineFallback<T>(request: Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await request
+  } catch (error) {
+    if (canUseOfflineFallback(error)) return fallback
+    throw error
+  }
+}
+
 async function loadPlanProgress(enrollment: Enrollment | null) {
   const { plan, validDates } = planFor(enrollment)
   if (!plan) return { plan, validDates, done: new Set<string>(), logs: new Map<string, RunLog>() }
-  const [done, logs] = await Promise.all([loadMarathonProgress(plan.id, validDates), loadRunLogs(plan.id)])
-  return { plan, validDates, done, logs }
+  try {
+    const [done, logs] = await Promise.all([loadMarathonProgress(plan.id, validDates), loadRunLogs(plan.id)])
+    return { plan, validDates, done, logs }
+  } catch (error) {
+    // A plan started offline may not have progress or logs cached yet.
+    if (canUseOfflineFallback(error)) {
+      return { plan, validDates, done: new Set<string>(), logs: new Map<string, RunLog>() }
+    }
+    throw error
+  }
 }
 
 export function loadRunning(owner: string, force = false): Promise<void> {
@@ -60,7 +82,10 @@ export function loadRunning(owner: string, force = false): Promise<void> {
   }
   store.set(state => ({ ...(state.owner === owner ? state : EMPTY), owner, status: 'loading', error: null }))
   const request = (async () => {
-    const [enrollment, freeRuns] = await Promise.all([loadActiveEnrollment(), loadFreeRuns()])
+    const [enrollment, freeRuns] = await Promise.all([
+      loadWithOfflineFallback(loadActiveEnrollment(), null),
+      loadWithOfflineFallback(loadFreeRuns(), []),
+    ])
     const progress = await loadPlanProgress(enrollment)
     if (store.get().owner !== owner) return
     store.set({ owner, status: 'ready', error: null, enrollment, ...progress, freeRuns })
@@ -171,6 +196,12 @@ export function useRunningState(owner: string | null): RunningState {
   const state = useStore(store)
   useEffect(() => {
     if (owner) void loadRunning(owner)
+  }, [owner])
+  useEffect(() => {
+    if (!owner) return
+    const onSynced = () => { void loadRunning(owner, true) }
+    window.addEventListener('trakio:offline-synced', onSynced)
+    return () => window.removeEventListener('trakio:offline-synced', onSynced)
   }, [owner])
   return state.owner === owner ? state : EMPTY
 }

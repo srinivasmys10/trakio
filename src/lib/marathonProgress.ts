@@ -2,7 +2,11 @@ import { supabase } from './supabase'
 import { getAuthUserId } from './auth'
 import { runDb } from './db'
 import { isValidISODate } from './dates'
+import { isQueueableError } from './errors'
 import { LS_KEYS, readStringArray } from './localStore'
+import { enqueueMutation } from './offline/queue'
+import { isBrowserOffline, patchCachedValue, readThroughCache } from './offline/readCache'
+import { MUTATION_TYPES, type MarathonSetPayload } from './offline/mutationTypes'
 
 // ─── Date-keyed marathon progress (per plan, server-backed) ───────────────────
 // Progress lives in `marathon_completions` keyed by (user_id, plan_id, date).
@@ -13,6 +17,10 @@ import { LS_KEYS, readStringArray } from './localStore'
 export function marathonStorageKey(planId: string): string {
   const safe = planId.replace(/[^a-zA-Z0-9_-]/g, '_') || 'default'
   return `${LS_KEYS.marathonPrefix}${safe}`
+}
+
+function marathonCacheKey(planId: string): string {
+  return `marathon:${planId}`
 }
 
 function readLegacyDates(planId: string, validDates?: ReadonlySet<string>): string[] {
@@ -33,47 +41,67 @@ interface MarathonDateRow {
   date: string
 }
 
+async function patchMarathonCache(
+  userId: string,
+  planId: string,
+  update: (current: string[]) => string[],
+): Promise<void> {
+  await patchCachedValue<string[]>(userId, marathonCacheKey(planId), current => update(current ?? []))
+}
+
 /** Loads completed dates for one plan (optionally filtered to valid plan dates). */
 export async function loadMarathonProgress(
   planId: string,
   validDates?: ReadonlySet<string>,
 ): Promise<Set<string>> {
   const userId = await getAuthUserId()
-  const rows = await runDb<MarathonDateRow[]>(
-    async () => {
-      const { data, error } = await supabase
-        .from('marathon_completions')
-        .select('date')
-        .eq('user_id', userId)
-        .eq('plan_id', planId)
-      return { data: (data as MarathonDateRow[] | null) ?? [], error }
-    },
-    { fallback: 'Could not load your marathon progress. Please try again.' },
-  )
+  const dates = await readThroughCache<string[]>(userId, marathonCacheKey(planId), async () => {
+    const rows = await runDb<MarathonDateRow[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('marathon_completions')
+          .select('date')
+          .eq('user_id', userId)
+          .eq('plan_id', planId)
+        return { data: (data as MarathonDateRow[] | null) ?? [], error }
+      },
+      { fallback: 'Could not load your marathon progress. Please try again.' },
+    )
+
+    const loaded = new Set<string>()
+    for (const row of rows ?? []) {
+      if (!isValidISODate(row.date)) continue
+      if (validDates && !validDates.has(row.date)) continue
+      loaded.add(row.date)
+    }
+
+    const legacy = readLegacyDates(planId, validDates)
+    if (legacy.length > 0) {
+      for (const date of legacy) loaded.add(date)
+      if (!isBrowserOffline()) {
+        try {
+          const { error } = await supabase
+            .from('marathon_completions')
+            .upsert(
+              legacy.map(date => ({ user_id: userId, plan_id: planId, date })),
+              { onConflict: 'user_id,plan_id,date', ignoreDuplicates: true },
+            )
+          if (!error) clearLegacyDates(planId)
+        } catch {
+          // Keep the legacy key and retry on the next load.
+        }
+      }
+    }
+
+    return [...loaded]
+  })
 
   const out = new Set<string>()
-  for (const row of rows ?? []) {
-    if (!isValidISODate(row.date)) continue
-    if (validDates && !validDates.has(row.date)) continue
-    out.add(row.date)
+  for (const date of dates ?? []) {
+    if (!isValidISODate(date)) continue
+    if (validDates && !validDates.has(date)) continue
+    out.add(date)
   }
-
-  const legacy = readLegacyDates(planId, validDates)
-  if (legacy.length > 0) {
-    for (const date of legacy) out.add(date)
-    try {
-      const { error } = await supabase
-        .from('marathon_completions')
-        .upsert(
-          legacy.map(date => ({ user_id: userId, plan_id: planId, date })),
-          { onConflict: 'user_id,plan_id,date', ignoreDuplicates: true },
-        )
-      if (!error) clearLegacyDates(planId)
-    } catch {
-      // Keep the legacy key and retry on the next load.
-    }
-  }
-
   return out
 }
 
@@ -87,32 +115,59 @@ export async function setMarathonDate(
   if (!planId.trim() || planId.length > 64) return
   const userId = await getAuthUserId()
 
-  if (completed) {
-    await runDb<null>(
-      async () => {
-        const { data, error } = await supabase
-          .from('marathon_completions')
-          .upsert(
-            { user_id: userId, plan_id: planId, date },
-            { onConflict: 'user_id,plan_id,date', ignoreDuplicates: true },
-          )
-        return { data: data as null, error }
-      },
-      { fallback: 'Could not update your marathon progress. Please try again.' },
-    )
-  } else {
-    await runDb<null>(
-      async () => {
-        const { data, error } = await supabase
-          .from('marathon_completions')
-          .delete()
-          .eq('user_id', userId)
-          .eq('plan_id', planId)
-          .eq('date', date)
-        return { data: data as null, error }
-      },
-      { fallback: 'Could not update your marathon progress. Please try again.' },
-    )
+  const queue = async () => {
+    const payload: MarathonSetPayload = { planId, date, completed }
+    await enqueueMutation(userId, MUTATION_TYPES.marathonSet, payload)
+    await patchMarathonCache(userId, planId, current => {
+      const next = new Set(current)
+      if (completed) next.add(date)
+      else next.delete(date)
+      return [...next]
+    })
+  }
+
+  if (isBrowserOffline()) {
+    await queue()
+    return
+  }
+
+  try {
+    if (completed) {
+      await runDb<null>(
+        async () => {
+          const { data, error } = await supabase
+            .from('marathon_completions')
+            .upsert(
+              { user_id: userId, plan_id: planId, date },
+              { onConflict: 'user_id,plan_id,date', ignoreDuplicates: true },
+            )
+          return { data: data as null, error }
+        },
+        { fallback: 'Could not update your marathon progress. Please try again.' },
+      )
+    } else {
+      await runDb<null>(
+        async () => {
+          const { data, error } = await supabase
+            .from('marathon_completions')
+            .delete()
+            .eq('user_id', userId)
+            .eq('plan_id', planId)
+            .eq('date', date)
+          return { data: data as null, error }
+        },
+        { fallback: 'Could not update your marathon progress. Please try again.' },
+      )
+    }
+    await patchMarathonCache(userId, planId, current => {
+      const next = new Set(current)
+      if (completed) next.add(date)
+      else next.delete(date)
+      return [...next]
+    })
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    await queue()
   }
 }
 

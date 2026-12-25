@@ -3,8 +3,19 @@ import { getAuthUserId } from './auth'
 import { rowToDayCompletion, rowToSlot } from './mappers'
 import { localISO } from './dates'
 import { runDb } from './db'
-import { appError } from './errors'
-import type { WorkoutSlot, NewWorkoutSlot, DayCompletion, Weekday } from '../types'
+import { appError, isQueueableError } from './errors'
+import { getCachedExerciseLibrary } from './exerciseLibrary'
+import { enqueueMutation, newMutationId } from './offline/queue'
+import {
+  getCachedValue, isBrowserOffline, patchCachedByPrefix, patchCachedValue, readThroughCache,
+} from './offline/readCache'
+import { nextLocalId } from './offline/tempIds'
+import {
+  MUTATION_TYPES,
+  type DayClearPayload, type DayCompletePayload, type SlotAddEntry, type SlotAddManyPayload,
+  type SlotCompletePayload, type SlotRemovePayload, type SlotUpdatePayload,
+} from './offline/mutationTypes'
+import type { ExerciseLibraryItem, WorkoutSlot, NewWorkoutSlot, DayCompletion, Weekday } from '../types'
 import type { WorkoutDayCompletionRow, WorkoutPlanRowWithExercise } from '../types/rows'
 
 // ─── Shared select (joined exercise) ─────────────────────────────────────────
@@ -17,39 +28,178 @@ const SLOT_SELECT = `
                      archived_at, created_at )
 `
 
+// ─── Offline read-cache helpers ───────────────────────────────────────────────
+
+export function weekSlotsCacheKey(weekStart: string): string {
+  return `week:${weekStart}:slots`
+}
+
+export function weekDaysCacheKey(weekStart: string): string {
+  return `week:${weekStart}:days`
+}
+
+async function patchWeekSlots(
+  userId: string,
+  weekStart: string,
+  update: (current: WorkoutSlot[]) => WorkoutSlot[],
+): Promise<void> {
+  await patchCachedValue<WorkoutSlot[]>(userId, weekSlotsCacheKey(weekStart), current => update(current ?? []))
+}
+
+async function patchWeekDays(
+  userId: string,
+  weekStart: string,
+  update: (current: DayCompletion[]) => DayCompletion[],
+): Promise<void> {
+  await patchCachedValue<DayCompletion[]>(userId, weekDaysCacheKey(weekStart), current => update(current ?? []))
+}
+
+async function patchWeekSlotsIfCached(
+  userId: string,
+  weekStart: string,
+  update: (current: WorkoutSlot[]) => WorkoutSlot[],
+): Promise<void> {
+  const current = await getCachedValue<WorkoutSlot[]>(userId, weekSlotsCacheKey(weekStart))
+  if (current === null) return
+  await patchCachedValue<WorkoutSlot[]>(userId, weekSlotsCacheKey(weekStart), value => update(value ?? current))
+}
+
+async function patchWeekDaysIfCached(
+  userId: string,
+  weekStart: string,
+  update: (current: DayCompletion[]) => DayCompletion[],
+): Promise<void> {
+  const current = await getCachedValue<DayCompletion[]>(userId, weekDaysCacheKey(weekStart))
+  if (current === null) return
+  await patchCachedValue<DayCompletion[]>(userId, weekDaysCacheKey(weekStart), value => update(value ?? current))
+}
+
+async function exerciseForLocalSlot(userId: string, exerciseId: number): Promise<ExerciseLibraryItem> {
+  const inMemory = getCachedExerciseLibrary()
+  const found = inMemory?.find(ex => ex.id === exerciseId)
+  if (found) return found
+  const cachedLibrary = await getCachedValue<ExerciseLibraryItem[]>(userId, 'library')
+  const cached = cachedLibrary?.find(ex => ex.id === exerciseId)
+  if (cached) return cached
+  const now = new Date().toISOString()
+  return {
+    id: exerciseId,
+    name: 'Unknown exercise',
+    description: '',
+    exercise_type: 'other',
+    impact_areas: [],
+    default_sets: 3,
+    default_reps: '10',
+    sort_order: 0,
+    created_by: null,
+    created_at: now,
+  }
+}
+
+async function cachedWeekSlots(userId: string, weekStart: string): Promise<WorkoutSlot[]> {
+  return (await getCachedValue<WorkoutSlot[]>(userId, weekSlotsCacheKey(weekStart))) ?? []
+}
+
+
+async function patchCachedWeeksBySlot(
+  userId: string,
+  predicate: (slot: WorkoutSlot) => boolean,
+  update: (slot: WorkoutSlot) => WorkoutSlot,
+): Promise<void> {
+  await patchCachedByPrefix<WorkoutSlot[]>(userId, 'week:', (slots, key) => {
+    if (!key.endsWith(':slots')) return slots
+    let changed = false
+    const next = slots.map(slot => {
+      if (!predicate(slot)) return slot
+      changed = true
+      return update(slot)
+    })
+    return changed ? next : slots
+  })
+}
+
+function buildLocalSlot(
+  userId: string,
+  localId: number,
+  entry: SlotAddEntry,
+  exercise: ExerciseLibraryItem,
+): WorkoutSlot {
+  return {
+    id: localId,
+    user_id: userId,
+    week_start: entry.weekStart,
+    weekday: entry.weekday,
+    exercise_id: entry.exerciseId,
+    custom_sets: entry.customSets,
+    custom_reps: entry.customReps,
+    notes: entry.notes,
+    sort_order: entry.sortOrder,
+    completed: Boolean(entry.completedAt),
+    created_at: new Date().toISOString(),
+    exercise,
+  }
+}
+
+async function queueSlotAdds(
+  userId: string,
+  entries: Array<Omit<SlotAddEntry, 'localId'>>,
+  mutationId: string,
+): Promise<WorkoutSlot[]> {
+  const localEntries: SlotAddEntry[] = []
+  const slots: WorkoutSlot[] = []
+  for (const entry of entries) {
+    const localId = await nextLocalId(userId)
+    const full: SlotAddEntry = { ...entry, localId }
+    localEntries.push(full)
+    const exercise = await exerciseForLocalSlot(userId, entry.exerciseId)
+    slots.push(buildLocalSlot(userId, localId, full, exercise))
+  }
+  if (localEntries.length === 0) return []
+  await enqueueMutation<SlotAddManyPayload>(userId, MUTATION_TYPES.slotAdd, { entries: localEntries }, mutationId)
+  for (const week of new Set(slots.map(slot => slot.week_start))) {
+    const weekSlots = slots.filter(slot => slot.week_start === week)
+    await patchWeekSlots(userId, week, current => [...current, ...weekSlots])
+  }
+  return slots
+}
+
 // ─── Read ─────────────────────────────────────────────────────────────────────
 
 export async function loadWeekWorkout(weekStart: string): Promise<WorkoutSlot[]> {
   const userId = await getAuthUserId()
-  const data = await runDb<WorkoutPlanRowWithExercise[]>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_plans')
-        .select(SLOT_SELECT)
-        .eq('user_id', userId)
-        .eq('week_start', weekStart)
-        .order('weekday').order('sort_order')
-      return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
-    },
-    { fallback: 'Could not load your workout plan. Please try again.' },
-  )
-  return (data ?? []).map(rowToSlot)
+  return readThroughCache<WorkoutSlot[]>(userId, weekSlotsCacheKey(weekStart), async () => {
+    const data = await runDb<WorkoutPlanRowWithExercise[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .select(SLOT_SELECT)
+          .eq('user_id', userId)
+          .eq('week_start', weekStart)
+          .order('weekday').order('sort_order')
+        return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
+      },
+      { fallback: 'Could not load your workout plan. Please try again.' },
+    )
+    return (data ?? []).map(rowToSlot)
+  })
 }
 
 export async function loadDayCompletions(weekStart: string): Promise<DayCompletion[]> {
   const userId = await getAuthUserId()
-  const data = await runDb<WorkoutDayCompletionRow[]>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_day_completions')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('week_start', weekStart)
-      return { data: (data as WorkoutDayCompletionRow[] | null) ?? [], error }
-    },
-    { fallback: 'Could not load day completions. Please try again.' },
-  )
-  return (data ?? []).map(rowToDayCompletion)
+  return readThroughCache<DayCompletion[]>(userId, weekDaysCacheKey(weekStart), async () => {
+    const data = await runDb<WorkoutDayCompletionRow[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_day_completions')
+          .select('*')
+          .eq('user_id', userId)
+          .eq('week_start', weekStart)
+        return { data: (data as WorkoutDayCompletionRow[] | null) ?? [], error }
+      },
+      { fallback: 'Could not load day completions. Please try again.' },
+    )
+    return (data ?? []).map(rowToDayCompletion)
+  })
 }
 
 // ─── Add slot ─────────────────────────────────────────────────────────────────
@@ -78,28 +228,68 @@ export async function addWorkoutSlot(
   const userId = await getAuthUserId()
   let order = sortOrder
   if (order === undefined) {
-    order = (await countSlotsForDay(userId, slot.week_start, slot.weekday)) + 1
+    if (!isBrowserOffline()) {
+      try {
+        order = (await countSlotsForDay(userId, slot.week_start, slot.weekday)) + 1
+      } catch (error) {
+        if (!isQueueableError(error)) throw error
+        const cached = await cachedWeekSlots(userId, slot.week_start)
+        order = cached
+          .filter(s => s.week_start === slot.week_start && s.weekday === slot.weekday)
+          .reduce((max, s) => Math.max(max, s.sort_order), 0) + 1
+      }
+    } else {
+      const cached = await cachedWeekSlots(userId, slot.week_start)
+      order = cached
+        .filter(s => s.week_start === slot.week_start && s.weekday === slot.weekday)
+        .reduce((max, s) => Math.max(max, s.sort_order), 0) + 1
+    }
   }
 
-  const data = await runDb<WorkoutPlanRowWithExercise>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_plans')
-        .insert({
-          user_id: userId, week_start: slot.week_start, weekday: slot.weekday,
-          exercise_id: slot.exercise_id, custom_sets: slot.custom_sets ?? null,
-          custom_reps: slot.custom_reps ?? null, notes: slot.notes,
-          sort_order: order,
-        })
-        .select(SLOT_SELECT)
-        .single()
-      return { data: data as unknown as WorkoutPlanRowWithExercise | null, error }
-    },
-    // INSERT: avoid retrying ambiguous network failures that could duplicate rows.
-    { fallback: 'Could not add the exercise. Please try again.', idempotent: false },
-  )
-  if (!data) throw appError('data', 'Could not add the exercise. Please try again.')
-  return rowToSlot(data)
+  const mutationId = newMutationId()
+  const entryBase: Omit<SlotAddEntry, 'localId'> = {
+    weekStart: slot.week_start,
+    weekday: slot.weekday,
+    exerciseId: slot.exercise_id,
+    customSets: slot.custom_sets ?? null,
+    customReps: slot.custom_reps ?? null,
+    notes: slot.notes,
+    sortOrder: order,
+    completedAt: null,
+  }
+  if (isBrowserOffline()) {
+    const [created] = await queueSlotAdds(userId, [entryBase], mutationId)
+    return created
+  }
+
+  try {
+    const data = await runDb<WorkoutPlanRowWithExercise>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .insert({
+            user_id: userId, week_start: slot.week_start, weekday: slot.weekday,
+            exercise_id: slot.exercise_id, custom_sets: slot.custom_sets ?? null,
+            custom_reps: slot.custom_reps ?? null, notes: slot.notes,
+            sort_order: order,
+            client_mutation_id: mutationId,
+          })
+          .select(SLOT_SELECT)
+          .single()
+        return { data: data as unknown as WorkoutPlanRowWithExercise | null, error }
+      },
+      // INSERT: avoid retrying ambiguous network failures that could duplicate rows.
+      { fallback: 'Could not add the exercise. Please try again.', idempotent: false },
+    )
+    if (!data) throw appError('data', 'Could not add the exercise. Please try again.')
+    const created = rowToSlot(data)
+    await patchWeekSlotsIfCached(userId, slot.week_start, current => [...current, created])
+    return created
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    const [created] = await queueSlotAdds(userId, [entryBase], mutationId)
+    return created
+  }
 }
 
 // ─── Bulk add slots (workout builder) ────────────────────────────────────────
@@ -121,7 +311,21 @@ export async function addWorkoutSlots(
 ): Promise<WorkoutSlot[]> {
   if (entries.length === 0) return []
   const userId = await getAuthUserId()
-  const rows = entries.map(entry => ({
+  const mutationId = newMutationId()
+  const mutationEntries: Array<Omit<SlotAddEntry, 'localId'>> = entries.map(entry => ({
+    weekStart,
+    weekday: entry.weekday,
+    exerciseId: entry.exerciseId,
+    customSets: null,
+    customReps: null,
+    notes: '',
+    sortOrder: entry.sortOrder,
+    completedAt: null,
+  }))
+  if (isBrowserOffline()) {
+    return queueSlotAdds(userId, mutationEntries, mutationId)
+  }
+  const rows = entries.map((entry, index) => ({
     user_id: userId,
     week_start: weekStart,
     weekday: entry.weekday,
@@ -130,19 +334,29 @@ export async function addWorkoutSlots(
     custom_reps: null,
     notes: '',
     sort_order: entry.sortOrder,
+    client_mutation_id: `${mutationId}:${index}`,
   }))
 
-  const inserted = await runDb<WorkoutPlanRowWithExercise[]>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_plans')
-        .insert(rows)
-        .select(SLOT_SELECT)
-      return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
-    },
-    { fallback: 'Could not add the exercises. Please try again.', idempotent: false },
-  )
-  return (inserted ?? []).map(rowToSlot)
+  try {
+    const inserted = await runDb<WorkoutPlanRowWithExercise[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .insert(rows)
+          .select(SLOT_SELECT)
+        return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
+      },
+      { fallback: 'Could not add the exercises. Please try again.', idempotent: false },
+    )
+    const created = (inserted ?? []).map(rowToSlot)
+    if (created.length > 0) {
+      await patchWeekSlotsIfCached(userId, weekStart, current => [...current, ...created])
+    }
+    return created
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    return queueSlotAdds(userId, mutationEntries, mutationId)
+  }
 }
 
 // ─── Restore removed slots (Undo) ────────────────────────────────────────────
@@ -155,7 +369,20 @@ export async function restoreWorkoutSlots(slots: WorkoutSlot[]): Promise<Workout
   if (slots.length === 0) return []
   const userId = await getAuthUserId()
   const now = new Date().toISOString()
-  const rows = slots.map(slot => ({
+  const mutationId = newMutationId()
+  const mutationEntries: Array<Omit<SlotAddEntry, 'localId'>> = slots.map(slot => ({
+    weekStart: slot.week_start,
+    weekday: slot.weekday,
+    exerciseId: slot.exercise_id,
+    customSets: slot.custom_sets,
+    customReps: slot.custom_reps,
+    notes: slot.notes,
+    sortOrder: slot.sort_order,
+    completedAt: slot.completed ? now : null,
+  }))
+  const queueAll = () => queueSlotAdds(userId, mutationEntries, mutationId)
+  if (isBrowserOffline()) return queueAll()
+  const rows = slots.map((slot, index) => ({
     user_id: userId,
     week_start: slot.week_start,
     weekday: slot.weekday,
@@ -165,18 +392,29 @@ export async function restoreWorkoutSlots(slots: WorkoutSlot[]): Promise<Workout
     notes: slot.notes,
     sort_order: slot.sort_order,
     completed_at: slot.completed ? now : null,
+    client_mutation_id: `${mutationId}:${index}`,
   }))
-  const inserted = await runDb<WorkoutPlanRowWithExercise[]>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_plans')
-        .insert(rows)
-        .select(SLOT_SELECT)
-      return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
-    },
-    { fallback: 'Could not restore the exercises. Please try again.', idempotent: false },
-  )
-  return (inserted ?? []).map(rowToSlot)
+  try {
+    const inserted = await runDb<WorkoutPlanRowWithExercise[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .insert(rows)
+          .select(SLOT_SELECT)
+        return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
+      },
+      { fallback: 'Could not restore the exercises. Please try again.', idempotent: false },
+    )
+    const created = (inserted ?? []).map(rowToSlot)
+    for (const week of new Set(created.map(slot => slot.week_start))) {
+      const weekSlots = created.filter(slot => slot.week_start === week)
+      await patchWeekSlotsIfCached(userId, week, current => [...current, ...weekSlots])
+    }
+    return created
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    return queueAll()
+  }
 }
 
 // ─── Copy slots to another day / clear a day ─────────────────────────────────
@@ -192,44 +430,105 @@ export async function copyWorkoutSlots(
   const userId = await getAuthUserId()
   let base = baseSortOrder
   if (base === undefined) {
-    base = await countSlotsForDay(userId, targetWeekStart, targetWeekday)
+    if (!isBrowserOffline()) {
+      try {
+        base = await countSlotsForDay(userId, targetWeekStart, targetWeekday)
+      } catch (error) {
+        if (!isQueueableError(error)) throw error
+        const cached = await cachedWeekSlots(userId, targetWeekStart)
+        base = cached
+          .filter(s => s.week_start === targetWeekStart && s.weekday === targetWeekday)
+          .reduce((max, s) => Math.max(max, s.sort_order), 0)
+      }
+    } else {
+      const cached = await cachedWeekSlots(userId, targetWeekStart)
+      base = cached
+        .filter(s => s.week_start === targetWeekStart && s.weekday === targetWeekday)
+        .reduce((max, s) => Math.max(max, s.sort_order), 0)
+    }
   }
 
+  const mutationId = newMutationId()
+  const mutationEntries: Array<Omit<SlotAddEntry, 'localId'>> = source.map((s, i) => ({
+    weekStart: targetWeekStart,
+    weekday: targetWeekday,
+    exerciseId: s.exercise_id,
+    customSets: s.custom_sets,
+    customReps: s.custom_reps,
+    notes: s.notes,
+    sortOrder: base + i + 1,
+    completedAt: null,
+  }))
+  if (isBrowserOffline()) {
+    return queueSlotAdds(userId, mutationEntries, mutationId)
+  }
   const rows = source.map((s, i) => ({
     user_id: userId, week_start: targetWeekStart, weekday: targetWeekday,
     exercise_id: s.exercise_id, custom_sets: s.custom_sets, custom_reps: s.custom_reps,
     notes: s.notes, sort_order: base + i + 1,
+    client_mutation_id: `${mutationId}:${i}`,
   }))
 
-  const inserted = await runDb<WorkoutPlanRowWithExercise[]>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_plans')
-        .insert(rows)
-        .select(SLOT_SELECT)
-      return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
-    },
-    { fallback: 'Could not copy exercises. Please try again.', idempotent: false },
-  )
-  return (inserted ?? []).map(rowToSlot)
+  try {
+    const inserted = await runDb<WorkoutPlanRowWithExercise[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .insert(rows)
+          .select(SLOT_SELECT)
+        return { data: (data as unknown as WorkoutPlanRowWithExercise[] | null) ?? [], error }
+      },
+      { fallback: 'Could not copy exercises. Please try again.', idempotent: false },
+    )
+    const created = (inserted ?? []).map(rowToSlot)
+    if (created.length > 0) {
+      await patchWeekSlotsIfCached(userId, targetWeekStart, current => [...current, ...created])
+    }
+    return created
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    return queueSlotAdds(userId, mutationEntries, mutationId)
+  }
+}
+
+async function queueDayClear(userId: string, weekStart: string, weekday: Weekday): Promise<void> {
+  await enqueueMutation<DayClearPayload>(userId, MUTATION_TYPES.dayClear, { weekStart, weekday })
+  await patchWeekSlots(userId, weekStart, current => current.filter(
+    s => !(s.week_start === weekStart && s.weekday === weekday),
+  ))
+  await patchWeekDays(userId, weekStart, current => current.filter(
+    d => !(d.week_start === weekStart && d.weekday === weekday),
+  ))
 }
 
 /** Deletes every exercise on a day and clears that day's completion mark. */
 export async function clearWorkoutDay(weekStart: string, weekday: Weekday): Promise<void> {
   const userId = await getAuthUserId()
-  await Promise.all([
-    runDb<null>(
-      async () => {
-        const { data, error } = await supabase
-          .from('workout_plans')
-          .delete()
-          .eq('user_id', userId).eq('week_start', weekStart).eq('weekday', weekday)
-        return { data: data as null, error }
-      },
-      { fallback: 'Could not clear the day. Please try again.' },
-    ),
-    setDayCompletion(weekStart, weekday, false),
-  ])
+  if (isBrowserOffline()) {
+    await queueDayClear(userId, weekStart, weekday)
+    return
+  }
+  try {
+    await Promise.all([
+      runDb<null>(
+        async () => {
+          const { data, error } = await supabase
+            .from('workout_plans')
+            .delete()
+            .eq('user_id', userId).eq('week_start', weekStart).eq('weekday', weekday)
+          return { data: data as null, error }
+        },
+        { fallback: 'Could not clear the day. Please try again.' },
+      ),
+      setDayCompletion(weekStart, weekday, false),
+    ])
+    await patchWeekSlotsIfCached(userId, weekStart, current => current.filter(
+      s => !(s.week_start === weekStart && s.weekday === weekday),
+    ))
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    await queueDayClear(userId, weekStart, weekday)
+  }
 }
 
 // ─── Toggle exercise completion ───────────────────────────────────────────────
@@ -242,20 +541,40 @@ export async function setWorkoutSlotsCompleted(
   if (ids.length === 0) return
   const userId = await getAuthUserId()
   const stamp = completed ? completedAt : null
-  const data = await runDb<Array<{ id: number }>>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_plans')
-        .update({ completed_at: stamp })
-        .in('id', ids)
-        .eq('user_id', userId)          // defence in depth alongside RLS
-        .select('id')
-      return { data: (data as Array<{ id: number }> | null) ?? [], error }
-    },
-    { fallback: 'Could not update exercise completion. Please try again.' },
+  const payload: SlotCompletePayload = { ids, completed, completedAt }
+  const patchCache = () => patchCachedWeeksBySlot(
+    userId,
+    slot => ids.includes(slot.id),
+    slot => ({ ...slot, completed }),
   )
-  if ((data?.length ?? 0) === 0) {
-    throw appError('not-found', 'Workout slot was not found or could not be updated.')
+  const queue = async () => {
+    await enqueueMutation<SlotCompletePayload>(userId, MUTATION_TYPES.slotComplete, payload)
+    await patchCache()
+  }
+  if (isBrowserOffline()) {
+    await queue()
+    return
+  }
+  try {
+    const data = await runDb<Array<{ id: number }>>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .update({ completed_at: stamp })
+          .in('id', ids)
+          .eq('user_id', userId)          // defence in depth alongside RLS
+          .select('id')
+        return { data: (data as Array<{ id: number }> | null) ?? [], error }
+      },
+      { fallback: 'Could not update exercise completion. Please try again.' },
+    )
+    if ((data?.length ?? 0) === 0) {
+      throw appError('not-found', 'Workout slot was not found or could not be updated.')
+    }
+    await patchCache()
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    await queue()
   }
 }
 
@@ -360,43 +679,85 @@ export async function setDayCompletion(
   completed: boolean,
 ): Promise<DayCompletion | null> {
   const userId = await getAuthUserId()
+  const queueDay = async (): Promise<DayCompletion | null> => {
+    const payload: DayCompletePayload = { weekStart, weekday, completed }
+    await enqueueMutation<DayCompletePayload>(userId, MUTATION_TYPES.dayComplete, payload)
+    if (!completed) {
+      await patchWeekDays(userId, weekStart, current => current.filter(
+        d => !(d.week_start === weekStart && d.weekday === weekday),
+      ))
+      return null
+    }
+    const now = new Date().toISOString()
+    const localId = await nextLocalId(userId)
+    const row: DayCompletion = {
+      id: localId, user_id: userId, week_start: weekStart, weekday,
+      completed: true, completed_at: now,
+    }
+    await patchWeekDays(userId, weekStart, current => [
+      ...current.filter(d => !(d.week_start === weekStart && d.weekday === weekday)),
+      row,
+    ])
+    return row
+  }
+
+  if (isBrowserOffline()) return queueDay()
+
   if (!completed) {
-    await runDb<null>(
+    try {
+      await runDb<null>(
+        async () => {
+          const { data, error } = await supabase
+            .from('workout_day_completions')
+            .delete()
+            .eq('user_id', userId)
+            .eq('week_start', weekStart)
+            .eq('weekday', weekday)
+          return { data: data as null, error }
+        },
+        { fallback: 'Could not update day completion. Please try again.' },
+      )
+      await patchWeekDaysIfCached(userId, weekStart, current => current.filter(
+        d => !(d.week_start === weekStart && d.weekday === weekday),
+      ))
+      return null
+    } catch (error) {
+      if (!isQueueableError(error)) throw error
+      return queueDay()
+    }
+  }
+
+  try {
+    const data = await runDb<WorkoutDayCompletionRow>(
       async () => {
         const { data, error } = await supabase
           .from('workout_day_completions')
-          .delete()
-          .eq('user_id', userId)
-          .eq('week_start', weekStart)
-          .eq('weekday', weekday)
-        return { data: data as null, error }
+          .upsert(
+            {
+              user_id: userId,
+              week_start: weekStart,
+              weekday,
+              completed_at: new Date().toISOString(),
+            },
+            { onConflict: 'user_id,week_start,weekday' },
+          )
+          .select('*')
+          .single()
+        return { data: data as WorkoutDayCompletionRow | null, error }
       },
       { fallback: 'Could not update day completion. Please try again.' },
     )
-    return null
+    if (!data) throw appError('data', 'Could not update day completion. Please try again.')
+    const row = rowToDayCompletion(data)
+    await patchWeekDaysIfCached(userId, weekStart, current => [
+      ...current.filter(d => !(d.week_start === weekStart && d.weekday === weekday)),
+      row,
+    ])
+    return row
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    return queueDay()
   }
-
-  const data = await runDb<WorkoutDayCompletionRow>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_day_completions')
-        .upsert(
-          {
-            user_id: userId,
-            week_start: weekStart,
-            weekday,
-            completed_at: new Date().toISOString(),
-          },
-          { onConflict: 'user_id,week_start,weekday' },
-        )
-        .select('*')
-        .single()
-      return { data: data as WorkoutDayCompletionRow | null, error }
-    },
-    { fallback: 'Could not update day completion. Please try again.' },
-  )
-  if (!data) throw appError('data', 'Could not update day completion. Please try again.')
-  return rowToDayCompletion(data)
 }
 
 // ─── Update / Remove slot ─────────────────────────────────────────────────────
@@ -412,39 +773,82 @@ export async function updateWorkoutSlot(
   if ('custom_reps' in fields) patch.custom_reps = fields.custom_reps ?? null
   if ('notes' in fields) patch.notes = fields.notes ?? ''
 
-  const data = await runDb<Array<{ id: number }>>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_plans')
-        .update(patch)
-        .eq('id', id)
-        .eq('user_id', userId)
-        .select('id')
-      return { data: (data as Array<{ id: number }> | null) ?? [], error }
-    },
-    { fallback: 'Could not update the exercise. Please try again.' },
+  const applyCache = () => patchCachedWeeksBySlot(
+    userId,
+    slot => slot.id === id,
+    slot => ({ ...slot, ...patch }),
   )
-  if ((data?.length ?? 0) === 0) {
-    throw appError('not-found', 'Workout slot was not found or could not be updated.')
+  const queue = async () => {
+    const payload: SlotUpdatePayload = { id, fields: patch }
+    await enqueueMutation<SlotUpdatePayload>(userId, MUTATION_TYPES.slotUpdate, payload)
+    await applyCache()
+  }
+  if (isBrowserOffline()) {
+    await queue()
+    return
+  }
+  try {
+    const data = await runDb<Array<{ id: number }>>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .update(patch)
+          .eq('id', id)
+          .eq('user_id', userId)
+          .select('id')
+        return { data: (data as Array<{ id: number }> | null) ?? [], error }
+      },
+      { fallback: 'Could not update the exercise. Please try again.' },
+    )
+    if ((data?.length ?? 0) === 0) {
+      throw appError('not-found', 'Workout slot was not found or could not be updated.')
+    }
+    await applyCache()
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    await queue()
   }
 }
 
 export async function removeWorkoutSlot(id: number): Promise<void> {
   const userId = await getAuthUserId()
-  const data = await runDb<Array<{ id: number }>>(
-    async () => {
-      const { data, error } = await supabase
-        .from('workout_plans')
-        .delete()
-        .eq('id', id)
-        .eq('user_id', userId)
-        .select('id')
-      return { data: (data as Array<{ id: number }> | null) ?? [], error }
-    },
-    { fallback: 'Could not remove the exercise. Please try again.' },
-  )
-  if ((data?.length ?? 0) === 0) {
-    throw appError('not-found', 'Workout slot was not found or could not be deleted.')
+  const queue = async () => {
+    const payload: SlotRemovePayload = { id }
+    await enqueueMutation<SlotRemovePayload>(userId, MUTATION_TYPES.slotRemove, payload)
+    await patchCachedByPrefix<WorkoutSlot[]>(userId, 'week:', (slots, key) => {
+      if (!key.endsWith(':slots')) return slots
+      const next = slots.filter(slot => slot.id !== id)
+      return next.length === slots.length ? slots : next
+    })
+  }
+  if (isBrowserOffline()) {
+    await queue()
+    return
+  }
+  try {
+    const data = await runDb<Array<{ id: number }>>(
+      async () => {
+        const { data, error } = await supabase
+          .from('workout_plans')
+          .delete()
+          .eq('id', id)
+          .eq('user_id', userId)
+          .select('id')
+        return { data: (data as Array<{ id: number }> | null) ?? [], error }
+      },
+      { fallback: 'Could not remove the exercise. Please try again.' },
+    )
+    if ((data?.length ?? 0) === 0) {
+      throw appError('not-found', 'Workout slot was not found or could not be deleted.')
+    }
+    await patchCachedByPrefix<WorkoutSlot[]>(userId, 'week:', (slots, key) => {
+      if (!key.endsWith(':slots')) return slots
+      const next = slots.filter(slot => slot.id !== id)
+      return next.length === slots.length ? slots : next
+    })
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    await queue()
   }
 }
 

@@ -1,9 +1,19 @@
 import { supabase } from './supabase'
 import { getAuthUserId } from './auth'
 import { runDb } from './db'
-import { appError } from './errors'
+import { appError, isQueueableError } from './errors'
 import { isValidISODate, localISO } from './dates'
 import { getRunningPlan, progressKeyFor, validateStart } from '../data/runningPlans'
+import { enqueueMutation } from './offline/queue'
+import {
+  getCachedValue, isBrowserOffline, patchCachedValue, readThroughCache, setCachedValue,
+} from './offline/readCache'
+import { nextLocalId } from './offline/tempIds'
+import {
+  MUTATION_TYPES,
+  type EnrollmentStartPayload, type FreeRunAddPayload, type FreeRunDeletePayload,
+  type FreeRunUpdatePayload,
+} from './offline/mutationTypes'
 import type { FreeRunRow, RunningEnrollmentRow } from '../types/rows'
 
 // ─── Running: plan enrolments and free runs ──────────────────────────────────
@@ -45,23 +55,62 @@ function rowToFreeRun(row: Pick<FreeRunRow, 'id' | 'ref' | 'run_date' | 'distanc
 const ENROLLMENT_COLUMNS = 'id, plan_id, start_date, progress_key'
 const FREE_RUN_COLUMNS = 'id, ref, run_date, distance_m, duration_s, notes'
 
+const ENROLLMENT_KEY = 'running:enrollment'
+const FREE_RUNS_KEY = 'running:freeRuns'
+
+function newRunRef(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+  } catch {
+    /* fall through */
+  }
+  // RFC 4122 v4 shape so it satisfies the server's uuid column.
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, char => {
+    const random = Math.floor(Math.random() * 16)
+    const value = char === 'x' ? random : (random & 0x3) | 0x8
+    return value.toString(16)
+  })
+}
+
+async function patchFreeRunsCache(
+  userId: string,
+  update: (current: FreeRun[]) => FreeRun[],
+): Promise<void> {
+  await patchCachedValue<FreeRun[]>(userId, FREE_RUNS_KEY, current => update(current ?? []))
+}
+
+async function patchFreeRunsIfCached(
+  userId: string,
+  update: (current: FreeRun[]) => FreeRun[],
+): Promise<void> {
+  const current = await getCachedValue<FreeRun[]>(userId, FREE_RUNS_KEY)
+  if (current === null) return
+  await patchCachedValue<FreeRun[]>(userId, FREE_RUNS_KEY, value => update(value ?? current))
+}
+
 /** The active enrolment, or null. Enrolments for plans no longer in the catalogue are ignored. */
 export async function loadActiveEnrollment(): Promise<Enrollment | null> {
   const userId = await getAuthUserId()
-  const row = await runDb<RunningEnrollmentRow | null>(
-    async () => {
-      const { data, error } = await supabase
-        .from('running_enrollments')
-        .select(ENROLLMENT_COLUMNS)
-        .eq('user_id', userId)
-        .eq('status', 'active')
-        .maybeSingle()
-      return { data: (data as RunningEnrollmentRow | null) ?? null, error }
-    },
-    { fallback: 'Could not load your running plan. Please try again.' },
-  )
-  if (!row || !getRunningPlan(row.plan_id)) return null
-  return rowToEnrollment(row)
+  const row = await readThroughCache<Enrollment | null>(userId, ENROLLMENT_KEY, async () => {
+    const data = await runDb<RunningEnrollmentRow | null>(
+      async () => {
+        const { data, error } = await supabase
+          .from('running_enrollments')
+          .select(ENROLLMENT_COLUMNS)
+          .eq('user_id', userId)
+          .eq('status', 'active')
+          .maybeSingle()
+        return { data: (data as RunningEnrollmentRow | null) ?? null, error }
+      },
+      { fallback: 'Could not load your running plan. Please try again.' },
+    )
+    if (!data || !getRunningPlan(data.plan_id)) return null
+    return rowToEnrollment(data)
+  })
+  if (!row || !getRunningPlan(row.planId)) return null
+  return row
 }
 
 /** Archives the active enrolment (if any) and starts `planId` on `startDate` (a Monday). */
@@ -72,59 +121,96 @@ export async function startEnrollment(planId: string, startDate: string): Promis
   const invalid = validateStart(template, startDate, localISO(new Date()))
   if (invalid) throw appError('validation', invalid)
   const userId = await getAuthUserId()
-  await stopEnrollment()
   const progressKey = progressKeyFor(planId, startDate)
-  const row = await runDb<RunningEnrollmentRow>(
-    async () => {
-      // Restarting the same plan from the same Monday reuses that enrolment.
-      const { data, error } = await supabase
-        .from('running_enrollments')
-        .upsert(
-          { user_id: userId, plan_id: planId, start_date: startDate, progress_key: progressKey, status: 'active', archived_at: null },
-          { onConflict: 'user_id,progress_key' },
-        )
-        .select(ENROLLMENT_COLUMNS)
-        .single()
-      return { data: data as RunningEnrollmentRow | null, error }
-    },
-    { fallback: 'Could not start that plan. Please try again.' },
-  )
-  if (!row) throw appError('data', 'Could not start that plan. Please try again.')
-  return rowToEnrollment(row)
+
+  const queue = async (): Promise<Enrollment> => {
+    const payload: EnrollmentStartPayload = { planId, startDate, progressKey }
+    await enqueueMutation(userId, MUTATION_TYPES.enrollmentStart, payload)
+    const localEnrollment: Enrollment = {
+      id: await nextLocalId(userId), planId, startDate, progressKey,
+    }
+    await patchCachedValue<Enrollment | null>(userId, ENROLLMENT_KEY, () => localEnrollment)
+    return localEnrollment
+  }
+
+  if (isBrowserOffline()) return queue()
+
+  try {
+    await stopEnrollment()
+    const data = await runDb<RunningEnrollmentRow>(
+      async () => {
+        // Restarting the same plan from the same Monday reuses that enrolment.
+        const { data, error } = await supabase
+          .from('running_enrollments')
+          .upsert(
+            { user_id: userId, plan_id: planId, start_date: startDate, progress_key: progressKey, status: 'active', archived_at: null },
+            { onConflict: 'user_id,progress_key' },
+          )
+          .select(ENROLLMENT_COLUMNS)
+          .single()
+        return { data: data as RunningEnrollmentRow | null, error }
+      },
+      { fallback: 'Could not start that plan. Please try again.' },
+    )
+    if (!data) throw appError('data', 'Could not start that plan. Please try again.')
+    const enrollment = rowToEnrollment(data)
+    await patchCachedValue<Enrollment | null>(userId, ENROLLMENT_KEY, () => enrollment)
+    return enrollment
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    return queue()
+  }
 }
 
 /** Archives the active enrolment. Progress is kept under its key. */
 export async function stopEnrollment(): Promise<void> {
   const userId = await getAuthUserId()
-  await runDb<null>(
-    async () => {
-      const { error } = await supabase
-        .from('running_enrollments')
-        .update({ status: 'archived', archived_at: new Date().toISOString() })
-        .eq('user_id', userId)
-        .eq('status', 'active')
-      return { data: null, error }
-    },
-    { fallback: 'Could not stop your current plan. Please try again.' },
-  )
+  const queue = async () => {
+    await enqueueMutation(userId, MUTATION_TYPES.enrollmentStop, {})
+    await setCachedValue<Enrollment | null>(userId, ENROLLMENT_KEY, null)
+  }
+  if (isBrowserOffline()) {
+    await queue()
+    return
+  }
+  try {
+    await runDb<null>(
+      async () => {
+        const { error } = await supabase
+          .from('running_enrollments')
+          .update({ status: 'archived', archived_at: new Date().toISOString() })
+          .eq('user_id', userId)
+          .eq('status', 'active')
+        return { data: null, error }
+      },
+      { fallback: 'Could not stop your current plan. Please try again.' },
+    )
+    await setCachedValue<Enrollment | null>(userId, ENROLLMENT_KEY, null)
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    await queue()
+  }
 }
 
 export async function loadFreeRuns(limit = 500): Promise<FreeRun[]> {
   const userId = await getAuthUserId()
-  const rows = await runDb<FreeRunRow[]>(
-    async () => {
-      const { data, error } = await supabase
-        .from('free_runs')
-        .select(FREE_RUN_COLUMNS)
-        .eq('user_id', userId)
-        .order('run_date', { ascending: false })
-        .order('id', { ascending: false })
-        .limit(limit)
-      return { data: (data as FreeRunRow[] | null) ?? [], error }
-    },
-    { fallback: 'Could not load your runs. Please try again.' },
-  )
-  return (rows ?? []).map(rowToFreeRun)
+  const rows = await readThroughCache<FreeRun[]>(userId, FREE_RUNS_KEY, async () => {
+    const data = await runDb<FreeRunRow[]>(
+      async () => {
+        const { data, error } = await supabase
+          .from('free_runs')
+          .select(FREE_RUN_COLUMNS)
+          .eq('user_id', userId)
+          .order('run_date', { ascending: false })
+          .order('id', { ascending: false })
+          .limit(limit)
+        return { data: (data as FreeRunRow[] | null) ?? [], error }
+      },
+      { fallback: 'Could not load your runs. Please try again.' },
+    )
+    return (data ?? []).map(rowToFreeRun)
+  })
+  return (rows ?? []).map(run => run)
 }
 
 function checkRun(input: FreeRunInput): void {
@@ -137,61 +223,132 @@ function checkRun(input: FreeRunInput): void {
 export async function addFreeRun(input: FreeRunInput): Promise<FreeRun> {
   checkRun(input)
   const userId = await getAuthUserId()
-  const row = await runDb<FreeRunRow>(
-    async () => {
-      const { data, error } = await supabase
-        .from('free_runs')
-        .insert({
-          user_id: userId,
-          ...(input.ref ? { ref: input.ref } : {}),
-          run_date: input.date,
-          distance_m: input.distanceM,
-          duration_s: input.durationS,
-          notes: input.notes,
-        })
-        .select(FREE_RUN_COLUMNS)
-        .single()
-      return { data: data as FreeRunRow | null, error }
-    },
-    { fallback: 'Could not save that run. Please try again.', idempotent: false },
-  )
-  if (!row) throw appError('data', 'Could not save that run. Please try again.')
-  return rowToFreeRun(row)
+  const ref = input.ref ?? newRunRef()
+
+  const queue = async (): Promise<FreeRun> => {
+    const localId = await nextLocalId(userId)
+    const run: FreeRun = {
+      id: localId, ref, date: input.date, distanceM: input.distanceM,
+      durationS: input.durationS, notes: input.notes,
+    }
+    const payload: FreeRunAddPayload = {
+      localId, ref, date: input.date, distanceM: input.distanceM,
+      durationS: input.durationS, notes: input.notes,
+    }
+    await enqueueMutation(userId, MUTATION_TYPES.freeRunAdd, payload)
+    await patchFreeRunsCache(userId, current => [run, ...current.filter(item => item.id !== localId && item.ref !== ref)])
+    return run
+  }
+
+  if (isBrowserOffline()) return queue()
+
+  try {
+    const row = await runDb<FreeRunRow>(
+      async () => {
+        const { data, error } = await supabase
+          .from('free_runs')
+          .insert({
+            user_id: userId,
+            ref,
+            run_date: input.date,
+            distance_m: input.distanceM,
+            duration_s: input.durationS,
+            notes: input.notes,
+          })
+          .select(FREE_RUN_COLUMNS)
+          .single()
+        return { data: data as FreeRunRow | null, error }
+      },
+      { fallback: 'Could not save that run. Please try again.', idempotent: false },
+    )
+    if (!row) throw appError('data', 'Could not save that run. Please try again.')
+    const run = rowToFreeRun(row)
+    await patchFreeRunsIfCached(userId, current => [run, ...current.filter(item => item.id !== run.id && item.ref !== run.ref)])
+    return run
+  } catch (error) {
+    if (!isQueueableError(error)) throw error
+    return queue()
+  }
 }
 
 export async function updateFreeRun(id: number, input: FreeRunInput): Promise<FreeRun> {
   checkRun(input)
   const userId = await getAuthUserId()
-  const row = await runDb<FreeRunRow>(
-    async () => {
-      const { data, error } = await supabase
-        .from('free_runs')
-        .update({
-          run_date: input.date,
-          distance_m: input.distanceM,
-          duration_s: input.durationS,
-          notes: input.notes,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', id)
-        .eq('user_id', userId)
-        .select(FREE_RUN_COLUMNS)
-        .single()
-      return { data: data as FreeRunRow | null, error }
-    },
-    { fallback: 'Could not update that run. Please try again.' },
-  )
-  if (!row) throw appError('not-found', 'That run was not found.')
-  return rowToFreeRun(row)
+
+  const queue = async (): Promise<FreeRun> => {
+    const payload: FreeRunUpdatePayload = { id, input }
+    await enqueueMutation(userId, MUTATION_TYPES.freeRunUpdate, payload)
+    const current = await getCachedValue<FreeRun[]>(userId, FREE_RUNS_KEY)
+    const existing = current?.find(item => item.id === id)
+    const run: FreeRun = {
+      id,
+      ref: existing?.ref ?? input.ref ?? newRunRef(),
+      date: input.date,
+      distanceM: input.distanceM,
+      durationS: input.durationS,
+      notes: input.notes,
+    }
+    await patchFreeRunsCache(userId, runs => runs.map(item => item.id === id ? run : item))
+    return run
+  }
+
+  if (id < 0 || isBrowserOffline()) return queue()
+
+  try {
+    const row = await runDb<FreeRunRow>(
+      async () => {
+        const { data, error } = await supabase
+          .from('free_runs')
+          .update({
+            run_date: input.date,
+            distance_m: input.distanceM,
+            duration_s: input.durationS,
+            notes: input.notes,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', id)
+          .eq('user_id', userId)
+          .select(FREE_RUN_COLUMNS)
+          .single()
+        return { data: data as FreeRunRow | null, error }
+      },
+      { fallback: 'Could not update that run. Please try again.' },
+    )
+    if (!row) throw appError('not-found', 'That run was not found.')
+    const run = rowToFreeRun(row)
+    await patchFreeRunsIfCached(userId, current => current.map(item => item.id === id ? run : item))
+    return run
+  } catch (error) {
+    if (isQueueableError(error)) return queue()
+    throw error
+  }
 }
 
 export async function deleteFreeRun(id: number): Promise<void> {
   const userId = await getAuthUserId()
-  await runDb<null>(
-    async () => {
-      const { error } = await supabase.from('free_runs').delete().eq('id', id).eq('user_id', userId)
-      return { data: null, error }
-    },
-    { fallback: 'Could not delete that run. Please try again.' },
-  )
+  const queue = async () => {
+    const payload: FreeRunDeletePayload = { id }
+    await enqueueMutation(userId, MUTATION_TYPES.freeRunDelete, payload)
+    await patchFreeRunsCache(userId, current => current.filter(item => item.id !== id))
+  }
+  if (id < 0 || isBrowserOffline()) {
+    await queue()
+    return
+  }
+  try {
+    await runDb<null>(
+      async () => {
+        const { error } = await supabase.from('free_runs').delete().eq('id', id).eq('user_id', userId)
+        return { data: null, error }
+      },
+      { fallback: 'Could not delete that run. Please try again.' },
+    )
+    await patchFreeRunsIfCached(userId, current => current.filter(item => item.id !== id))
+  } catch (error) {
+    if (isQueueableError(error)) {
+      await queue()
+      return
+    }
+    throw error
+  }
 }

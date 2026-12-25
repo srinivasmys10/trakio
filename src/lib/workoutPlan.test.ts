@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isAppError } from './errors'
+import { listMutations } from './offline/queue'
+import { MUTATION_TYPES } from './offline/mutationTypes'
+import { resetOfflineStorageForTests } from './offline/storage'
 import type { WorkoutPlanRowWithExercise } from '../types/rows'
 
 const { supabaseMock, authIdMock } = vi.hoisted(() => ({
@@ -53,6 +56,7 @@ const transient = { status: 503, message: 'Service unavailable' }
 
 beforeEach(() => {
   vi.resetAllMocks()
+  resetOfflineStorageForTests()
   authIdMock.mockResolvedValue('user-1')
   clearLastPerformedCache()
   clearActivityCache()
@@ -143,15 +147,24 @@ describe('addWorkoutSlot', () => {
     expect(supabaseMock.from).toHaveBeenCalledTimes(3)
   })
 
-  it('does not retry an ambiguous network failure on INSERT (no duplicates)', async () => {
+  it('queues a local slot on an ambiguous INSERT without retrying (no duplicates)', async () => {
     supabaseMock.from
       .mockReturnValueOnce(query({ data: null, error: null, count: 0 }))
       .mockReturnValueOnce(query({ data: null, error: new TypeError('Failed to fetch') }))
 
-    const error = await addWorkoutSlot(newSlot).catch((e: unknown) => e)
+    const slot = await addWorkoutSlot(newSlot)
     expect(supabaseMock.from).toHaveBeenCalledTimes(2)
-    expect(isAppError(error)).toBe(true)
-    expect((error as Error).message).toMatch(/Network error/i)
+    expect(slot.id).toBeLessThan(0)
+    expect(slot).toMatchObject({
+      week_start: '2026-10-05', weekday: 'Monday', exercise_id: 7, custom_sets: null,
+      custom_reps: null, notes: '', sort_order: 1, completed: false,
+    })
+    const queued = await listMutations('user-1')
+    expect(queued).toHaveLength(1)
+    expect(queued[0].type).toBe(MUTATION_TYPES.slotAdd)
+    expect(queued[0].payload).toMatchObject({
+      entries: [expect.objectContaining({ localId: slot.id, exerciseId: 7, sortOrder: 1 })],
+    })
   })
 
   it('retries an explicit 503 on INSERT and succeeds', async () => {

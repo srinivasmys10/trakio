@@ -19,20 +19,27 @@ export function useFavourites(): UseFavouritesResult {
 
   useEffect(() => {
     let active = true
-    void loadFavourites()
-      .then(loaded => {
-        if (!active) return
-        const merged = new Set(loaded)
-        for (const id of toggledRef.current) {
-          if (favouritesRef.current.has(id)) merged.add(id)
-          else merged.delete(id)
-        }
-        toggledRef.current.clear()
-        favouritesRef.current = merged
-        setFavourites(merged)
-      })
-      .catch(() => { /* favourites are non-critical; keep empty state */ })
-    return () => { active = false }
+    const reload = () => {
+      void loadFavourites()
+        .then(loaded => {
+          if (!active) return
+          const merged = new Set(loaded)
+          for (const id of toggledRef.current) {
+            if (favouritesRef.current.has(id)) merged.add(id)
+            else merged.delete(id)
+          }
+          toggledRef.current.clear()
+          favouritesRef.current = merged
+          setFavourites(merged)
+        })
+        .catch(() => { /* favourites are non-critical; keep empty state */ })
+    }
+    reload()
+    window.addEventListener('trakio:offline-synced', reload)
+    return () => {
+      active = false
+      window.removeEventListener('trakio:offline-synced', reload)
+    }
   }, [])
 
   const toggleFavourite = useCallback((exerciseId: number) => {

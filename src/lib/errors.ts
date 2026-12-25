@@ -14,6 +14,23 @@ export function isAppError(e: unknown): e is AppError {
   return e instanceof Error && typeof (e as Partial<AppError>).code === 'string'
 }
 
+/** True when an error represents a connectivity failure (offline/network/timeout). */
+export function isConnectivityError(e: unknown): boolean {
+  if (isTimeoutError(e) || isNetworkError(e)) return true
+  if (!isAppError(e)) return false
+  return e.code === 'network' || e.code === 'timeout' || e.code === 'offline'
+}
+
+/** True when a write should be queued for later sync instead of failing. */
+export function isQueueableError(e: unknown): boolean {
+  return isBrowserOfflineSafe() || isConnectivityError(e)
+}
+
+// Kept local so errors.ts stays free of browser storage imports.
+function isBrowserOfflineSafe(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false
+}
+
 const NETWORK_MESSAGE = 'Network error. Please check your connection and try again.'
 const TIMEOUT_MESSAGE = 'The request timed out. Please try again.'
 const RATE_LIMIT_MESSAGE = 'Too many requests. Please wait a moment and try again.'

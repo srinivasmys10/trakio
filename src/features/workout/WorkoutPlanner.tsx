@@ -91,7 +91,7 @@ export default function WorkoutPlanner() {
 
   const {
     exercises, loading: libLoading, error: libError, saving: libSaving,
-    add, update, remove, restore, hide, unhide, hiddenExercises, refetch: refetchLib,
+    add, update, remove, restore, hide, unhide, publish, discard, hiddenExercises, refetch: refetchLib,
   } = useExerciseLibrary()
 
   const {
@@ -280,6 +280,25 @@ export default function WorkoutPlanner() {
               closeExercise()
             }}
             onPlan={handlePlanExercise}
+            onPublish={selectedExercise.is_draft
+              ? async () => {
+                  const published = await publish(selectedExercise.id)
+                  setDetailEditItem(null)
+                  patchParams(p => { p.set('exercise', String(published.id)) })
+                  toast({
+                    title: `Published “${published.name}”`,
+                    description: 'Everyone using trakio can now see it in the shared library.',
+                    tone: 'success',
+                  })
+                }
+              : undefined}
+            onDiscard={selectedExercise.is_draft
+              ? async () => {
+                  await discard(selectedExercise.id)
+                  closeExercise()
+                  toast({ title: `Discarded “${selectedExercise.name}”`, tone: 'info' })
+                }
+              : undefined}
           />
         )
       ) : (

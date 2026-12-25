@@ -52,6 +52,14 @@ authentication and Postgres data.
   choose to create them, and creating new exercises requires one shared-library
   confirmation. If adding the batch fails, newly created exercises are removed
   again (best effort).
+- Offline support: an app-shell service worker precaches the UI and caches the
+  OCR runtime on demand, while IndexedDB stores cached read snapshots, a queue
+  of planner/running/preference writes, and local exercise drafts. Core planner
+  edits, completions, day clears, running runs/plans, favourites, hidden
+  exercises, mode state and run logs work offline and sync automatically when
+  online (app start, reconnect, focus/visibility and after writes). New shared
+  library exercises stay on-device as drafts and are published only after an
+  explicit online confirmation.
 - Exercise library shared by all signed-in users; only the creator can edit or
   delete an exercise.
 - Removing an exercise or clearing a day happens straight away, with **Undo**
@@ -441,7 +449,7 @@ off on a device.
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all thirteen migrations in order and confirm they succeed.
+- [ ] Apply all fourteen migrations in order and confirm they succeed.
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.
@@ -464,6 +472,14 @@ Run this once against the target Supabase project and deployment:
       as XP once (reopening Arcade must not add more).
 - [ ] Navigate weeks and tabs, reload the page, and confirm URL state restores
       the same view.
+- [ ] Load the app online once, go offline, reload, and confirm the app shell
+      opens; add and complete a planner slot, log a run and toggle a favourite,
+      then reconnect and confirm the status pill shows those changes syncing and
+      the rows appear in the database without duplicates.
+- [ ] Offline, create a new shared-library exercise from **Scan a workout list**
+      or the library form, confirm it appears as a local draft, then publish it
+      explicitly when online; confirm cancelling/discarding a draft leaves the
+      shared library untouched.
 - [ ] Check light/dark themes, keyboard-only navigation, focus visibility and a
       narrow mobile viewport.
 
@@ -498,7 +514,12 @@ Run this once against the target Supabase project and deployment:
   them from your own library (with Undo; bring them back from the library's
   hidden list). Hidden exercises are also left out of the day and week
   builders and the Add exercise picker; plans that already use them keep them.
-- There is no offline mode or background sync.
+- Offline support covers cached reads, queued writes and local library drafts
+  while the app is open; there is no background sync when the app is closed.
+  Shared library edits (including deleting or restoring a shared exercise) and
+  publishing a draft require a connection. Drafts live only on the device until
+  explicitly published, and failed sync attempts can be retried from the
+  status pill.
 
 ---
 

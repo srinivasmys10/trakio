@@ -1,5 +1,5 @@
-import { toAppError } from './errors'
-import { DEFAULT_RETRY, withRetry, type RetryOptions } from './retry'
+import { isAppError, toAppError } from './errors'
+import { DEFAULT_RETRY, isNetworkError, isTimeoutError, withRetry, type RetryOptions } from './retry'
 
 // ─── Supabase query runner with retries + error mapping ──────────────────────
 // Every data-layer Supabase call goes through `runDb` so:
@@ -35,6 +35,13 @@ export async function runDb<T>(
       ...options.retry,
     })
   } catch (error) {
-    throw toAppError(error, options.fallback)
+    const mapped = toAppError(error, options.fallback)
+    // Preserve connectivity classification so offline-aware callers can queue
+    // writes or fall back to cached reads while keeping the safe message.
+    if (!isAppError(error)) {
+      if (isTimeoutError(error)) mapped.code = 'timeout'
+      else if (isNetworkError(error)) mapped.code = 'network'
+    }
+    throw mapped
   }
 }

@@ -51,6 +51,12 @@ export function useActivity(startISO: string, endISO: string): UseActivityResult
     void fetch()
   }, [fetch, startISO, endISO])
 
+  useEffect(() => {
+    const onSynced = () => { void fetch(true) }
+    window.addEventListener('trakio:offline-synced', onSynced)
+    return () => window.removeEventListener('trakio:offline-synced', onSynced)
+  }, [fetch])
+
   const refetch = useCallback(() => fetch(true), [fetch])
 
   return { activity, loading, error, refetch }

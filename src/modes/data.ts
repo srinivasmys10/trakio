@@ -43,6 +43,8 @@ export interface ModeExercise {
   steps: string[]
   isFavourite: boolean
   isOwner: boolean
+  /** True for an on-device draft that has not been published to the shared library. */
+  isDraft: boolean
 }
 
 export interface ModeSlot {
@@ -79,6 +81,7 @@ export function toModeExercise(ex: ExerciseLibraryItem, favourites: ReadonlySet<
     steps: parseSteps(ex),
     isFavourite: favourites.has(ex.id),
     isOwner: userId !== null && ex.created_by === userId,
+    isDraft: ex.is_draft === true,
   }
 }
 

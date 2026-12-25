@@ -1,10 +1,14 @@
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 import { SNAPSHOT_BOOT_SCRIPT, THEME_BOOT_SCRIPT } from './src/lib/snapshotBoot'
+import {
+  SERVICE_WORKER_FILE, buildServiceWorkerSource, getServiceWorkerPrecacheUrls,
+} from './src/lib/offline/serviceWorkerSource'
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url))
 
@@ -85,6 +89,49 @@ function ocrAssets(): Plugin {
   }
 }
 
+function listBuiltFiles(dir: string, base = ''): string[] {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const relative = base ? `${base}/${entry.name}` : entry.name
+    if (entry.isDirectory()) out.push(...listBuiltFiles(path.join(dir, entry.name), relative))
+    else if (entry.isFile()) out.push(relative)
+  }
+  return out
+}
+
+/**
+ * Emits /sw.js after the bundle is written. The app shell (HTML, hashed JS/CSS,
+ * local fonts, icons) is precached under a content-hash cache name. The large
+ * OCR assets in /ocr are deliberately excluded and cached at runtime instead.
+ */
+function serviceWorker(): Plugin {
+  let outDir = path.resolve(projectRoot, 'dist')
+  return {
+    name: 'trakio-service-worker',
+    apply: 'build',
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir)
+    },
+    closeBundle() {
+      if (!existsSync(outDir)) return
+      const files = listBuiltFiles(outDir)
+        .filter(file => file !== SERVICE_WORKER_FILE && !file.startsWith('ocr/'))
+        .sort()
+      const hash = createHash('sha256')
+      for (const file of files) {
+        hash.update(file)
+        hash.update('\0')
+        hash.update(readFileSync(path.join(outDir, file)))
+        hash.update('\0')
+      }
+      const version = hash.digest('hex').slice(0, 12)
+      const precache = getServiceWorkerPrecacheUrls(files)
+      const source = buildServiceWorkerSource({ version, precache })
+      writeFileSync(path.join(outDir, SERVICE_WORKER_FILE), source)
+    },
+  }
+}
+
 /** Inlines the theme and saved-screen scripts so they run before any module loads. */
 function bootScripts(): Plugin {
   return {
@@ -101,6 +148,7 @@ export default defineConfig({
   plugins: [
     bootScripts(),
     ocrAssets(),
+    serviceWorker(),
     react(),
     babel({ presets: [reactCompilerPreset()] })
   ],

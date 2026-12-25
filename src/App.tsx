@@ -1,14 +1,17 @@
-import { lazy, memo, Suspense } from 'react'
+import { lazy, memo, Suspense, useEffect, useRef } from 'react'
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
 import { useTheme } from './hooks/useTheme'
 import { signOut } from './lib/auth'
+import { clearAccountLocalState } from './lib/accountCleanup'
+import { setActiveOfflineUser } from './lib/offline/sync'
 import AuthGate     from './components/AuthGate'
 import ThemeToggle  from './components/ThemeToggle'
 import UserMenu     from './components/UserMenu'
 import ErrorBoundary from './components/ErrorBoundary'
 import ModesMenu from './components/ModesMenu'
 import { ToastProvider } from './components/Toast'
+import OfflineStatusBar from './components/OfflineStatusBar'
 import { modeTargetForPath } from './modes/registry'
 import { usePreferredMode } from './modes/preferredMode'
 import type { NavItem, Theme } from './types'
@@ -259,6 +262,7 @@ function TrainingApp({ user }: { user: AuthUserShape }) {
         <Route path="/longgame/*"  element={<ModeRoute><LongGameMode /></ModeRoute>} />
         <Route path="*"            element={<StandardApp user={user} />} />
       </Routes>
+      <OfflineStatusBar />
     </ToastProvider>
   )
 }
@@ -289,6 +293,17 @@ function AuthPage() {
 
 export default function App() {
   const { user, loading: authLoading } = useAuth()
+  const previousUserId = useRef<string | null>(null)
+
+  useEffect(() => {
+    const nextUserId = user?.id ?? null
+    const previous = previousUserId.current
+    previousUserId.current = nextUserId
+    if (previous && previous !== nextUserId) {
+      void clearAccountLocalState(previous)
+    }
+    setActiveOfflineUser(nextUserId)
+  }, [user?.id])
 
   // Show auth loading splash
   if (authLoading) return (

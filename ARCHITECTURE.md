@@ -40,7 +40,7 @@ removed.
 ```text
 trakio/
 ├── index.html                 # fonts, viewport/safe-area meta, theme-color
-├── vite.config.ts             # React + React Compiler + self-hosted OCR assets
+├── vite.config.ts             # React + self-hosted OCR assets + generated sw.js
 ├── vitest.config.ts           # Vitest (node environment)
 ├── public/_redirects          # SPA fallback → /index.html
 ├── supabase/
@@ -64,6 +64,7 @@ trakio/
 │   │   ├── errors.ts          # safe user-facing errors, AppError
 │   │   ├── authErrors.ts      # auth/OAuth error sanitization
 │   │   ├── auth.ts            # sign-up / sign-in / Google / sign-out
+│   │   ├── accountCleanup.ts  # sign-out/account-switch cache + offline cleanup
 │   │   ├── localStore.ts      # typed localStorage helpers + sign-out cleanup
 │   │   ├── dates.ts           # local-time ISO date/week helpers
 │   │   ├── mappers.ts         # DB row → domain mappers + URL validation
@@ -71,7 +72,8 @@ trakio/
 │   │   ├── marathonProgress.ts# server per-plan, date-keyed progress + legacy import
 │   │   ├── exerciseLibrary.ts # exercise_library CRUD + audio upload/delete
 │   │   ├── workoutBuilder.ts  # focus-based day/week exercise selection
-│   │   └── workoutPlan.ts     # workout slots, day completions, heatmap
+│   │   ├── workoutPlan.ts     # workout slots, day completions, heatmap
+│   │   └── offline/           # IndexedDB cache/queue/drafts, replay, sync, SW source
 │   ├── hooks/
 │   │   ├── useAuth.ts
 │   │   ├── useTheme.ts
@@ -80,6 +82,7 @@ trakio/
 │   │   ├── useLastPerformed.ts
 │   │   ├── useWorkoutPlan.ts
 │   │   ├── useActivity.ts
+│   │   ├── useOfflineStatus.ts
 │   │   └── useStore.ts        # tiny external store + hook
 │   ├── components/            # shared shell components
 │   │   ├── AuthGate.tsx
@@ -87,6 +90,7 @@ trakio/
 │   │   ├── ErrorBoundary.tsx
 │   │   ├── ThemeToggle.tsx
 │   │   ├── UserMenu.tsx
+│   │   ├── OfflineStatusBar.tsx
 │   │   └── WeekPicker.tsx
 │   ├── features/
 │   │   ├── workout/
@@ -231,6 +235,9 @@ from the address bar by `takeAuthCallbackError()`.
 
 `signOut()` clears the Supabase session and always wipes device-local user data
 and in-memory caches in a `finally` block, even if the network sign-out fails.
+`accountCleanup.ts` also removes the signed-out user's IndexedDB read cache,
+queued mutations, temp-ID mappings and drafts; account switches in `App.tsx`
+run the same cleanup for the previous user.
 Raw Supabase/Postgres error messages are never shown; `authErrors.ts` maps them
 to generic, context-specific messages.
 
@@ -632,6 +639,10 @@ Apply in filename order:
 13. `20261225000001_user_mode_state.sql` — additive: `user_mode_state`, keyed
     by `(user_id, mode_id)` with owner-only RLS, a mode-id check and an object
     payload ≤ 64 KB.
+14. `20261226000000_offline_idempotency.sql` — additive: nullable
+    `client_mutation_id` columns plus unique indexes on
+    `workout_plans(user_id, client_mutation_id)` and
+    `exercise_library(created_by, client_mutation_id)` for idempotent replay.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -673,6 +684,7 @@ Postgres (PGlite) and asserts schema, triggers and RLS.
 | `audio_url` | `text` | nullable; validated before playback |
 | `sort_order` | `integer` | default `0` |
 | `created_by` | `uuid` | owner id, default `auth.uid()`, FK to `auth.users` |
+| `client_mutation_id` | `text` | nullable idempotency key; unique per creator |
 | `archived_at` | `timestamptz` | set when a referenced exercise is "deleted" |
 | `created_at` | `timestamptz` | default `now()` |
 
@@ -700,6 +712,7 @@ Postgres (PGlite) and asserts schema, triggers and RLS.
 | `notes` | `text` | default `''` |
 | `sort_order` | `integer` | default `0` |
 | `completed_at` | `timestamptz` | null = not completed; set on completion, cleared on uncompletion |
+| `client_mutation_id` | `text` | nullable idempotency key; unique per user |
 | `created_at` | `timestamptz` | default `now()` |
 
 - RLS: all operations require `user_id = auth.uid()`.
@@ -937,6 +950,52 @@ re-implement local-time arithmetic.
 - `ErrorBoundary` catches render errors in route content; lazy routes show a
   polite loading fallback.
 
+### Offline support and sync
+
+- **App shell / OCR service worker.** `vite.config.ts` emits `/sw.js` after the
+  build with a content-hash cache name. The shell (HTML, hashed JS/CSS, local
+  fonts, icons, manifest) is precached; the ~22 MB `/ocr/*` runtime is
+  deliberately excluded and cached at runtime with a cache-first strategy so
+  scanning keeps working offline after first use. SPA navigations are
+  network-first with a precached `/index.html` fallback. Cross-origin
+  requests and same-origin `/auth`, `/rest`, `/storage`, `/functions`,
+  `/realtime`, `/graphql` and `/api` paths are never intercepted or cached.
+  Registration happens in `main.tsx` in production builds only.
+- **IndexedDB persistence.** `lib/offline/storage.ts` stores cached read
+  snapshots, queued mutations, temp-ID mappings and library drafts in one
+  object store keyed by `<userId>::...`; when IndexedDB is unavailable it
+  falls back to an in-memory adapter (and tests inject a fresh adapter).
+  `lib/offline/readCache.ts` provides read-through caching with stale-cache
+  fallback on connectivity/timeout failures and immediate cached reads while
+  `navigator.onLine === false`.
+- **Queued mutations.** `lib/offline/queue.ts` appends writes with a persisted
+  monotonic order so replay preserves causal order across tabs and reloads.
+  `lib/offline/replay.ts` replays each mutation against Supabase using
+  idempotent upserts, natural conflict keys and the new unique
+  `client_mutation_id` indexes; temp negative IDs are mapped to server IDs via
+  `lib/offline/tempIds.ts` so dependent operations wait for their creator.
+  Repeated edits use last-write-wins ordering; append-only/log-like writes are
+  naturally idempotent.
+- **Sync triggers and locking.** `lib/offline/sync.ts` runs on app start, on
+  `online`, on focus/visibility, and debounced after writes. It does not rely
+  on Background Sync. `navigator.locks` (with an `ifAvailable` lock) prevents
+  concurrent replay across tabs, falling back to a localStorage lease with
+  expiry and then an in-memory lock.
+- **Drafts and explicit publishing.** New shared library exercises created
+  offline or after an ambiguous network failure become local drafts with
+  negative IDs and `is_draft: true`; they are never queued for silent
+  publishing. `publishLibraryDraft` requires online confirmation, upserts
+  with a deterministic `draft:<localId>:<createdAt>` client mutation ID, maps
+  the temp ID, removes the draft and patches the library cache.
+  `discardLibraryDraft` deletes only the local draft. Editing/deleting shared
+  server exercises still requires a connection; local drafts can be edited and
+  deleted offline.
+- **Status UI.** `OfflineStatusBar` (mounted once in `TrainingApp` for the
+  standard app and every mode) shows offline, pending/syncing, failed, draft
+  and brief "synced" states, with a retry action for failed/pending sync
+  errors. It uses the standard app CSS variables and the shared `--md-*` mode
+  variables.
+
 ---
 
 ## 10. Scripts, environment and deployment
@@ -973,6 +1032,10 @@ npm test          # vitest run
 | `trakio:fieldlab:*` | Field Lab | cached notebook plus pending marker, mirrored to `user_mode_state` | removed |
 | `trakio:gauge:*` | Gauge | per-date check-in cache plus pending marker, mirrored to `user_mode_state` | removed |
 | `trakio:relay:*` | Relay | local-only crew board and shareable copy; never synced | removed |
+| IndexedDB `trakio-offline` | `lib/offline/*` | cached read snapshots, pending/failed mutations, temp-ID mappings, library drafts (keys prefixed by user id) | per-user records removed |
+| `trakio_offline_sync_lock_v1` | `lib/offline/sync.ts` | short-lived cross-tab sync lease (fallback when `navigator.locks` is unavailable) | expires automatically |
+| Cache Storage `trakio-shell-<hash>` | generated `sw.js` | precached app shell and hashed static assets | replaced on activation |
+| Cache Storage `trakio-ocr-v1` | generated `sw.js` | runtime-cached `/ocr/*` runtime assets | kept for offline OCR |
 
 Progress and favourites live in Postgres (`marathon_completions`,
 `exercise_favourites`), and Field Lab/Gauge state lives in `user_mode_state`
@@ -993,5 +1056,10 @@ by the unit suite:
 - Email confirmation, email sign-in, Google PKCE sign-in, sign-out cleanup.
 - Keyboard navigation, focus visibility, light/dark themes, reduced motion and
   narrow mobile layout.
+- Offline browser test: load once online, go offline and reload to confirm the
+  app shell opens from the service worker precache; use **Scan a workout list**
+  offline after the `/ocr/*` runtime was cached; queue planner/running/mode
+  changes and one local library draft, reconnect and confirm automatic sync,
+  explicit draft publishing, and no duplicate rows on retry.
 
 See the README checklist for the step-by-step version.

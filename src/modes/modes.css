@@ -158,3 +158,58 @@ html[data-mode] .md-start .md-note, html[data-mode] .md-start .md-error { margin
 html[data-mode] .md-preview__recent { color: var(--md-muted); font-size: 0.85em; }
 html[data-mode] .md-preview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
 html[data-mode] .md-preview-actions .md-note { margin: 0; }
+
+/* Offline status pill inside modes (uses the shared --md-* chrome variables) */
+html[data-mode] .offline-status {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(max(16px, env(safe-area-inset-bottom)) + 84px);
+  z-index: 240;
+  max-width: min(92vw, 460px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 12px;
+  border-radius: var(--md-radius);
+  border: var(--md-border) solid var(--md-line);
+  background: var(--md-bg);
+  color: var(--md-ink);
+  box-shadow: var(--md-shadow);
+  font-family: var(--md-font);
+  font-size: 12px;
+  line-height: 1.35;
+}
+html[data-mode] .offline-status__text { min-width: 0; overflow-wrap: anywhere; }
+html[data-mode] .offline-status__retry {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--md-btn-radius);
+  border: var(--md-border) solid var(--md-accent);
+  background: transparent;
+  color: var(--md-ink);
+  font: 700 12px/1 var(--md-font);
+  cursor: pointer;
+}
+html[data-mode] .offline-status__retry:disabled { opacity: 0.6; cursor: default; }
+html[data-mode] .offline-status__retry:focus-visible { outline: 2px solid var(--md-accent); outline-offset: 2px; }
+html[data-mode] .offline-status--warn { border-color: var(--md-accent); }
+html[data-mode] .offline-status--ok { border-color: var(--md-accent); }
+@media (prefers-reduced-motion: reduce) {
+  html[data-mode] .offline-status, html[data-mode] .offline-status__retry { transition: none; }
+}
+
+/* Local exercise draft banner + publish confirmation */
+html[data-mode] .md-draft-banner {
+  margin-bottom: 14px; padding: 10px 12px; border-radius: var(--md-radius);
+  border: var(--md-border) dashed var(--md-line); background: transparent;
+  color: var(--md-ink); font-family: var(--md-font); font-size: 13px; line-height: 1.45;
+}
+html[data-mode] .md-draft-confirm {
+  margin-bottom: 14px; padding: 12px; border-radius: var(--md-radius);
+  border: var(--md-border) solid var(--md-accent);
+  background: color-mix(in srgb, var(--md-accent) 8%, transparent);
+}
+html[data-mode] .md-draft-confirm .md-subtitle { margin: 0 0 6px; }
+html[data-mode] .md-draft-confirm .md-note { margin: 0 0 10px; }
+html[data-mode] .md-draft-confirm__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

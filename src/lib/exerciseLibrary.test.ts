@@ -27,6 +27,8 @@ import {
   addExercise, clearExerciseCache, deleteExercise,
   getCachedExerciseLibrary, LIBRARY_PAGE_SIZE, loadExerciseLibrary, restoreExercise, subscribeExerciseLibrary, updateExercise,
 } from './exerciseLibrary'
+import { listLibraryDrafts } from './offline/drafts'
+import { resetOfflineStorageForTests } from './offline/storage'
 import type { ExerciseLibraryRow } from '../types/rows'
 
 type QueryResult = { data: unknown; error: unknown }
@@ -59,6 +61,7 @@ const transient = { status: 503, message: 'Service unavailable' }
 
 beforeEach(() => {
   vi.resetAllMocks()
+  resetOfflineStorageForTests()
   clearExerciseCache()
   authIdMock.mockResolvedValue('user-1')
   bucketMock.getPublicUrl.mockReturnValue({
@@ -171,6 +174,7 @@ describe('loadExerciseLibrary', () => {
     const oldPromise = loadExerciseLibrary()
     clearExerciseCache()
     const newPromise = loadExerciseLibrary()
+    await new Promise(resolve => setTimeout(resolve, 0))
     expect(supabaseMock.from).toHaveBeenCalledTimes(2)
 
     first.resolve({ data: [{ ...exRow, id: 1, name: 'Old' }], error: null })
@@ -208,14 +212,17 @@ describe('addExercise', () => {
     }))
   })
 
-  it('does not retry ambiguous network failures on INSERT', async () => {
+  it('keeps an ambiguous failed INSERT as an on-device draft without retrying', async () => {
     supabaseMock.from.mockReturnValueOnce(query({ data: null, error: new TypeError('Failed to fetch') }))
 
-    const error = await addExercise(newItem).catch((e: unknown) => e)
+    const created = await addExercise(newItem)
     expect(supabaseMock.from).toHaveBeenCalledTimes(1)
-    expect(isAppError(error)).toBe(true)
-    // Friendly network diagnostic, no raw schema details.
-    expect((error as Error).message).toMatch(/Network error/i)
+    expect(created.id).toBeLessThan(0)
+    expect(created.is_draft).toBe(true)
+    expect(created).toMatchObject({ name: 'Squat', created_by: 'user-1' })
+    const drafts = await listLibraryDrafts('user-1')
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0].id).toBe(created.id)
   })
 
   it('retries a 503 on INSERT and succeeds', async () => {

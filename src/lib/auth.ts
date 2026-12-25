@@ -122,6 +122,7 @@ export function takeAuthCallbackError(): string | null {
 // shared device cannot see the previous user's progress or favourites.
 
 export async function signOut(): Promise<void> {
+  const offlineUserId = cachedUserId ?? getStoredSessionUser()?.id ?? null
   let resultError: unknown = null
   try {
     const { error } = await supabase.auth.signOut()
@@ -134,17 +135,8 @@ export async function signOut(): Promise<void> {
     clearLocalUserData()
     cachedUserId = null
     try {
-      const { clearExerciseCache } = await import('./exerciseLibrary')
-      clearExerciseCache()
-      const { clearHiddenExercises } = await import('./hiddenExercises')
-      clearHiddenExercises()
-      const { clearLastPerformedCache, clearActivityCache } = await import('./workoutPlan')
-      clearLastPerformedCache()
-      clearActivityCache()
-      const { clearWorkoutPlanCache } = await import('../hooks/useWorkoutPlan')
-      clearWorkoutPlanCache()
-      const { clearSavedSplitStore } = await import('../features/workout/splitStore')
-      clearSavedSplitStore()
+      const { clearAccountLocalState } = await import('./accountCleanup')
+      await clearAccountLocalState(offlineUserId)
     } catch { /* best-effort cache cleanup */ }
   }
   if (resultError) throw new Error(mapAuthError(resultError, 'generic'))
