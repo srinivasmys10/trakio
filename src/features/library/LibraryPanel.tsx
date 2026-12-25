@@ -60,6 +60,9 @@ const ExerciseRow = memo(function ExerciseRow({
             <span className="lib-row-meta">
               <span className="lib-row-type" style={{ color: info.color }}>{info.label}</span>
               <span className="lib-row-sets">{ex.default_sets} sets · {ex.default_reps}</span>
+              {ex.is_draft && (
+                <span className="lib-row-type" style={{ color: 'var(--amber)' }}>Draft · not published</span>
+              )}
             </span>
           </span>
         </button>
@@ -131,6 +134,8 @@ function LibraryPanel({
     }
     return out
   }, [visible])
+
+  const draftCount = useMemo(() => exercises.filter(ex => ex.is_draft).length, [exercises])
 
   const handleEdit = useCallback((ex: ExerciseLibraryItem) => {
     setEditItem(ex); setShowForm(false); setActionErr('')
@@ -220,6 +225,17 @@ function LibraryPanel({
           className="lib-new-btn"
         >+ New Exercise</button>
       </div>
+
+      {draftCount > 0 && (
+        <div role="status" className="lib-draft-note" style={{
+          fontSize: 12, lineHeight: 1.45, color: 'var(--text-secondary)',
+          border: '1px solid color-mix(in srgb, var(--amber) 40%, var(--border))',
+          background: 'color-mix(in srgb, var(--amber) 8%, transparent)',
+          borderRadius: 12, padding: '9px 12px', marginBottom: 10,
+        }}>
+          <b>{draftCount} local draft{draftCount === 1 ? '' : 's'}</b> saved only on this device. Open a draft to publish it to the shared library or discard it.
+        </div>
+      )}
 
       {actionErr && (
         <div role="alert" style={{ fontSize: 12, color: 'var(--red)', marginBottom: 10 }}>⚠ {actionErr}</div>

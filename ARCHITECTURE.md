@@ -1,7 +1,7 @@
 # Trakio — Architecture
 
 > A mobile-first training companion with two features: a flexible weekly
-> **Workout Planner** (with a shared exercise library and optional voice cues)
+> **Workout Planner** (with a shared exercise library)
 > and **Running** (free run logging plus five prebuilt plans). Built as a static React SPA
 > that talks directly to Supabase.
 
@@ -11,7 +11,7 @@
 
 | Feature | Routes | Persistence |
 |---|---|---|
-| **Workout Planner** — week plan, per-exercise and per-day completion, six-month activity heatmap, shared exercise library with optional voice cues | `/`, `/workout` | Supabase tables `workout_plans`, `workout_day_completions`, `exercise_library`; audio in Supabase Storage |
+| **Workout Planner** — week plan, per-exercise and per-day completion, six-month activity heatmap, shared exercise library | `/`, `/workout` | Supabase tables `workout_plans`, `workout_day_completions`, `exercise_library` |
 | **Running** — log any run, or start a prebuilt plan (base, 5K, 10K, half, sub-3:30 marathon) with week view and all-weeks overview | `/running` (`/marathon` redirects) | Supabase tables `running_enrollments`, `free_runs`, `marathon_completions`, `marathon_run_logs` |
 
 Authentication is required for all routes. The legacy 14K plan, gym splits,
@@ -28,7 +28,7 @@ removed.
 | Language | TypeScript 5.9 (strict project references) |
 | Build | Vite 8 + `@vitejs/plugin-react` + React Compiler (Babel preset) |
 | Styling | Plain CSS custom properties + inline style objects (no CSS framework) |
-| Backend | Supabase: Postgres, Auth (email/password + optional Google OAuth with PKCE), Storage |
+| Backend | Supabase: Postgres, Auth (email/password + optional Google OAuth with PKCE); no file storage |
 | Testing | Vitest (`src/**/*.test.ts`) |
 | Linting | ESLint 9 flat config, `typescript-eslint`, React Hooks/Refresh plugins |
 | Hosting | Static build (`dist/`) with `public/_redirects` SPA fallback |
@@ -40,11 +40,16 @@ removed.
 ```text
 trakio/
 ├── index.html                 # fonts, viewport/safe-area meta, theme-color
-├── vite.config.ts             # React + React Compiler
+├── vite.config.ts             # React + self-hosted OCR assets + generated sw.js
 ├── vitest.config.ts           # Vitest (node environment)
 ├── public/_redirects          # SPA fallback → /index.html
+├── docs/
+│   ├── SSR_PLAN.md            # server-rendering plan
+│   └── decoupling.md          # backend boundary invariants + export/restore runbook
+├── scripts/db/
+│   └── export-restore-dry-run.mjs  # PGlite export/restore verification
 ├── supabase/
-│   └── migrations/            # baseline schema/RLS, completion timestamp, indexes
+│   └── migrations/            # schema/RLS/triggers/RPC, 15 migrations in order
 ├── src/
 │   ├── main.tsx               # StrictMode > BrowserRouter > App
 │   ├── App.tsx                # auth gate, shell, routes, feature registry
@@ -57,21 +62,28 @@ trakio/
 │   │   ├── marathonPlan.ts    # sub-3:30 definitions, session metadata
 │   │   └── runningPlans.ts    # prebuilt plan catalogue, dating, progress keys
 │   ├── lib/                   # data access + pure helpers (no React imports)
-│   │   ├── supabase.ts        # Supabase client (PKCE, fetch timeout wrapper)
+│   │   ├── supabase.ts        # compatibility re-export of backend/supabase/client
+│   │   ├── backend/
+│   │   │   ├── auth.ts        # backend-neutral AuthGateway contract
+│   │   │   └── supabase/
+│   │   │       ├── client.ts  # only @supabase/supabase-js importer (PKCE, fetch timeout)
+│   │   │       └── auth.ts    # Supabase AuthGateway implementation
 │   │   ├── http.ts            # fetchWithTimeout
 │   │   ├── retry.ts           # backoff + jitter, retry classification
 │   │   ├── db.ts              # runDb: retry + safe error mapping
 │   │   ├── errors.ts          # safe user-facing errors, AppError
 │   │   ├── authErrors.ts      # auth/OAuth error sanitization
-│   │   ├── auth.ts            # sign-up / sign-in / Google / sign-out
+│   │   ├── auth.ts            # app-facing auth API + access token helper
+│   │   ├── accountCleanup.ts  # sign-out/account-switch cache + offline cleanup
 │   │   ├── localStore.ts      # typed localStorage helpers + sign-out cleanup
 │   │   ├── dates.ts           # local-time ISO date/week helpers
 │   │   ├── mappers.ts         # DB row → domain mappers + URL validation
 │   │   ├── favourites.ts      # server favourites + legacy localStorage import
 │   │   ├── marathonProgress.ts# server per-plan, date-keyed progress + legacy import
-│   │   ├── exerciseLibrary.ts # exercise_library CRUD + audio upload/delete
+│   │   ├── exerciseLibrary.ts # exercise_library CRUD + offline drafts
 │   │   ├── workoutBuilder.ts  # focus-based day/week exercise selection
-│   │   └── workoutPlan.ts     # workout slots, day completions, heatmap
+│   │   ├── workoutPlan.ts     # workout slots, day completions, heatmap
+│   │   └── offline/           # IndexedDB cache/queue/drafts, replay, sync, SW source
 │   ├── hooks/
 │   │   ├── useAuth.ts
 │   │   ├── useTheme.ts
@@ -80,6 +92,7 @@ trakio/
 │   │   ├── useLastPerformed.ts
 │   │   ├── useWorkoutPlan.ts
 │   │   ├── useActivity.ts
+│   │   ├── useOfflineStatus.ts
 │   │   └── useStore.ts        # tiny external store + hook
 │   ├── components/            # shared shell components
 │   │   ├── AuthGate.tsx
@@ -87,6 +100,7 @@ trakio/
 │   │   ├── ErrorBoundary.tsx
 │   │   ├── ThemeToggle.tsx
 │   │   ├── UserMenu.tsx
+│   │   ├── OfflineStatusBar.tsx
 │   │   └── WeekPicker.tsx
 │   ├── features/
 │   │   ├── workout/
@@ -99,7 +113,6 @@ trakio/
 │   │   │   ├── LibraryPanel.tsx    # search, filter, grouped list, CRUD
 │   │   │   ├── ExerciseDetail.tsx  # detail, favourite, plan, owner actions
 │   │   │   ├── ExerciseForm.tsx
-│   │   │   ├── AudioRecorder.tsx
 │   │   │   └── BodyDiagram.tsx
 │   │   ├── overview/
 │   │   │   └── WorkoutCalendar.tsx # heatmap, stats, recent sessions
@@ -124,13 +137,20 @@ trakio/
 Dependency direction is one-way:
 
 ```text
-pages → features → components / hooks → lib → supabase-js
+pages → features → components / hooks → lib app-facing modules
+                                              ↓
+                                      backend adapters → Supabase
 features → data
 ```
 
 `lib/` never imports React. `pages/` are thin route entry points that re-export
 the feature components, so route-level code splitting can lazy-load each
-feature without coupling pages to implementation details.
+feature without coupling pages to implementation details. ESLint enforces the
+backend boundary: UI layers (`features`, `hooks`, `components`, `modes`,
+`pages`, `App`, `main`) cannot import the Supabase client, backend adapters or
+generated database types, and `@supabase/supabase-js` is imported only inside
+`src/lib/backend/supabase/`. See `docs/decoupling.md` for the invariants and
+future migration path.
 
 ---
 
@@ -211,6 +231,16 @@ back/forward restores tabs and weeks and a reload lands on the same view.
 - `getCurrentUser()` (network `auth.getUser`)
 - `getSessionUser()` / `subscribeAuthUser()` for `useAuth`
 - `getAuthUserId()` — cached local-session id used by data queries
+- `getAccessToken()` / `getAuthHeader()` — current bearer token/header for future
+  backend calls (null/empty when signed out)
+
+Auth is behind a gateway seam: `lib/backend/auth.ts` defines the neutral
+`AuthGateway` contract and `lib/backend/supabase/auth.ts` implements it by
+wrapping `supabase.auth` and its localStorage session key. `lib/auth.ts` keeps
+the existing app-facing API and maps gateway users to `AuthUser`, so UI and
+data modules never depend on Supabase Auth types or raw SDK methods. A future
+auth provider only needs to implement `AuthGateway` and replace the adapter
+import.
 
 Sign-in is **email-only**. Username-to-email lookup was removed because it
 required an unauthenticated read of `user_profiles`, which exposed PII and
@@ -231,6 +261,9 @@ from the address bar by `takeAuthCallbackError()`.
 
 `signOut()` clears the Supabase session and always wipes device-local user data
 and in-memory caches in a `finally` block, even if the network sign-out fails.
+`accountCleanup.ts` also removes the signed-out user's IndexedDB read cache,
+queued mutations, temp-ID mappings and drafts; account switches in `App.tsx`
+run the same cleanup for the previous user.
 Raw Supabase/Postgres error messages are never shown; `authErrors.ts` maps them
 to generic, context-specific messages.
 
@@ -242,7 +275,8 @@ hooks:
 
 - `useWorkoutPlan(weekStart)` — slots, day completions, mutations, optimistic
   updates and silent resync after failures.
-- `useExerciseLibrary()` — library list plus add/update/remove and audio upload.
+- `useExerciseLibrary()` — library list plus add/update/remove and explicit
+  offline draft publishing/discarding.
 - `useLastPerformed(selectedExerciseId)` — latest completion date from a
   prefetched cache.
 - `useToday()` — local ISO date that refreshes at midnight and on tab focus.
@@ -266,6 +300,19 @@ Tabs:
    `lib/workoutBuilder.ts` selects matching, balanced
    exercises (skipping ones already on the day; the week builder prefers
    least-used exercises so days differ) and inserts them in one request.
+   **Scan list** in `DayWorkout` and the modes’ `BuildDayContent` opens the
+   shared `components/ExerciseScanPanel.tsx`: `lib/ocr.ts` lazy-loads
+   `tesseract.js` only when a photo is scanned and reads images on-device using
+   self-hosted `/ocr/*` assets (worker, LSTM WASM cores, `eng.traineddata.gz`)
+   served in dev and emitted on build by the `trakio-ocr-assets` plugin in
+   `vite.config.ts`. `lib/exerciseScan.ts` parses one-exercise-per-line text
+   (bullets, numbering, sets/reps formats) and matches names against the
+   library; headings, notes and prose from noisy OCR are filtered. Unmatched
+   rows start unselected, strong fuzzy matches are flagged as needing an
+   explicit match-or-create decision, and creating new shared-library exercises
+   requires one confirmation before all selected ids are added in one batch.
+   If the batch add fails, newly created exercises are rolled back through the
+   panel’s `onRollbackCreatedExercise` callback (best effort).
 3. **Library** — `features/library/LibraryPanel.tsx` provides search by name or
    impact area, exercise-type filters, area-grouped results, and add/edit/delete
    actions. Edit and delete controls appear only for exercises created by the
@@ -273,8 +320,8 @@ Tabs:
 
 Exercise detail is shared between the planner and library. It includes a back
 link, type/area/dose pills, a favourite toggle, title, front/back muscle
-diagram, numbered instructions, a validated audio cue, a “last performed” card,
-and “Plan this exercise” (adds it to today and navigates to the Week Plan).
+diagram, numbered instructions, a “last performed” card, and “Plan this
+exercise” (adds it to today and navigates to the Week Plan).
 Favourites are stored per user in `exercise_favourites` with optimistic toggles
 (`lib/favourites.ts`, `useFavourites`).
 
@@ -296,11 +343,11 @@ request.
 - Owner-scoped update/delete (`id` + `created_by = current user`) plus an
   affected-row check.
 
-Audio cues were removed on 2026-12-24: there is no recording, upload or
-playback any more. `exercise_library.audio_url` and the `exercise-audio`
-bucket remain in the database (migrations are additive) but nothing reads or
-writes them. Avatars are restricted to known HTTPS identity-provider hosts by
-`safeAvatarUrl()`.
+Audio cues were removed completely: there is no recording, upload, playback or
+database column/storage bucket for them. Migration 15 drops
+`exercise_library.audio_url`, deletes any legacy `exercise-audio` objects and
+removes the bucket and its policies. Avatars are restricted to known HTTPS
+identity-provider hosts by `safeAvatarUrl()`.
 
 
 ### Workout builder: shuffle and fresh-first
@@ -494,7 +541,7 @@ silently dropping the details.
 
 ### 5.5 Modes
 
-`src/modes/` adds five alternative presentations of the same data, each a
+`src/modes/` adds seventeen alternative presentations of the same data, each a
 separate area outside the standard shell:
 
 | Mode | Base route | Sections |
@@ -504,6 +551,18 @@ separate area outside the standard shell:
 | Body Atlas | `/atlas` | `/`, `week`, `movements`, `cardio` |
 | Training Blueprint | `/blueprint` | `/`, `arrangement`, `parts`, `route` |
 | Kinetic Pop | `/kinetic` | `/`, `week`, `library`, `running` |
+| Camp Eight | `/camp` | `/`, `ascent`, `outfitter`, `valley` |
+| The Score | `/score` | `/`, `wall`, `fence`, `getaway` |
+| Matchday | `/matchday` | `/`, `fixtures`, `transfers`, `commentary` |
+| T-Minus | `/tminus` | `/`, `flightplan`, `systems`, `telemetry` |
+| Cadence | `/cadence` | `/`, `score`, `motifs`, `movement` |
+| Allotment | `/allotment` | `/`, `plots`, `seeds`, `watercourse` |
+| Loom | `/loom` | `/`, `cloth`, `threads`, `runner` |
+| Microclimate | `/microclimate` | `/`, `forecast`, `guide`, `track` |
+| Gauge | `/gauge` | `/`, `load`, `recovery`, `stress` |
+| Field Lab | `/fieldlab` | `/`, `protocol`, `armory`, `trials` |
+| Relay | `/relay` | `/`, `board`, `picks`, `longrun` |
+| Long Game | `/longgame` | `/`, `timeline`, `due`, `campaign` |
 
 - **Routing.** `App.tsx` matches `/<mode>/*` before the standard routes and
   lazy-loads `modes/<mode>/index.tsx`, which owns the nested routes. Each mode
@@ -514,7 +573,27 @@ separate area outside the standard shell:
   drives the redirect while a default mode is saved.
 - **Shell.** `useModeShell(id)` sets `html[data-mode]`, the browser theme colour
   and the document title, loads favourites once, and provides Exit (clears the
-  saved mode) and Make default through `ModeContext`.
+  saved mode) and Make default through `ModeContext`. `components/ModesMenu.tsx`
+  keeps the header menu keyboard accessible with roving `tabIndex`, ArrowUp/Down
+  wrapping, Home/End, Escape/Tab close with focus return and printable
+  type-ahead (pure helpers in `components/modesMenuKeys.ts`).
+- **Mode-native account data.** `lib/modeState.ts` reads, upserts and deletes
+  one `user_mode_state` row per `(user_id, mode_id)` (JSON object payload ≤
+  64 KB). Field Lab (`modes/fieldlab/storage.ts`) and Gauge
+  (`modes/gauge/useGaugeReading.ts`) use it with an account-scoped localStorage
+  cache and pending marker, so local edits render instantly, sync when online
+  and retry later; `deleteModeState` removes only one mode's row.
+- **Relay is local-only by design.** `modes/relay/` is a personal on-device
+  baton board for people you train with in real life. Its roster, completed-day
+  toggles, baton passes, cheers and shareable copy live under
+  `trakio:relay:v1:{userId}` in localStorage; teammates do not have accounts and
+  nothing is synced or sent automatically. It imports no Supabase or
+  `modeState` code.
+- **Isolation.** Each mode folder owns its shell, pages, CSS and storage helpers
+  and imports no other mode folder. Central wiring is limited to `App.tsx`
+  (lazy imports/routes), `modes/registry.ts`, `modes/ModeContext.ts`,
+  `lib/modeIds.ts` and `lib/localStore.ts` (sign-out cleanup prefixes). Removing
+  a mode folder plus those central entries leaves other modes intact.
 - **Data.** `modes/data.ts` adapts the existing hooks into view models:
   `useWeekPlan` (wraps `useWorkoutPlan`, adds Undo toasts), `useLibraryBrowser`
   (client-side search/filter over the cached library), `useModeActivity`
@@ -555,9 +634,10 @@ mode show a toast with **Undo** after removing an exercise or clearing a day;
 
 Apply in filename order:
 
-1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS, signup trigger,
-   storage bucket and storage policies. Written to be safe on both fresh and
-   existing deployments (`create table if not exists`, `add column if not
+1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS and signup
+   trigger (historical baseline also created the legacy `exercise-audio`
+   bucket/policies, removed by migration 15). Written to be safe on both fresh
+   and existing deployments (`create table if not exists`, `add column if not
    exists`, policies dropped and re-created).
 2. `20261222000000_add_workout_slot_completed_at.sql` — adds
    `workout_plans.completed_at` and backfills it from day completions, then
@@ -582,6 +662,18 @@ Apply in filename order:
 9. `20261224000002_user_week_split.sql` — additive: `user_profiles.week_split`.
 10. `20261224000003_saved_week_splits.sql` — additive: `saved_week_splits`.
 11. `20261224000004_hidden_exercises.sql` — additive: `hidden_exercises`.
+12. `20261225000000_expand_preferred_mode.sql` — forward-only fix replacing the
+    `preferred_mode` check so all 17 registered mode IDs are accepted.
+13. `20261225000001_user_mode_state.sql` — additive: `user_mode_state`, keyed
+    by `(user_id, mode_id)` with owner-only RLS, a mode-id check and an object
+    payload ≤ 64 KB.
+14. `20261226000000_offline_idempotency.sql` — additive: nullable
+    `client_mutation_id` columns plus unique indexes on
+    `workout_plans(user_id, client_mutation_id)` and
+    `exercise_library(created_by, client_mutation_id)` for idempotent replay.
+15. `20261226000001_remove_exercise_audio.sql` — contract cleanup: drops
+    `exercise_library.audio_url`, deletes legacy `exercise-audio` storage
+    objects, removes the bucket and drops its four storage policies.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -620,9 +712,9 @@ Postgres (PGlite) and asserts schema, triggers and RLS.
 | `impact_areas` | `text[]` | default `'{}'` |
 | `default_sets` | `integer` | default `3` |
 | `default_reps` | `text` | default `'10'` |
-| `audio_url` | `text` | nullable; validated before playback |
 | `sort_order` | `integer` | default `0` |
 | `created_by` | `uuid` | owner id, default `auth.uid()`, FK to `auth.users` |
+| `client_mutation_id` | `text` | nullable idempotency key; unique per creator |
 | `archived_at` | `timestamptz` | set when a referenced exercise is "deleted" |
 | `created_at` | `timestamptz` | default `now()` |
 
@@ -650,6 +742,7 @@ Postgres (PGlite) and asserts schema, triggers and RLS.
 | `notes` | `text` | default `''` |
 | `sort_order` | `integer` | default `0` |
 | `completed_at` | `timestamptz` | null = not completed; set on completion, cleared on uncompletion |
+| `client_mutation_id` | `text` | nullable idempotency key; unique per user |
 | `created_at` | `timestamptz` | default `now()` |
 
 - RLS: all operations require `user_id = auth.uid()`.
@@ -751,26 +844,31 @@ user. Owner-only CRUD.
 Nullable `jsonb`: `null` or an object with `v = 1`, an object `days`, at most
 4 KB. Updated through the owner-only update policy.
 
+### `user_mode_state` — per-user, per-mode JSON
+
+`user_id` uuid (FK to `auth.users`, cascade), `mode_id` text checked against
+the 17 registered mode IDs, `payload` jsonb (object, ≤ 65,536 bytes),
+`updated_at` timestamptz. Primary key `(user_id, mode_id)`. Owner-only select,
+insert, update and delete RLS. Each mode owns at most one row, so deleting one
+mode's row leaves every other mode's data untouched. Field Lab and Gauge use it;
+Relay deliberately stays device-local.
+
 ### `user_profiles.preferred_mode`
 
-Nullable; checked against `arcade`, `paper`, `atlas`, `blueprint`, `kinetic`.
-Updated through the existing owner-only update policy.
+Nullable; checked against the registered mode IDs (`arcade`, `paper`, `atlas`,
+`blueprint`, `kinetic`, `camp`, `score`, `matchday`, `tminus`, `cadence`,
+`allotment`, `loom`, `microclimate`, `gauge`, `fieldlab`, `relay`, `longgame`).
+Updated through the existing owner-only update policy. Migration 12 widens the
+constraint created by migration 7 without editing history.
 
 ### Storage
 
-Bucket `exercise-audio`:
-
-- public read,
-- 5 MB file-size limit,
-- allowed MIME types: `audio/webm`, `audio/ogg`, `audio/mp4`, `audio/mpeg`,
-  `audio/wav`,
-- object paths `{userId}/{uuid}.{ext}`,
-- insert/update/delete policies require
-  `(storage.foldername(name))[1] = auth.uid()::text`.
-
-The client validates size and MIME type before upload, uses `upsert: false`,
-and only deletes objects inside its own folder. Storage policies remain the
-authoritative control.
+The app uses no Supabase Storage buckets. Migration 15 removes the legacy
+`exercise-audio` bucket, its objects and its storage policies, and drops
+`exercise_library.audio_url`. There is no client upload/download path to keep
+aligned with future storage providers; if file media is added later, route it
+through a small storage gateway and store object keys rather than provider
+URLs.
 
 ### Client-side hardening
 
@@ -784,8 +882,8 @@ authoritative control.
   relations and unknown enum values.
 - Raw Postgres/PostgREST errors are mapped to safe messages by `lib/errors.ts`
   and `lib/authErrors.ts`.
-- Audio and avatar URLs are validated against the storage bucket / known HTTPS
-  identity-provider hosts before being rendered.
+- Avatar URLs are restricted to known HTTPS identity-provider hosts before
+  being rendered.
 
 ### Removed tables
 
@@ -858,9 +956,9 @@ re-implement local-time arithmetic.
   attempts with exponential backoff and jitter. Non-idempotent inserts opt out
   of ambiguous retries and only retry explicit pre-commit rejections
   (429/503), so a retry cannot duplicate rows.
-- `src/lib/supabase.ts` installs a 15-second fetch timeout
-  (`src/lib/http.ts`); stalled requests abort and become retryable instead of
-  hanging the UI.
+- `src/lib/backend/supabase/client.ts` (re-exported by `src/lib/supabase.ts`)
+  installs a 15-second fetch timeout (`src/lib/http.ts`); stalled requests
+  abort and become retryable instead of hanging the UI.
 - `src/lib/errors.ts` maps raw database/network failures to safe user-facing
   messages and tags them with an `AppError` code. Schema details never reach
   the UI.
@@ -874,6 +972,52 @@ re-implement local-time arithmetic.
   cannot repopulate a cache for the next account.
 - `ErrorBoundary` catches render errors in route content; lazy routes show a
   polite loading fallback.
+
+### Offline support and sync
+
+- **App shell / OCR service worker.** `vite.config.ts` emits `/sw.js` after the
+  build with a content-hash cache name. The shell (HTML, hashed JS/CSS, local
+  fonts, icons, manifest) is precached; the ~22 MB `/ocr/*` runtime is
+  deliberately excluded and cached at runtime with a cache-first strategy so
+  scanning keeps working offline after first use. SPA navigations are
+  network-first with a precached `/index.html` fallback. Cross-origin
+  requests and same-origin `/auth`, `/rest`, `/storage`, `/functions`,
+  `/realtime`, `/graphql` and `/api` paths are never intercepted or cached.
+  Registration happens in `main.tsx` in production builds only.
+- **IndexedDB persistence.** `lib/offline/storage.ts` stores cached read
+  snapshots, queued mutations, temp-ID mappings and library drafts in one
+  object store keyed by `<userId>::...`; when IndexedDB is unavailable it
+  falls back to an in-memory adapter (and tests inject a fresh adapter).
+  `lib/offline/readCache.ts` provides read-through caching with stale-cache
+  fallback on connectivity/timeout failures and immediate cached reads while
+  `navigator.onLine === false`.
+- **Queued mutations.** `lib/offline/queue.ts` appends writes with a persisted
+  monotonic order so replay preserves causal order across tabs and reloads.
+  `lib/offline/replay.ts` replays each mutation against Supabase using
+  idempotent upserts, natural conflict keys and the new unique
+  `client_mutation_id` indexes; temp negative IDs are mapped to server IDs via
+  `lib/offline/tempIds.ts` so dependent operations wait for their creator.
+  Repeated edits use last-write-wins ordering; append-only/log-like writes are
+  naturally idempotent.
+- **Sync triggers and locking.** `lib/offline/sync.ts` runs on app start, on
+  `online`, on focus/visibility, and debounced after writes. It does not rely
+  on Background Sync. `navigator.locks` (with an `ifAvailable` lock) prevents
+  concurrent replay across tabs, falling back to a localStorage lease with
+  expiry and then an in-memory lock.
+- **Drafts and explicit publishing.** New shared library exercises created
+  offline or after an ambiguous network failure become local drafts with
+  negative IDs and `is_draft: true`; they are never queued for silent
+  publishing. `publishLibraryDraft` requires online confirmation, upserts
+  with a deterministic `draft:<localId>:<createdAt>` client mutation ID, maps
+  the temp ID, removes the draft and patches the library cache.
+  `discardLibraryDraft` deletes only the local draft. Editing/deleting shared
+  server exercises still requires a connection; local drafts can be edited and
+  deleted offline.
+- **Status UI.** `OfflineStatusBar` (mounted once in `TrainingApp` for the
+  standard app and every mode) shows offline, pending/syncing, failed, draft
+  and brief "synced" states, with a retry action for failed/pending sync
+  errors. It uses the standard app CSS variables and the shared `--md-*` mode
+  variables.
 
 ---
 
@@ -890,8 +1034,11 @@ npm test          # vitest run
 
 - Node.js `^20.19.0` or `>=22.12.0` is required by Vite 8.
 - `.env` requires `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`;
-  `src/lib/supabase.ts` throws at import time if either is missing. Use
-  `.env.example` as the template. Never put a service-role key in the client.
+  `src/lib/backend/supabase/client.ts` throws at import time if either is
+  missing. Use `.env.example` as the template. Never put a service-role key in
+  the client.
+- `npm run test:db` runs migration/RLS checks in PGlite; `npm run test:restore`
+  performs the export/restore dry run documented in `docs/decoupling.md`.
 - Deploy the static `dist/` output. `public/_redirects` provides the SPA
   fallback; other hosts need an equivalent rewrite to `index.html`.
 - Environment variables are injected at build time.
@@ -908,11 +1055,20 @@ npm test          # vitest run
 | `trakio_exercise_favourites_v1` | legacy | old device-local favourites; read once for server import, then removed | removed |
 | `trakio_marathon_v2_{planId}` | legacy | old week/day-keyed marathon progress; read once for server import, then removed | removed |
 | `marathon_completed_v1` | legacy | old week/day-keyed marathon progress | removed, never read |
+| `trakio:fieldlab:*` | Field Lab | cached notebook plus pending marker, mirrored to `user_mode_state` | removed |
+| `trakio:gauge:*` | Gauge | per-date check-in cache plus pending marker, mirrored to `user_mode_state` | removed |
+| `trakio:relay:*` | Relay | local-only crew board and shareable copy; never synced | removed |
+| IndexedDB `trakio-offline` | `lib/offline/*` | cached read snapshots, pending/failed mutations, temp-ID mappings, library drafts (keys prefixed by user id) | per-user records removed |
+| `trakio_offline_sync_lock_v1` | `lib/offline/sync.ts` | short-lived cross-tab sync lease (fallback when `navigator.locks` is unavailable) | expires automatically |
+| Cache Storage `trakio-shell-<hash>` | generated `sw.js` | precached app shell and hashed static assets | replaced on activation |
+| Cache Storage `trakio-ocr-v1` | generated `sw.js` | runtime-cached `/ocr/*` runtime assets | kept for offline OCR |
 
 Progress and favourites live in Postgres (`marathon_completions`,
-`exercise_favourites`). All localStorage access still goes through
-`lib/localStore.ts`, which validates parsed values and swallows
-quota/privacy errors; legacy keys are cleaned up on sign-out.
+`exercise_favourites`), and Field Lab/Gauge state lives in `user_mode_state`
+with its localStorage caches. Relay state is intentionally localStorage-only.
+All localStorage access still goes through `lib/localStore.ts`, which validates
+parsed values and swallows quota/privacy errors; user-scoped mode caches and
+legacy keys are cleared on sign-out.
 
 ## 12. Manual verification
 
@@ -922,9 +1078,15 @@ by the unit suite:
 - Apply migrations in order and verify the signup trigger creates a profile.
 - Two-user RLS check: shared library reads, owner-only library writes,
   per-user workout isolation.
-- Audio upload acceptance and rejection (oversize, wrong MIME, wrong folder).
+- Migration 15 removes the legacy `exercise-audio` bucket, policies and
+  `exercise_library.audio_url` column on the target project.
 - Email confirmation, email sign-in, Google PKCE sign-in, sign-out cleanup.
 - Keyboard navigation, focus visibility, light/dark themes, reduced motion and
   narrow mobile layout.
+- Offline browser test: load once online, go offline and reload to confirm the
+  app shell opens from the service worker precache; use **Scan a workout list**
+  offline after the `/ocr/*` runtime was cached; queue planner/running/mode
+  changes and one local library draft, reconnect and confirm automatic sync,
+  explicit draft publishing, and no duplicate rows on retry.
 
 See the README checklist for the step-by-step version.

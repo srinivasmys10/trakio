@@ -287,6 +287,17 @@ export function useWorkoutPlan(weekStart: string): UseWorkoutPlanResult {
     return () => { requestRef.current += 1 }
   }, [fetchPlan, weekStart])
 
+  // Queued mutations replayed with server IDs: rebuild the active week from
+  // the server so temp negative IDs are replaced and stale caches refresh.
+  useEffect(() => {
+    const onSynced = () => {
+      clearWorkoutPlanCache()
+      void fetchPlan(true)
+    }
+    window.addEventListener('trakio:offline-synced', onSynced)
+    return () => window.removeEventListener('trakio:offline-synced', onSynced)
+  }, [fetchPlan])
+
   // Warm adjacent weeks while idle so previous/next navigation is instant.
   useEffect(() => {
     if (loading || error) return

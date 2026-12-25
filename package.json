@@ -1,7 +1,7 @@
 {
   "name": "trakio",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,16 +15,34 @@
     "db:reset": "supabase db reset",
     "db:types": "supabase gen types typescript --local --schema public > src/types/supabase.ts",
     "test:db": "vitest run --config vitest.db.config.ts",
-    "test:integration": "node scripts/run-integration.mjs"
+    "test:restore": "node scripts/db/export-restore-dry-run.mjs",
+    "test:integration": "node scripts/run-integration.mjs",
+    "native:sync": "npm run build && cap sync",
+    "android:sync": "npm run build && cap sync android",
+    "ios:sync": "npm run build && cap sync ios",
+    "android:open": "cap open android",
+    "ios:open": "cap open ios",
+    "mobile:assets": "capacitor-assets generate --ios --android --iconBackgroundColor '#0b0b0b' --iconBackgroundColorDark '#0b0b0b' --splashBackgroundColor '#000000' --splashBackgroundColorDark '#000000' --logoSplashScale 0.16"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/ios": "^9.2.1",
+    "@capacitor/keyboard": "^9.0.0",
+    "@capacitor/network": "^9.0.3",
+    "@capacitor/splash-screen": "^9.0.3",
     "@supabase/supabase-js": "^2.45.4",
+    "@tesseract.js-data/eng": "^1.0.0",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
-    "react-router-dom": "^6.26.2"
+    "react-router-dom": "^6.26.2",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@babel/core": "^7.29.0",
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.2.1",
     "@electric-sql/pglite": "^0.6.4",
     "@eslint/js": "^9.39.4",
     "@rolldown/plugin-babel": "^0.2.1",

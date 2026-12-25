@@ -3,9 +3,10 @@ import BodyDiagram from '../features/library/BodyDiagram'
 import { useExerciseLibrary } from '../hooks/useExerciseLibrary'
 import { BUILD_FOCUSES, buildWorkout, daysAgo, newBuildSeed, type BuildFocusId } from '../lib/workoutBuilder'
 import { useRecentlyDone } from '../hooks/useRecentlyDone'
-import { deleteExercise, restoreExercise } from '../lib/exerciseLibrary'
+import { deleteExercise, discardLibraryDraft, publishLibraryDraft, restoreExercise } from '../lib/exerciseLibrary'
 import { hideExercise, unhideExercise } from '../lib/hiddenExercises'
 import WeekBuilder from '../features/workout/WeekBuilder'
+import ExerciseScanPanel from '../components/ExerciseScanPanel'
 import type { Weekday } from '../types'
 import { formatPace, paceSecondsPerKm, validateRunLogInput } from '../lib/runLogs'
 import { toErrorMessage } from '../lib/errors'
@@ -101,8 +102,45 @@ export function ExerciseDetailDialog({ exercise, onClose }: { exercise: ModeExer
   const { favourites, toggleFavourite } = useMode()
   const toast = useToast()
   const [deleting, setDeleting] = useState(false)
+  const [confirmPublish, setConfirmPublish] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const [publishError, setPublishError] = useState<string | null>(null)
   if (!exercise) return null
   const isFavourite = favourites.has(exercise.id)
+  const isDraft = exercise.isDraft
+
+  const publish = async () => {
+    setPublishing(true)
+    setPublishError(null)
+    try {
+      const published = await publishLibraryDraft(exercise.id)
+      setConfirmPublish(false)
+      onClose()
+      toast({
+        title: `Published “${published.name}”`,
+        description: 'Everyone using trakio can now see it in the shared library.',
+        tone: 'success',
+      })
+    } catch (e) {
+      setPublishError(toErrorMessage(e, 'Could not publish this exercise.'))
+    } finally {
+      setPublishing(false)
+    }
+  }
+
+  const discard = async () => {
+    setDeleting(true)
+    setPublishError(null)
+    try {
+      await discardLibraryDraft(exercise.id)
+      onClose()
+      toast({ title: `Discarded “${exercise.name}”`, description: 'The local draft was removed; the shared library was not changed.', tone: 'info' })
+    } catch (e) {
+      setPublishError(toErrorMessage(e, 'Could not discard this draft.'))
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   // Only exercises you created can be deleted. Every library screen reloads on
   // its own; Undo puts the exercise back.
@@ -165,7 +203,18 @@ export function ExerciseDetailDialog({ exercise, onClose }: { exercise: ModeExer
       size="lg"
       footer={
         <>
-          {exercise.isOwner ? (
+          {isDraft ? (
+            <button
+              type="button"
+              className="md-btn md-btn--ghost"
+              onClick={() => void discard()}
+              disabled={deleting || publishing}
+              aria-label={`Discard draft ${exercise.name}`}
+              data-testid="mode-draft-discard"
+            >
+              {deleting ? 'Discarding…' : 'Discard draft'}
+            </button>
+          ) : exercise.isOwner ? (
             <button
               type="button"
               className="md-btn md-btn--ghost"
@@ -188,6 +237,19 @@ export function ExerciseDetailDialog({ exercise, onClose }: { exercise: ModeExer
               {deleting ? 'Hiding…' : 'Hide from my library'}
             </button>
           )}
+          {isDraft && (
+            <button
+              type="button"
+              className="md-btn"
+              onClick={() => { setConfirmPublish(true); setPublishError(null) }}
+              disabled={deleting || publishing}
+              aria-haspopup="dialog"
+              aria-expanded={confirmPublish}
+              data-testid="mode-draft-publish-open"
+            >
+              Publish
+            </button>
+          )}
           <button
             type="button"
             className="md-btn md-btn--ghost"
@@ -200,6 +262,50 @@ export function ExerciseDetailDialog({ exercise, onClose }: { exercise: ModeExer
         </>
       }
     >
+      {isDraft && (
+        <div className="md-draft-banner" role="note">
+          <b>Local draft</b> — saved only on this device. Publish it to the shared library when you’re online; everyone will be able to see and plan it.
+        </div>
+      )}
+      {confirmPublish && isDraft && (
+        <div
+          className="md-draft-confirm"
+          role="alertdialog"
+          aria-labelledby="md-draft-confirm-title"
+          aria-describedby="md-draft-confirm-desc"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              setConfirmPublish(false)
+            }
+          }}
+        >
+          <h3 id="md-draft-confirm-title" className="md-subtitle">Publish “{exercise.name}” to the shared library?</h3>
+          <p id="md-draft-confirm-desc" className="md-note">
+            This needs an internet connection. Once published, everyone using trakio can see and plan this exercise.
+          </p>
+          {publishError ? <p className="md-error" role="alert">⚠ {publishError}</p> : null}
+          <div className="md-draft-confirm__actions">
+            <button
+              type="button"
+              className="md-btn"
+              onClick={() => void publish()}
+              disabled={publishing}
+              data-testid="mode-draft-publish-confirm"
+            >
+              {publishing ? 'Publishing…' : 'Yes, publish'}
+            </button>
+            <button
+              type="button"
+              className="md-btn md-btn--ghost"
+              onClick={() => setConfirmPublish(false)}
+              disabled={publishing}
+            >
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
       <div className="md-detail">
         <div className="md-detail__figure">
           <BodyDiagram areas={exercise.muscleAreas} />
@@ -234,12 +340,13 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
   const recentlyDone = useRecentlyDone(today)
   // A new seed each time the dialog opens, so repeated builds give different days.
   const [seed, setSeed] = useState(newBuildSeed)
-  const [mode, setMode] = useState<'auto' | 'manual'>('auto')
+  const [mode, setMode] = useState<'auto' | 'manual' | 'scan'>('auto')
   const [focus, setFocus] = useState<BuildFocusId>('full_body')
   const [count, setCount] = useState(BUILD_FOCUSES[0].limit)
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<number[]>([])
   const [saving, setSaving] = useState(false)
+  const [scanBusy, setScanBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const day = plan.dayFor(date)
@@ -283,26 +390,31 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
   return (
     <ModeModal
       open
-      onOpenChange={(next) => { if (!next && !saving) onClose() }}
+      onOpenChange={(next) => { if (!next && !saving && !scanBusy) onClose() }}
       eyebrow="Build"
       title={`Build ${fmt(date, { weekday: 'long' })}`}
-      description={day.slots.length ? `${day.slots.length} already planned on ${dayLabel}.` : `Pick a focus and we’ll fill ${dayLabel}, or choose each exercise.`}
-      size="md"
-      footer={
+      description={
+        mode === 'scan'
+          ? `Scan a photo or paste a list, then review matches before adding to ${dayLabel}.`
+          : day.slots.length ? `${day.slots.length} already planned on ${dayLabel}.` : `Pick a focus and we’ll fill ${dayLabel}, or choose each exercise.`
+      }
+      size={mode === 'scan' ? 'lg' : 'md'}
+      footer={mode === 'scan' ? undefined : (
         <>
           <button type="button" className="md-btn md-btn--ghost" onClick={onClose} disabled={saving}>Cancel</button>
           <button type="button" className="md-btn" onClick={() => void submit()} disabled={saving || ids.length === 0} data-testid="mode-build-submit">
             {saving ? 'Adding…' : `Add ${ids.length || ''}`.trim()}
           </button>
         </>
-      }
+      )}
     >
-      <div className="md-tabs" role="group" aria-label="Build mode">
-        <button type="button" aria-pressed={mode === 'auto'} className={cx('md-tab', mode === 'auto' && 'is-on')} onClick={() => setMode('auto')}>Auto-build</button>
-        <button type="button" aria-pressed={mode === 'manual'} className={cx('md-tab', mode === 'manual' && 'is-on')} onClick={() => setMode('manual')}>Pick manually</button>
+      <div className={cx('md-tabs', mode === 'scan' && 'md-tabs--scan')} role="group" aria-label="Build mode">
+        <button type="button" aria-pressed={mode === 'auto'} className={cx('md-tab', mode === 'auto' && 'is-on')} onClick={() => { setMode('auto'); setError(null) }} disabled={saving || scanBusy}>Auto-build</button>
+        <button type="button" aria-pressed={mode === 'manual'} className={cx('md-tab', mode === 'manual' && 'is-on')} onClick={() => { setMode('manual'); setError(null) }} disabled={saving || scanBusy}>Pick manually</button>
+        <button type="button" aria-pressed={mode === 'scan'} className={cx('md-tab', mode === 'scan' && 'is-on')} onClick={() => { setMode('scan'); setError(null) }} disabled={saving || scanBusy}>Scan list</button>
       </div>
 
-      {library.loading && library.exercises.length === 0 ? (
+      {library.loading && library.exercises.length === 0 && mode !== 'scan' ? (
         <p className="md-note" role="status">Loading the library…</p>
       ) : mode === 'auto' ? (
         <>
@@ -363,7 +475,7 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
             </>
           )}
         </>
-      ) : (
+      ) : mode === 'manual' ? (
         <>
           <label className="md-field">
             <span>Search</span>
@@ -389,6 +501,27 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
             })}
           </ul>
         </>
+      ) : (
+        <ExerciseScanPanel
+          exercises={library.exercises}
+          existingIds={existingIds}
+          saving={saving || library.saving}
+          onCreateExercise={library.add}
+          onAdd={exerciseIds => plan.addMany(date, exerciseIds)}
+          onRollbackCreatedExercise={library.remove}
+          onCancel={onClose}
+          onBusyChange={setScanBusy}
+          onDone={({ added, created }) => {
+            toast({
+              title: `${added} exercise${added === 1 ? '' : 's'} added`,
+              description: created > 0
+                ? `${dayLabel} is ready · ${created} new in your library.`
+                : `${dayLabel} is ready.`,
+              tone: 'success',
+            })
+            onClose()
+          }}
+        />
       )}
       {error ? <p className="md-error" role="alert">{error}</p> : null}
     </ModeModal>

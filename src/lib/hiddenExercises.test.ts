@@ -95,4 +95,34 @@ describe('hide and unhide', () => {
     await expect(unhideExercise(6)).rejects.toBeTruthy()
     expect(getHiddenExercises()?.has(6)).toBe(true)
   })
+
+  it('does not roll back into the next account’s hidden set', async () => {
+    let resolveHide!: (value: Result) => void
+    let markStarted!: () => void
+    const started = new Promise<void>(resolve => { markStarted = resolve })
+    const result = new Promise<Result>(resolve => { resolveHide = resolve })
+    const hideQuery: Record<string, unknown> = {}
+    hideQuery.upsert = vi.fn(() => hideQuery)
+    hideQuery.then = (resolve: (v: Result) => unknown, reject: (e: unknown) => unknown) => {
+      markStarted()
+      return result.then(resolve, reject)
+    }
+    supabaseMock.from
+      .mockReturnValueOnce(hideQuery)
+      .mockReturnValueOnce(query({ data: [{ exercise_id: 7 }], error: null }))
+
+    const pending = hideExercise(5)
+    await started
+    expect(getHiddenExercises()?.has(5)).toBe(true)
+
+    // User 1 signs out and user 2 loads their hidden set while user 1's request is in flight.
+    authIdMock.mockResolvedValue('user-2')
+    clearHiddenExercises()
+    await loadHiddenExercises()
+    expect([...(getHiddenExercises() ?? [])]).toEqual([7])
+
+    resolveHide({ data: null, error: { message: 'offline' } })
+    await expect(pending).rejects.toBeTruthy()
+    expect([...(getHiddenExercises() ?? [])]).toEqual([7])
+  })
 })

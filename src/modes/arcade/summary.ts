@@ -17,15 +17,25 @@ interface ArcadeState {
 
 const store = createStore<ArcadeState>({ owner: null, status: 'idle', error: null, summary: null })
 let inflight: Promise<void> | null = null
-let queued = false
+let pending: { owner: string; today: string } | null = null
 
-/** Syncs missing rewards into the ledger and recomputes the summary. Calls made while one runs are coalesced. */
+function activate(owner: string): void {
+  store.set(state => ({
+    ...(state.owner === owner ? state : { summary: null, error: null }),
+    owner,
+    status: state.owner === owner && state.summary ? 'ready' : 'loading',
+    error: null,
+  }))
+}
+
+/** Syncs missing rewards into the ledger and recomputes the summary. Calls made while one runs coalesce to the latest arguments. */
 export function refreshArcade(owner: string, today: string): Promise<void> {
   if (inflight) {
-    queued = true
+    pending = { owner, today }
+    activate(owner)
     return inflight
   }
-  store.set(state => ({ ...(state.owner === owner ? state : { summary: null, error: null }), owner, status: state.summary && state.owner === owner ? 'ready' : 'loading', error: null }))
+  activate(owner)
   const run = async () => {
     await loadRunning(owner)
     const running = getRunningState()
@@ -46,10 +56,9 @@ export function refreshArcade(owner: string, today: string): Promise<void> {
     })
     .finally(() => {
       inflight = null
-      if (queued) {
-        queued = false
-        void refreshArcade(owner, today)
-      }
+      const next = pending
+      pending = null
+      if (next) void refreshArcade(next.owner, next.today)
     })
   inflight = request
   return request

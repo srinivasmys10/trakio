@@ -35,6 +35,10 @@ describe('migrations', () => {
       '20261224000002_user_week_split.sql',
       '20261224000003_saved_week_splits.sql',
       '20261224000004_hidden_exercises.sql',
+      '20261225000000_expand_preferred_mode.sql',
+      '20261225000001_user_mode_state.sql',
+      '20261226000000_offline_idempotency.sql',
+      '20261226000001_remove_exercise_audio.sql',
     ])
   })
 
@@ -331,20 +335,55 @@ describe('row level security', () => {
     expect((await db.query('select 1 from public.exercise_favourites')).rows).toHaveLength(1)
   })
 
-  it('restricts storage writes to the user folder', async () => {
-    await signInAs(db, USER_A)
-    await db.query(
-      `insert into storage.objects (bucket_id, name) values ('exercise-audio', $1)`,
-      [`${USER_A}/note.webm`],
-    )
-    await expectRejected(
-      db.query(
-        `insert into storage.objects (bucket_id, name) values ('exercise-audio', $1)`,
-        [`${USER_B}/note.webm`],
-      ),
-    )
-    const readable = await db.query('select id from storage.objects')
-    expect(readable.rows).toHaveLength(1)
+  it('removes the unused audio column, bucket, policies and objects', async () => {
+    const upgradeDb = await createTestDb({
+      afterMigration: async (file, testDb) => {
+        if (file !== '20261220000000_baseline_schema_and_rls.sql') return
+        await testDb.query(
+          `insert into storage.objects (bucket_id, name) values ('exercise-audio', $1)`,
+          [`${USER_A}/legacy-note.webm`],
+        )
+        await testDb.query(
+          `insert into public.exercise_library (name, audio_url, created_by) values ('Legacy audio cue', 'https://example.test/cue.webm', $1)`,
+          [USER_A],
+        )
+      },
+    })
+    try {
+      const columns = await queryAsSuperuser<{ column_name: string }>(
+        upgradeDb,
+        `select column_name from information_schema.columns
+          where table_schema = 'public' and table_name = 'exercise_library' and column_name = 'audio_url'`,
+      )
+      expect(columns).toEqual([])
+
+      const buckets = await queryAsSuperuser<{ id: string }>(
+        upgradeDb,
+        `select id from storage.buckets where id = 'exercise-audio'`,
+      )
+      expect(buckets).toEqual([])
+
+      const objects = await queryAsSuperuser<{ id: string }>(
+        upgradeDb,
+        `select id from storage.objects where bucket_id = 'exercise-audio'`,
+      )
+      expect(objects).toEqual([])
+
+      const policies = await queryAsSuperuser<{ policyname: string }>(
+        upgradeDb,
+        `select policyname from pg_policies
+          where schemaname = 'storage' and tablename = 'objects' and policyname like 'exercise_audio_%'`,
+      )
+      expect(policies).toEqual([])
+
+      const exercises = await queryAsSuperuser<{ name: string }>(
+        upgradeDb,
+        `select name from public.exercise_library where name = 'Legacy audio cue'`,
+      )
+      expect(exercises).toHaveLength(1)
+    } finally {
+      await upgradeDb.close()
+    }
   })
 })
 
@@ -404,6 +443,18 @@ describe('modes, run logs and Arcade XP migration', () => {
 
     await signInAs(db, USER_A)
     await expectRejected(db.query(`update public.user_profiles set preferred_mode = 'neon' where id = $1`, [USER_A]))
+
+    // Newly registered modes are accepted as a saved default too.
+    await signInAs(db, USER_A)
+    await db.query(`update public.user_profiles set preferred_mode = 'paper' where id = $1`, [USER_A])
+    for (const mode of ['camp', 'gauge', 'longgame']) {
+      await db.query(`update public.user_profiles set preferred_mode = $1 where id = $2`, [mode, USER_A])
+    }
+    const latest = await queryAsSuperuser<{ preferred_mode: string | null }>(
+      db, 'select preferred_mode from public.user_profiles where id = $1', [USER_A],
+    )
+    expect(latest).toEqual([{ preferred_mode: 'longgame' }])
+    await db.query(`update public.user_profiles set preferred_mode = 'paper' where id = $1`, [USER_A])
 
     // Another user's profile is invisible, so the update changes nothing.
     await signInAs(db, USER_B)
@@ -614,6 +665,110 @@ describe('saved week splits migration', () => {
     }
     await expectRejected(db.query(`insert into public.saved_week_splits (name, days) values ('Split 13', $1)`, [days]))
     await db.query(`delete from public.saved_week_splits`)
+  })
+})
+
+describe('mode-native state migration', () => {
+  const payload = { experiments: [{ id: 'exp_1', name: 'Dawn vs Dusk' }] }
+
+  it('upgrades an existing deployment from the five-mode default constraint', async () => {
+    let legacyRejected = false
+    const upgradeDb = await createTestDb({
+      afterMigration: async (file, testDb) => {
+        if (file !== '20261224000004_hidden_exercises.sql') return
+        await testDb.query(
+          `insert into auth.users (id, email) values ($1, 'upgrade@example.com')`,
+          [USER_A],
+        )
+        // At this point only the original five-mode constraint exists.
+        try {
+          await testDb.query(
+            `update public.user_profiles set preferred_mode = 'camp' where id = $1`,
+            [USER_A],
+          )
+        } catch {
+          legacyRejected = true
+        }
+      },
+    })
+    try {
+      expect(legacyRejected).toBe(true)
+      await signInAs(upgradeDb, USER_A)
+      for (const mode of ['camp', 'score', 'gauge', 'fieldlab', 'relay', 'longgame']) {
+        await upgradeDb.query(
+          `update public.user_profiles set preferred_mode = $1 where id = $2`,
+          [mode, USER_A],
+        )
+      }
+      const rows = await queryAsSuperuser<{ preferred_mode: string }>(
+        upgradeDb,
+        'select preferred_mode from public.user_profiles where id = $1',
+        [USER_A],
+      )
+      expect(rows).toEqual([{ preferred_mode: 'longgame' }])
+    } finally {
+      await upgradeDb.close()
+    }
+  })
+
+  it('stores mode state per user and per mode, privately', async () => {
+    await signInAs(db, USER_A)
+    await db.query(
+      `insert into public.user_mode_state (mode_id, payload) values ('fieldlab', $1)`,
+      [JSON.stringify(payload)],
+    )
+    await db.query(
+      `insert into public.user_mode_state (mode_id, payload) values ('gauge', $1)`,
+      [JSON.stringify({ checkIns: { '2026-12-25': { date: '2026-12-25', sleep: 2, energy: 2, freshness: 3 } } })],
+    )
+    const own = await db.query<{ mode_id: string; payload: unknown }>(
+      'select mode_id, payload from public.user_mode_state order by mode_id',
+    )
+    expect(own.rows.map(row => row.mode_id)).toEqual(['fieldlab', 'gauge'])
+    expect(own.rows[0]?.payload).toEqual(payload)
+
+    // Upsert on the composite key replaces only that mode's payload.
+    await db.query(
+      `insert into public.user_mode_state (mode_id, payload) values ('fieldlab', $1)
+       on conflict (user_id, mode_id) do update set payload = excluded.payload, updated_at = now()`,
+      [JSON.stringify({ experiments: [] })],
+    )
+    const afterUpsert = await db.query<{ payload: unknown }>(
+      `select payload from public.user_mode_state where mode_id = 'fieldlab'`,
+    )
+    expect(afterUpsert.rows).toEqual([{ payload: { experiments: [] } }])
+
+    // Invalid payload shapes and unknown modes are refused.
+    await expectRejected(db.query(
+      `insert into public.user_mode_state (mode_id, payload) values ('fieldlab', '[]')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.user_mode_state (mode_id, payload) values ('not-a-mode', $1)`,
+      [JSON.stringify(payload)],
+    ))
+
+    // Another user cannot read or touch A's rows, and cannot write on A's behalf.
+    await signInAs(db, USER_B)
+    expect((await db.query('select * from public.user_mode_state')).rows).toEqual([])
+    await db.query(`delete from public.user_mode_state`)
+    const remaining = await queryAsSuperuser<{ user_id: string; mode_id: string }>(
+      db, 'select user_id, mode_id from public.user_mode_state order by mode_id',
+    )
+    expect(remaining).toEqual([
+      { user_id: USER_A, mode_id: 'fieldlab' },
+      { user_id: USER_A, mode_id: 'gauge' },
+    ])
+    await expectRejected(db.query(
+      `insert into public.user_mode_state (user_id, mode_id, payload) values ($1, 'gauge', $2)`,
+      [USER_A, JSON.stringify(payload)],
+    ))
+
+    // Each user can remove a single mode without affecting the others.
+    await signInAs(db, USER_A)
+    await db.query(`delete from public.user_mode_state where mode_id = 'fieldlab'`)
+    const left = await db.query<{ mode_id: string }>('select mode_id from public.user_mode_state')
+    expect(left.rows).toEqual([{ mode_id: 'gauge' }])
+    await db.query(`delete from public.user_mode_state`)
   })
 })
 

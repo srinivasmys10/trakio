@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import BodyDiagram from './BodyDiagram'
 import { useAuth } from '../../hooks/useAuth'
 import { useFavourites } from '../../hooks/useFavourites'
@@ -27,21 +27,41 @@ interface ExerciseDetailProps {
   /** Hides an exercise someone else created from your library. */
   onHide?:   () => Promise<void>
   onPlan?:   (exercise: ExerciseLibraryItem) => Promise<void>
+  /** Publishes a local draft to the shared library after confirmation. */
+  onPublish?: () => Promise<void>
+  /** Discards a local draft without touching the shared library. */
+  onDiscard?: () => Promise<void>
 }
 
 export default function ExerciseDetail({
   exercise, saving, backLabel = 'Library',
   lastPerformed = null, lastPerformedLoading = false, lastPerformedError = null,
-  onBack, onEdit, onDelete, onHide, onPlan,
+  onBack, onEdit, onDelete, onHide, onPlan, onPublish, onDiscard,
 }: ExerciseDetailProps) {
   const info = exerciseTypeInfo(exercise.exercise_type)
   const { user } = useAuth()
   const canManage = !!user && exercise.created_by === user.id
+  const isDraft = exercise.is_draft === true
+  const confirmId = useId()
 
   const { favourites, toggleFavourite: toggleFavouriteId } = useFavourites()
   const [planState,  setPlanState]  = useState<'idle' | 'saving' | 'done' | 'error'>('idle')
   const [planError,  setPlanError]  = useState('')
   const [deleteError, setDeleteError] = useState('')
+  const [confirmPublish, setConfirmPublish] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const [discarding, setDiscarding] = useState(false)
+  const publishTriggerRef = useRef<HTMLButtonElement>(null)
+  const publishCancelRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (confirmPublish) publishCancelRef.current?.focus()
+  }, [confirmPublish])
+
+  const closePublishConfirm = () => {
+    setConfirmPublish(false)
+    publishTriggerRef.current?.focus()
+  }
 
   const isFavourite = favourites.has(exercise.id)
   const toggleFavourite = () => toggleFavouriteId(exercise.id)
@@ -64,6 +84,33 @@ export default function ExerciseDetail({
       await onHide()
     } catch (e: unknown) {
       setDeleteError(toErrorMessage(e, 'Could not hide this exercise.'))
+    }
+  }
+
+  const handlePublish = async () => {
+    if (!onPublish) return
+    setDeleteError('')
+    setPublishing(true)
+    try {
+      await onPublish()
+      setConfirmPublish(false)
+    } catch (e: unknown) {
+      setDeleteError(toErrorMessage(e, 'Could not publish this exercise.'))
+    } finally {
+      setPublishing(false)
+    }
+  }
+
+  const handleDiscard = async () => {
+    if (!onDiscard) return
+    setDeleteError('')
+    setDiscarding(true)
+    try {
+      await onDiscard()
+    } catch (e: unknown) {
+      setDeleteError(toErrorMessage(e, 'Could not discard this draft.'))
+    } finally {
+      setDiscarding(false)
     }
   }
 
@@ -103,6 +150,11 @@ export default function ExerciseDetail({
                   <span aria-hidden="true" className="emoji">{tag.icon}</span> {tag.label}
                 </span>
               ))}
+              {isDraft && (
+                <span className="exercise-pill" style={{ borderColor: 'var(--amber)', color: 'var(--amber)' }}>
+                  <span aria-hidden="true" className="emoji">📝</span> Draft · only on this device
+                </span>
+              )}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -124,6 +176,38 @@ export default function ExerciseDetail({
                 <span aria-hidden="true" style={{ fontSize: 16, lineHeight: 1 }}>{isFavourite ? '♥' : '♡'}</span>
                 {isFavourite ? 'Favourited' : 'Favourite'}
               </button>
+              {canManage && isDraft && onPublish && (
+                <button
+                  ref={publishTriggerRef}
+                  type="button"
+                  onClick={() => { setConfirmPublish(true); setDeleteError('') }}
+                  disabled={saving || publishing || discarding}
+                  aria-haspopup="dialog"
+                  aria-expanded={confirmPublish}
+                  data-testid="draft-publish-open"
+                  style={{
+                    minHeight: 44, padding: '0 16px', borderRadius: 999,
+                    background: 'var(--green)', color: 'var(--on-accent)', border: 'none',
+                    fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                >Publish to library</button>
+              )}
+              {canManage && isDraft && onDiscard && (
+                <button
+                  type="button"
+                  onClick={() => void handleDiscard()}
+                  disabled={saving || publishing || discarding}
+                  aria-label={`Discard draft ${exercise.name}`}
+                  data-testid="draft-discard"
+                  style={{
+                    minHeight: 44, padding: '0 14px', borderRadius: 999,
+                    background: 'color-mix(in srgb, var(--red) 10%, transparent)',
+                    border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)',
+                    color: 'var(--red)', fontSize: 13, fontWeight: 700,
+                    cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                >{discarding ? 'Discarding…' : 'Discard'}</button>
+              )}
               {canManage && (
                 <>
                   <button
@@ -138,20 +222,22 @@ export default function ExerciseDetail({
                       justifyContent: 'center', flexShrink: 0,
                     }}
                   >✏</button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete()}
-                    disabled={saving}
-                    aria-label={`Delete ${exercise.name}`}
-                    title="Delete exercise"
-                    style={{
-                      width: 44, height: 44, borderRadius: '50%',
-                      background: 'color-mix(in srgb, var(--red) 10%, transparent)',
-                      border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', color: 'var(--red)',
-                      fontSize: 15, cursor: saving ? 'not-allowed' : 'pointer',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                    }}
-                  >🗑</button>
+                  {!isDraft && (
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete()}
+                      disabled={saving}
+                      aria-label={`Delete ${exercise.name}`}
+                      title="Delete exercise"
+                      style={{
+                        width: 44, height: 44, borderRadius: '50%',
+                        background: 'color-mix(in srgb, var(--red) 10%, transparent)',
+                        border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', color: 'var(--red)',
+                        fontSize: 15, cursor: saving ? 'not-allowed' : 'pointer',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                      }}
+                    >🗑</button>
+                  )}
                 </>
               )}
               {!canManage && onHide && (
@@ -174,6 +260,57 @@ export default function ExerciseDetail({
 
           {deleteError && (
             <div role="alert" style={{ fontSize: 12, color: 'var(--red)', marginTop: 12 }}>⚠ {deleteError}</div>
+          )}
+
+          {confirmPublish && isDraft && (
+            <div
+              role="alertdialog"
+              aria-labelledby={`${confirmId}-title`}
+              aria-describedby={`${confirmId}-desc`}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || publishing) return
+                event.preventDefault()
+                closePublishConfirm()
+              }}
+              style={{
+                marginTop: 14, padding: 14, borderRadius: 16,
+                border: '1px solid color-mix(in srgb, var(--green) 45%, var(--border))',
+                background: 'color-mix(in srgb, var(--green) 8%, transparent)',
+              }}
+            >
+              <h3 id={`${confirmId}-title`} style={{ fontSize: 14, fontWeight: 800, color: 'var(--text-primary)' }}>
+                Publish “{exercise.name}” to the shared library?
+              </h3>
+              <p id={`${confirmId}-desc`} style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--text-secondary)', marginTop: 6 }}>
+                This needs an internet connection. Once published, everyone using trakio can see and plan this exercise.
+                Until then it stays on this device only.
+              </p>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+                <button
+                  type="button"
+                  onClick={() => void handlePublish()}
+                  disabled={publishing}
+                  data-testid="draft-publish-confirm"
+                  style={{
+                    minHeight: 44, padding: '0 16px', borderRadius: 999, border: 'none',
+                    background: 'var(--green)', color: 'var(--on-accent)',
+                    fontSize: 13, fontWeight: 700, cursor: publishing ? 'default' : 'pointer', fontFamily: 'inherit',
+                  }}
+                >{publishing ? 'Publishing…' : 'Yes, publish'}</button>
+                <button
+                  ref={publishCancelRef}
+                  type="button"
+                  onClick={closePublishConfirm}
+                  disabled={publishing}
+                  style={{
+                    minHeight: 44, padding: '0 16px', borderRadius: 999,
+                    background: 'transparent', color: 'var(--text-secondary)',
+                    border: '1px solid var(--border-input)',
+                    fontSize: 13, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                >Not now</button>
+              </div>
+            </div>
           )}
 
           <h2 style={{

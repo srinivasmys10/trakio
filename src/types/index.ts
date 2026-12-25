@@ -92,6 +92,8 @@ export interface ExerciseLibraryItem {
   sort_order: number
   created_by: string | null   // owner user id (null for legacy rows)
   created_at: string
+  /** True for an offline local draft that has not been published to the shared library. */
+  is_draft?: boolean
 }
 
 export type NewExerciseLibraryItem = Omit<ExerciseLibraryItem, 'id' | 'created_at' | 'created_by'>

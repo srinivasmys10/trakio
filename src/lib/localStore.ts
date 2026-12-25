@@ -8,6 +8,8 @@ export const LS_KEYS = {
   marathonPrefix: 'trakio_marathon_v2_',
   legacyMarathon: 'marathon_completed_v1',
   preferredMode: 'trakio_mode_v1',
+  /** A default-mode choice the server has not accepted yet (kept on this device only). */
+  preferredModePending: 'trakio_mode_pending_v1',
   /** Running stats chart range in weeks (a device display preference, kept on sign-out). */
   runStatsRange: 'trakio_run_stats_range_v1',
   /** Build-my-week split (a device preference, kept on sign-out). */
@@ -16,6 +18,10 @@ export const LS_KEYS = {
   screenSnapshot: 'trakio_screen_v1',
   /** Set to '1' to turn the screen snapshot off on this device. */
   snapshotOff: 'trakio_snapshot_off',
+  /** Mode-native data caches (account-scoped, cleared on sign-out). */
+  fieldlabPrefix: 'trakio:fieldlab:',
+  relayPrefix: 'trakio:relay:',
+  gaugePrefix: 'trakio:gauge:',
 } as const
 
 export function readStringArray(key: string): string[] {
@@ -56,11 +62,18 @@ export function clearLocalUserData(): void {
     localStorage.removeItem(LS_KEYS.favourites)
     localStorage.removeItem(LS_KEYS.legacyMarathon)
     localStorage.removeItem(LS_KEYS.preferredMode)
+    localStorage.removeItem(LS_KEYS.preferredModePending)
     localStorage.removeItem(LS_KEYS.screenSnapshot)
+    const userPrefixes = [
+      LS_KEYS.marathonPrefix,
+      LS_KEYS.fieldlabPrefix,
+      LS_KEYS.relayPrefix,
+      LS_KEYS.gaugePrefix,
+    ]
     const toRemove: string[] = []
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)
-      if (key && key.startsWith(LS_KEYS.marathonPrefix)) toRemove.push(key)
+      if (key && userPrefixes.some(prefix => key.startsWith(prefix))) toRemove.push(key)
     }
     for (const key of toRemove) localStorage.removeItem(key)
   } catch { /* ignore */ }

@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  clearMutations, clearOfflineQueue, enqueueMutation, getMutation, listMutations, newMutationId,
+  removeMutation, retryFailedMutations, subscribeOfflineQueue, updateMutation,
+} from './queue'
+import {
+  UnresolvedTempIdError, clearTempIds, getTempId, nextLocalId, resolveTempId, setTempId,
+} from './tempIds'
+import {
+  clearLibraryDrafts, createLibraryDraft, deleteLibraryDraft, draftRecordToItem, listLibraryDraftRecords,
+  listLibraryDrafts, markLibraryDraftFailed, readLibraryDraft, sanitizeLibraryFields,
+  subscribeLibraryDrafts, updateLibraryDraft,
+} from './drafts'
+import { resetOfflineStorageForTests } from './storage'
+
+beforeEach(() => {
+  resetOfflineStorageForTests()
+  vi.useRealTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('temp IDs', () => {
+  it('allocates unique negative IDs even for concurrent calls', async () => {
+    const ids = await Promise.all([nextLocalId('user-1'), nextLocalId('user-1'), nextLocalId('user-1')])
+    expect(ids).toEqual([-1, -2, -3])
+    await expect(nextLocalId('user-2')).resolves.toBe(-1)
+  })
+
+  it('persists server ID mappings and resolves only mapped negative IDs', async () => {
+    await expect(getTempId('user-1', 'slot', 42)).resolves.toBe(42)
+    await expect(getTempId('user-1', 'slot', -1)).resolves.toBeNull()
+    await expect(resolveTempId('user-1', 'slot', 42)).resolves.toBe(42)
+
+    const error = await resolveTempId('user-1', 'slot', -1).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(UnresolvedTempIdError)
+    expect(error).toMatchObject({ entity: 'slot', localId: -1 })
+
+    await setTempId('user-1', 'slot', -1, 900)
+    await expect(getTempId('user-1', 'slot', -1)).resolves.toBe(900)
+    await expect(resolveTempId('user-1', 'slot', -1)).resolves.toBe(900)
+    // Positive IDs are never stored as temp mappings.
+    await setTempId('user-1', 'slot', 42, 900)
+    await expect(getTempId('user-1', 'slot', 42)).resolves.toBe(42)
+
+    await clearTempIds('user-1')
+    await expect(getTempId('user-1', 'slot', -1)).resolves.toBeNull()
+  })
+})
+
+describe('offline mutation queue', () => {
+  it('persists mutations in monotonic insertion order across users', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-25T10:00:00Z'))
+    const first = await enqueueMutation('user-1', 'slot.addMany', { a: 1 })
+    const second = await enqueueMutation('user-1', 'slot.complete', { b: 2 })
+    const third = await enqueueMutation('user-1', 'slot.remove', { c: 3 })
+    const otherUser = await enqueueMutation('user-2', 'favourite.set', { d: 4 })
+    expect(second.createdAt).toBeGreaterThan(first.createdAt)
+    expect(third.createdAt).toBeGreaterThan(second.createdAt)
+    expect(otherUser.userId).toBe('user-2')
+
+    const list = await listMutations('user-1')
+    expect(list.map(item => item.id)).toEqual([first.id, second.id, third.id])
+    expect(list.every(item => item.status === 'pending' && item.attempts === 0)).toBe(true)
+    expect((await listMutations('user-2')).map(item => item.id)).toEqual([otherUser.id])
+    await expect(getMutation('user-1', second.id)).resolves.toMatchObject({ payload: { b: 2 } })
+  })
+
+  it('updates, retries failed mutations, removes and clears entries', async () => {
+    const first = await enqueueMutation('user-1', 'slot.addMany', { n: 1 })
+    const second = await enqueueMutation('user-1', 'slot.remove', { id: 1 })
+    await updateMutation({ ...first, status: 'failed', attempts: 2, lastError: 'boom' })
+    await expect(retryFailedMutations('user-1')).resolves.toBe(1)
+    await expect(getMutation('user-1', first.id)).resolves.toMatchObject({
+      status: 'pending', attempts: 0, lastError: undefined,
+    })
+
+    await removeMutation('user-1', first.id)
+    expect((await listMutations('user-1')).map(item => item.id)).toEqual([second.id])
+    await clearMutations('user-1')
+    expect(await listMutations('user-1')).toHaveLength(0)
+
+    await enqueueMutation('user-1', 'slot.addMany', {})
+    await clearOfflineQueue('user-1')
+    expect(await listMutations('user-1')).toHaveLength(0)
+  })
+
+  it('notifies subscribers and generates unique IDs', async () => {
+    const events: Array<string | undefined> = []
+    const unsubscribe = subscribeOfflineQueue(event => events.push(event))
+    const first = await enqueueMutation('user-1', 'slot.addMany', {})
+    await updateMutation({ ...first, attempts: 1 })
+    await removeMutation('user-1', first.id)
+    unsubscribe()
+    expect(events).toEqual(['added', 'changed', 'changed'])
+    expect(newMutationId()).not.toBe(newMutationId())
+  })
+})
+
+describe('library drafts', () => {
+  it('normalises and persists local drafts with negative IDs', async () => {
+    const draft = await createLibraryDraft('user-1', {
+      name: '  Split Squat  ',
+      description: 'x'.repeat(2500),
+      exercise_type: 'lower_body',
+      impact_areas: [' quads ', '', 'glutes'],
+      default_sets: 99,
+      default_reps: '',
+      sort_order: 5,
+    })
+    expect(draft.id).toBe(-1)
+    expect(draft.is_draft).toBe(true)
+    expect(draft).toMatchObject({
+      name: 'Split Squat',
+      exercise_type: 'lower_body',
+      impact_areas: ['quads', 'glutes'],
+      default_sets: 20,
+      default_reps: '10',
+      created_by: 'user-1',
+    })
+    expect(draft.description).toHaveLength(2000)
+
+    const record = await readLibraryDraft('user-1', -1)
+    expect(record).toMatchObject({ localId: -1, userId: 'user-1', status: 'draft' })
+    await expect(readLibraryDraft('user-2', -1)).resolves.toBeNull()
+    expect(draftRecordToItem(record!)).toEqual(draft)
+
+    const listed = await listLibraryDrafts('user-1')
+    expect(listed).toEqual([draft])
+  })
+
+  it('lists drafts oldest-first, updates them, marks failures and clears them', async () => {
+    const a = await createLibraryDraft('user-1', { name: 'A', exercise_type: 'other', impact_areas: [], default_sets: 3, default_reps: '10', sort_order: 0, description: '' })
+    const b = await createLibraryDraft('user-1', { name: 'B', exercise_type: 'other', impact_areas: [], default_sets: 3, default_reps: '10', sort_order: 0, description: '' })
+    const records = await listLibraryDraftRecords('user-1')
+    expect(records.map(record => record.localId)).toEqual([a.id, b.id])
+
+    const updated = await updateLibraryDraft('user-1', a.id, { name: 'A2', description: 'changed' })
+    expect(updated).toMatchObject({ id: a.id, name: 'A2', description: 'changed' })
+    await expect(readLibraryDraft('user-1', a.id)).resolves.toMatchObject({ status: 'draft' })
+
+    await markLibraryDraftFailed('user-1', b.id, 'offline')
+    await expect(readLibraryDraft('user-1', b.id)).resolves.toMatchObject({ status: 'failed', error: 'offline' })
+    const reset = await updateLibraryDraft('user-1', b.id, { name: 'B2' })
+    expect(reset.name).toBe('B2')
+    await expect(readLibraryDraft('user-1', b.id)).resolves.toMatchObject({ status: 'draft' })
+
+    await deleteLibraryDraft('user-1', a.id)
+    await expect(readLibraryDraft('user-1', a.id)).resolves.toBeNull()
+    await clearLibraryDrafts('user-1')
+    await expect(listLibraryDrafts('user-1')).resolves.toEqual([])
+  })
+
+  it('notifies subscribers on draft changes and sanitises fields', async () => {
+    const listener = vi.fn()
+    const unsubscribe = subscribeLibraryDrafts(listener)
+    const draft = await createLibraryDraft('user-1', {
+      name: 'X', description: 'd', exercise_type: 'other', impact_areas: [], default_sets: 1, default_reps: '8', sort_order: 0,
+    })
+    await updateLibraryDraft('user-1', draft.id, { default_sets: 2 })
+    await markLibraryDraftFailed('user-1', draft.id, 'bad')
+    await deleteLibraryDraft('user-1', draft.id)
+    unsubscribe()
+    expect(listener).toHaveBeenCalledTimes(4)
+    expect(sanitizeLibraryFields({ default_sets: 0, default_reps: '   ', name: '  n  ' }))
+      .toEqual({ default_sets: 3, default_reps: '10', name: 'n' })
+  })
+})

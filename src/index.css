@@ -648,6 +648,8 @@ select:focus-visible { border-color: var(--focus-ring); }
 }
 .builder-card--week { margin-bottom: 14px; }
 .builder-card-title { font-size: 15px; font-weight: 800; color: var(--text-primary); }
+.builder-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.builder-scan-btn { margin-left: auto; }
 .builder-card-hint { font-size: 12px; color: var(--text-muted); margin: 4px 0 12px; }
 .builder-label {
   font-size: 10px; font-weight: 700; color: var(--text-muted); text-transform: uppercase;
@@ -933,12 +935,13 @@ select:focus-visible { border-color: var(--focus-ring); }
 }
 .modes-menu__list {
   position: absolute; right: 0; top: calc(100% + 8px); z-index: 150; width: min(320px, 86vw);
+  max-height: min(72dvh, 560px); overflow-y: auto; overscroll-behavior: contain;
   padding: 6px; border-radius: 18px; border: 1px solid var(--border-input);
   background: var(--bg-dropdown); box-shadow: var(--shadow);
   display: flex; flex-direction: column; gap: 2px;
 }
 .modes-menu__item {
-  display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 10px 12px; text-align: left;
+  display: flex; align-items: flex-start; flex-shrink: 0; gap: 10px; width: 100%; padding: 10px 12px; text-align: left;
   border: 0; border-radius: 12px; background: transparent; color: var(--text-primary); cursor: pointer; font-family: inherit;
 }
 .modes-menu__item:hover, .modes-menu__item:focus-visible { background: var(--surface-hover); }
@@ -946,3 +949,44 @@ select:focus-visible { border-color: var(--focus-ring); }
 .modes-menu__item small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; color: var(--text-muted); }
 .modes-menu__icon { font-size: 18px; line-height: 1.2; }
 @media (max-width: 420px) { .modes-menu__label { display: none; } .modes-menu__button { padding: 0 12px; } }
+
+/* ─── Offline status pill (standard app; modes restyle below) ─────────────── */
+.offline-status {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 144px);
+  z-index: 240;
+  max-width: min(92vw, 460px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border-input);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow);
+  font-family: 'DM Sans', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.offline-status__text { min-width: 0; overflow-wrap: anywhere; }
+.offline-status__retry {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--green);
+  background: transparent;
+  color: var(--green);
+  font: 700 12px/1 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.offline-status__retry:disabled { opacity: 0.6; cursor: default; }
+.offline-status__retry:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.offline-status--warn { border-color: color-mix(in srgb, var(--amber) 55%, var(--border-input)); }
+.offline-status--ok { border-color: color-mix(in srgb, var(--green) 55%, var(--border-input)); }
+@media (prefers-reduced-motion: reduce) {
+  .offline-status, .offline-status__retry { transition: none; }
+}

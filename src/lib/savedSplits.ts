@@ -4,7 +4,7 @@ import { runDb } from './db'
 import { appError } from './errors'
 import { parseSplit, type WeekSplit } from './weekSplit'
 import { WEEKDAYS } from '../types'
-import type { Json } from '../types/supabase'
+import type { Json } from '../types/json'
 import type { SavedWeekSplitRow } from '../types/rows'
 
 // ─── Named Build-my-week splits ──────────────────────────────────────────────

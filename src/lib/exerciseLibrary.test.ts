@@ -1,21 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isAppError } from './errors'
 
-const { supabaseMock, authIdMock, bucketMock } = vi.hoisted(() => {
-  const bucketMock = {
-    upload: vi.fn(),
-    remove: vi.fn(),
-    getPublicUrl: vi.fn(),
-  }
-  return {
-    bucketMock,
-    supabaseMock: {
-      from: vi.fn(),
-      storage: { from: vi.fn() },
-    },
-    authIdMock: vi.fn(),
-  }
-})
+const { supabaseMock, authIdMock } = vi.hoisted(() => ({
+  supabaseMock: { from: vi.fn() },
+  authIdMock: vi.fn(),
+}))
 
 vi.mock('./supabase', () => ({
   supabase: supabaseMock,
@@ -25,8 +14,10 @@ vi.mock('./auth', () => ({ getAuthUserId: authIdMock }))
 
 import {
   addExercise, clearExerciseCache, deleteExercise,
-  getCachedExerciseLibrary, loadExerciseLibrary, restoreExercise, subscribeExerciseLibrary, updateExercise,
+  getCachedExerciseLibrary, LIBRARY_PAGE_SIZE, loadExerciseLibrary, restoreExercise, subscribeExerciseLibrary, updateExercise,
 } from './exerciseLibrary'
+import { listLibraryDrafts } from './offline/drafts'
+import { resetOfflineStorageForTests } from './offline/storage'
 import type { ExerciseLibraryRow } from '../types/rows'
 
 type QueryResult = { data: unknown; error: unknown }
@@ -45,7 +36,7 @@ function query(result: QueryResult) {
 
 const exRow: ExerciseLibraryRow = {
   id: 7, name: 'Squat', description: 'Bend', exercise_type: 'lower_body',
-  impact_areas: ['quads'], default_sets: 3, default_reps: '10', audio_url: null,
+  impact_areas: ['quads'], default_sets: 3, default_reps: '10',
   sort_order: 1, created_by: 'user-1', archived_at: null, created_at: '2026-01-01T00:00:00Z',
 }
 
@@ -59,12 +50,9 @@ const transient = { status: 503, message: 'Service unavailable' }
 
 beforeEach(() => {
   vi.resetAllMocks()
+  resetOfflineStorageForTests()
   clearExerciseCache()
   authIdMock.mockResolvedValue('user-1')
-  bucketMock.getPublicUrl.mockReturnValue({
-    data: { publicUrl: 'https://project.supabase.co/storage/v1/object/public/exercise-audio/user-1/new.webm' },
-  })
-  supabaseMock.storage.from.mockReturnValue(bucketMock)
 })
 
 afterEach(() => {
@@ -125,6 +113,32 @@ describe('loadExerciseLibrary', () => {
     expect(supabaseMock.from).toHaveBeenCalledTimes(2)
   })
 
+  it('loads every page so shared libraries larger than one page are complete', async () => {
+    const rows: ExerciseLibraryRow[] = Array.from({ length: LIBRARY_PAGE_SIZE + 7 }, (_, i) => ({
+      ...exRow, id: i + 1, name: `Exercise ${i + 1}`, sort_order: i,
+    }))
+    const ranges: Array<[number, number]> = []
+    supabaseMock.from.mockImplementation(() => {
+      let start = 0
+      let end = LIBRARY_PAGE_SIZE - 1
+      const q: Record<string, unknown> = {}
+      for (const method of ['select', 'eq', 'order', 'is']) q[method] = vi.fn(() => q)
+      q.range = vi.fn((from: number, to: number) => { start = from; end = to; ranges.push([from, to]); return q })
+      q.then = (resolve: (v: QueryResult) => unknown) =>
+        Promise.resolve({ data: rows.slice(start, end + 1), error: null }).then(resolve)
+      return q
+    })
+
+    const items = await loadExerciseLibrary()
+    expect(items).toHaveLength(LIBRARY_PAGE_SIZE + 7)
+    expect(items[items.length - 1].name).toBe(`Exercise ${LIBRARY_PAGE_SIZE + 7}`)
+    expect(ranges).toEqual([[0, LIBRARY_PAGE_SIZE - 1], [LIBRARY_PAGE_SIZE, LIBRARY_PAGE_SIZE * 2 - 1]])
+
+    const cached = await loadExerciseLibrary()
+    expect(cached).toBe(items)
+    expect(supabaseMock.from).toHaveBeenCalledTimes(2)
+  })
+
   it('ignores an older in-flight load after clearExerciseCache', async () => {
     function deferredQuery() {
       let resolve!: (value: QueryResult) => void
@@ -145,6 +159,7 @@ describe('loadExerciseLibrary', () => {
     const oldPromise = loadExerciseLibrary()
     clearExerciseCache()
     const newPromise = loadExerciseLibrary()
+    await new Promise(resolve => setTimeout(resolve, 0))
     expect(supabaseMock.from).toHaveBeenCalledTimes(2)
 
     first.resolve({ data: [{ ...exRow, id: 1, name: 'Old' }], error: null })
@@ -182,14 +197,17 @@ describe('addExercise', () => {
     }))
   })
 
-  it('does not retry ambiguous network failures on INSERT', async () => {
+  it('keeps an ambiguous failed INSERT as an on-device draft without retrying', async () => {
     supabaseMock.from.mockReturnValueOnce(query({ data: null, error: new TypeError('Failed to fetch') }))
 
-    const error = await addExercise(newItem).catch((e: unknown) => e)
+    const created = await addExercise(newItem)
     expect(supabaseMock.from).toHaveBeenCalledTimes(1)
-    expect(isAppError(error)).toBe(true)
-    // Friendly network diagnostic, no raw schema details.
-    expect((error as Error).message).toMatch(/Network error/i)
+    expect(created.id).toBeLessThan(0)
+    expect(created.is_draft).toBe(true)
+    expect(created).toMatchObject({ name: 'Squat', created_by: 'user-1' })
+    const drafts = await listLibraryDrafts('user-1')
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0].id).toBe(created.id)
   })
 
   it('retries a 503 on INSERT and succeeds', async () => {
@@ -234,7 +252,6 @@ describe('deleteExercise', () => {
     expect(q.eq).toHaveBeenCalledWith('created_by', 'user-1')
     expect(q.is).toHaveBeenCalledWith('archived_at', null)
     expect(q.delete).not.toHaveBeenCalled()
-    expect(bucketMock.remove).not.toHaveBeenCalled()
   })
 })
 

@@ -30,9 +30,9 @@ A mobile-first training companion with two focused features:
   planned and due-so-far distance, a "Plan vs actual" line gives the share of
   due distance covered and how many finished weeks were on target, and the
   weekly table gets a Plan column.
-- **Modes** — five alternative ways to use the same data, each with its own
-  pages: **Arcade Quest**, **Paper Ledger**, **Body Atlas**, **Training
-  Blueprint** and **Kinetic Pop**. See [Modes](#modes).
+- **Modes** — seventeen alternative ways to use the same data, each with its
+  own pages, from **Arcade Quest** and **Paper Ledger** through **Field Lab**,
+  **Relay** and **Long Game**. See [Modes](#modes).
 
 Trakio is a static React single-page app that talks directly to Supabase for
 authentication and Postgres data.
@@ -44,12 +44,29 @@ authentication and Postgres data.
 - Email/password authentication plus optional Google OAuth (PKCE).
 - Weekly planner with seven collapsible day cards, exercise copy/clear actions
   and whole-day completion.
+- **Scan a workout list** in Build day (standard planner and every mode’s Build
+  day dialog): take a photo or choose an image, or paste/edit text; browser-side
+  OCR runs on-device with self-hosted assets, then matched and unmatched rows
+  are reviewed before anything is added. Headings and notes are filtered,
+  unmatched rows stay unselected until you pick a library match or explicitly
+  choose to create them, and creating new exercises requires one shared-library
+  confirmation. If adding the batch fails, newly created exercises are removed
+  again (best effort).
+- Offline support: an app-shell service worker precaches the UI and caches the
+  OCR runtime on demand, while IndexedDB stores cached read snapshots, a queue
+  of planner/running/preference writes, and local exercise drafts. Core planner
+  edits, completions, day clears, running runs/plans, favourites, hidden
+  exercises, mode state and run logs work offline and sync automatically when
+  online (app start, reconnect, focus/visibility and after writes). New shared
+  library exercises stay on-device as drafts and are published only after an
+  explicit online confirmation.
 - Exercise library shared by all signed-in users; only the creator can edit or
   delete an exercise.
 - Removing an exercise or clearing a day happens straight away, with **Undo**
   in the notification (no confirm dialogs).
-- Five modes on the same real data, opened from **Modes** in the header, with an
-  optional saved default mode per account.
+- Seventeen modes on the same real data, opened from **Modes** in the header
+  (keyboard navigable with arrows, Home/End and type-ahead), with an optional
+  saved default mode per account.
 - Run logs everywhere: free runs and plan sessions with distance, duration,
   notes and average pace. Deleting a run offers Undo.
 - Six-month activity heatmap with streaks, recent sessions and per-day
@@ -71,7 +88,7 @@ authentication and Postgres data.
 | UI | React 19, React Router 6 |
 | Language | TypeScript 5.9 (strict) |
 | Build | Vite 8, React Compiler |
-| Backend | Supabase: Postgres, Auth, Storage |
+| Backend | Supabase: Postgres, Auth |
 | Styling | Plain CSS custom properties and inline styles |
 | Tests | Vitest |
 | Lint | ESLint 9 flat config + `typescript-eslint` |
@@ -118,8 +135,9 @@ file.
 
 Apply the SQL migrations in `supabase/migrations/` **in filename order**:
 
-1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS policies, signup
-   trigger, storage bucket and storage policies.
+1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS policies and
+   signup trigger (the historical baseline also created the legacy
+   `exercise-audio` bucket and policies, dropped by migration 15).
 2. `20261222000000_add_workout_slot_completed_at.sql` — adds the per-slot
    completion timestamp and backfills it.
 3. `20261222000001_add_performance_indexes.sql` — indexes plus the
@@ -155,6 +173,20 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order**:
 11. `20261224000004_hidden_exercises.sql` — **additive only**: adds
     `hidden_exercises` (exercises a user hid from their own library), with
     owner-only access.
+12. `20261225000000_expand_preferred_mode.sql` — forward-only fix widening the
+    `user_profiles.preferred_mode` check to all 17 registered mode IDs.
+13. `20261225000001_user_mode_state.sql` — **additive only**: adds
+    `user_mode_state`, one size-limited JSON object per `(user, mode)` with
+    owner-only RLS for mode-native account data (Field Lab notebook, Gauge
+    check-ins).
+14. `20261226000000_offline_idempotency.sql` — **additive only**: adds nullable
+    `client_mutation_id` columns and unique indexes on
+    `workout_plans(user_id, client_mutation_id)` and
+    `exercise_library(created_by, client_mutation_id)` for idempotent offline
+    replay.
+15. `20261226000001_remove_exercise_audio.sql` — removes the unused audio
+    schema: drops `exercise_library.audio_url`, deletes legacy objects from the
+    `exercise-audio` bucket, removes the bucket and drops its storage policies.
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -193,11 +225,10 @@ npm run db:types     # generate src/types/supabase.ts from the local schema
 
 #### Storage
 
-The app no longer uses file storage: audio cues were removed. The baseline
-migration still creates the `exercise-audio` bucket and the
-`exercise_library.audio_url` column still exists, because migrations here only
-add things. Both are unused; you can empty or delete the bucket and drop the
-column yourself once you no longer need old recordings.
+No Supabase Storage bucket is used. Audio cues were removed entirely, and
+migration 15 deletes any legacy objects in the `exercise-audio` bucket, removes
+the bucket and its policies, and drops `exercise_library.audio_url`. If you
+still want to keep old recordings, export them before applying migration 15.
 
 ### 4. Run locally
 
@@ -219,9 +250,13 @@ Vite prints the local URL (normally `http://localhost:5173`).
 | `npm run lint` | Run ESLint |
 | `npm test` | Run the Vitest suite once |
 | `npm run test:db` | Apply all migrations to embedded Postgres (PGlite) and run schema/RLS tests — no Docker needed |
+| `npm run test:restore` | Export/restore dry run of all `public` tables between fresh migrated PGlite databases |
 | `npm run test:integration` | Run the two-user RLS suite against the local Supabase stack (`db:start` + `db:reset` first) |
 | `npm run db:start` / `db:stop` / `db:reset` | Start / stop the local Supabase stack, re-apply migrations |
 | `npm run db:types` | Generate TypeScript database types from the local schema |
+| `npm run native:sync` | Build the web app and sync `dist/` + config into Android and iOS |
+| `npm run mobile:assets` | Regenerate native app icons and splash screens from `assets/icon.svg` |
+| `npm run android:open` / `npm run ios:open` | Open the native project in Android Studio / Xcode |
 
 ---
 
@@ -230,7 +265,7 @@ Vite prints the local URL (normally `http://localhost:5173`).
 ```text
 src/
 ├── App.tsx                 # auth gate, app shell, routes, feature registry
-├── modes/                  # Arcade, Paper Ledger, Body Atlas, Blueprint, Kinetic Pop
+├── modes/                  # 17 modes (Arcade Quest … Long Game)
 │   ├── registry.ts         # mode list, URLs and default-mode redirects
 │   ├── ModeContext.tsx     # shared shell: data-mode, theme, Exit, Make default
 │   ├── data.ts             # week / library / activity / running hooks for modes
@@ -251,9 +286,12 @@ src/
 ```
 
 Dependency direction is one-way:
-`pages → features → components/hooks → lib → supabase-js`, with
-`features → data`. See [ARCHITECTURE.md](./ARCHITECTURE.md) for the full
-contract, security model and route/query-parameter details.
+`pages → features → components/hooks → lib app-facing modules → backend adapters`,
+with `features → data`. UI code cannot import Supabase clients, adapters or
+generated types (enforced by ESLint). See [ARCHITECTURE.md](./ARCHITECTURE.md)
+for the full contract, security model and route/query-parameter details, and
+[docs/decoupling.md](./docs/decoupling.md) for backend boundaries and the
+export/restore runbook.
 
 ---
 
@@ -271,6 +309,18 @@ everywhere.
 | Body Atlas | Every view read from the body diagram | Today `/atlas` · Week `/atlas/week` · Movements `/atlas/movements` · Cardio `/atlas/cardio` |
 | Training Blueprint | Drawing sheets, parts lists, a route profile | Assembly `/blueprint` · Arrangement `/blueprint/arrangement` · Parts `/blueprint/parts` · Route `/blueprint/route` |
 | Kinetic Pop | A loud magazine issue | Today `/kinetic` · Week `/kinetic/week` · Library `/kinetic/library` · Running `/kinetic/running` |
+| Camp Eight | The week as a mountain, reps as altitude | Base Camp `/camp` · The Ascent `/camp/ascent` · The Outfitter `/camp/outfitter` · The Valley `/camp/valley` |
+| The Score | A nocturnal caper dossier | Tonight’s Job `/score` · The Wall `/score/wall` · The Fence `/score/fence` · Getaway `/score/getaway` |
+| Matchday | The week as a season | Matchday `/matchday` · Fixtures `/matchday/fixtures` · Transfer Room `/matchday/transfers` · Commentary `/matchday/commentary` |
+| T-Minus | Mission control countdown to launch | Go / No-Go `/tminus` · Flight Plan `/tminus/flightplan` · Systems `/tminus/systems` · Telemetry `/tminus/telemetry` |
+| Cadence | A silent graphic score for the week | First Bar `/cadence` · The Score `/cadence/score` · Motif Index `/cadence/motifs` · Long Movement `/cadence/movement` |
+| Allotment | Seven garden beds grown from real training | Today’s Bed `/allotment` · The Plots `/allotment/plots` · Seed Library `/allotment/seeds` · Watercourse `/allotment/watercourse` |
+| Loom | The week woven thread by thread | On the Loom `/loom` · The Cloth `/loom/cloth` · Thread Cabinet `/loom/threads` · The Runner `/loom/runner` |
+| Microclimate | The week read as seven days of weather | Now `/microclimate` · Forecast `/microclimate/forecast` · Field Guide `/microclimate/guide` · Weather Track `/microclimate/track` |
+| Gauge | Spend only the recovery you actually have | Readiness `/gauge` · Load Ledger `/gauge/load` · Recovery Shelf `/gauge/recovery` · Run Stress `/gauge/stress` |
+| Field Lab | Small self-experiments on your own training | Experiment `/fieldlab` · Protocol `/fieldlab/protocol` · Armory `/fieldlab/armory` · Trials `/fieldlab/trials` |
+| Relay | A personal local baton board for your real crew | Baton `/relay` · Crew Board `/relay/board` · Crew Picks `/relay/picks` · Long Run `/relay/longrun` |
+| Long Game | Every session on one timeline to race day | Now `/longgame` · Timeline `/longgame/timeline` · Due Again `/longgame/due` · Campaign `/longgame/campaign` |
 
 - **Opening:** **Modes** in the header opens any mode for a visit. **Make
   default** inside a mode saves it to `user_profiles.preferred_mode`; while a
@@ -282,8 +332,14 @@ everywhere.
   weeks, search and filter the library by type, muscle or favourites, open
   how-to steps and the body diagram, log any run, start or switch a prebuilt
   plan, and tick or log plan sessions with distance, time and notes.
-- **Light/dark:** the four new modes follow the app theme and have their own
-  toggle. Arcade is always dark.
+- **Light/dark:** every mode follows the app theme and has its own toggle.
+  Arcade is always dark.
+- **Account data:** Field Lab and Gauge save their mode-native state to
+  `user_mode_state` (one row per user and mode) with a local cache and pending
+  marker so edits work offline and retry on the next visit. **Relay is
+  intentionally local-only:** its roster, done-day toggles, baton passes,
+  cheers and shareable copies stay in this browser profile and are never sent
+  to teammates; there is no crew sync or backend.
 - **Performance:** every mode is its own lazy chunk with its own stylesheet
   and fonts (`public/fonts/modes/`), so the standard app's startup is
   unchanged.
@@ -337,6 +393,11 @@ and Finisher (race day). The rules are in `src/lib/arcade.ts`.
   `running_enrollments` (Monday starts, one active plan) and
   `user_profiles.preferred_mode` are owner-only and validated by check
   constraints.
+- **Mode-native state:** `user_mode_state` stores one JSON object per
+  `(user_id, mode_id)` (payload ≤ 64 KB), readable and writable only by the
+  owner. Deleting a mode's row removes only that mode's data.
+- **Relay notes:** stored under a per-profile localStorage key only; nothing in
+  Relay calls Supabase and teammates never sign in to see it.
 - **Arcade XP:** `arcade_xp_events` is append-only. Users can read and insert
   their own rows but there are no update or delete policies, every reward has
   a unique `(user_id, ref_key)`, and a check constraint fixes the XP for each
@@ -355,18 +416,26 @@ npm test
 
 The Vitest suite covers pure date helpers, auth error mapping, database row
 mappers, server-backed marathon progress and favourites (including legacy
-localStorage import), retry/backoff policy, database error mapping, and the
-exercise-library/workout-plan data layer with mocked Supabase clients.
+localStorage import), retry/backoff policy, database error mapping, the
+exercise-library/workout-plan data layer with mocked Supabase clients, mode
+state persistence and sign-out cleanup, Relay/Gauge/Field Lab storage,
+`ModesMenu` keyboard helpers, and schema-driven checks that every mode is
+lazy-loaded, routed, isolated from other mode folders and renders each section
+through SSR smoke tests.
 
 The database suite (`npm run test:db`) applies every migration to an embedded
 Postgres (PGlite) with minimal `auth`/`storage` stubs and checks column types,
 the contract drop of the legacy `completed` boolean, the signup trigger, the
 archive-on-delete trigger and RLS for two users across all tables, the
-last-performed RPC and storage writes. `npm run test:integration` repeats the RLS checks through PostgREST
-with two real Auth users against a running local Supabase stack.
+last-performed RPC, offline idempotency keys and removal of the legacy audio
+schema. `npm run test:restore` exports every `public` table from a migrated
+fresh database and verifies the rows restore identically into another one
+(see `docs/decoupling.md`). `npm run test:integration` repeats the RLS checks
+through PostgREST with two real Auth users against a running local Supabase
+stack.
 
-There are currently no component or end-to-end tests; use the manual checklist
-below for UI and auth verification.
+There are no browser end-to-end tests; use the manual checklist below for UI
+and auth verification.
 
 ---
 
@@ -399,7 +468,7 @@ off on a device.
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all eleven migrations in order and confirm they succeed.
+- [ ] Apply all fifteen migrations in order and confirm they succeed.
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.
@@ -415,10 +484,21 @@ Run this once against the target Supabase project and deployment:
       active with its ticks after the migration.
 - [ ] Open each mode from **Modes**, tick an exercise, log a run, start a plan, then
       **Exit**. Make one mode the default and confirm `/` opens in it.
+- [ ] Save a Field Lab experiment and a Gauge check-in, reload while signed in
+      and confirm they restore from `user_mode_state`; add Relay crew notes and
+      confirm they stay local to that browser profile.
 - [ ] Open Arcade with existing history and confirm past training is credited
       as XP once (reopening Arcade must not add more).
 - [ ] Navigate weeks and tabs, reload the page, and confirm URL state restores
       the same view.
+- [ ] Load the app online once, go offline, reload, and confirm the app shell
+      opens; add and complete a planner slot, log a run and toggle a favourite,
+      then reconnect and confirm the status pill shows those changes syncing and
+      the rows appear in the database without duplicates.
+- [ ] Offline, create a new shared-library exercise from **Scan a workout list**
+      or the library form, confirm it appears as a local draft, then publish it
+      explicitly when online; confirm cancelling/discarding a draft leaves the
+      shared library untouched.
 - [ ] Check light/dark themes, keyboard-only navigation, focus visibility and a
       narrow mobile viewport.
 
@@ -453,7 +533,12 @@ Run this once against the target Supabase project and deployment:
   them from your own library (with Undo; bring them back from the library's
   hidden list). Hidden exercises are also left out of the day and week
   builders and the Add exercise picker; plans that already use them keep them.
-- There is no offline mode or background sync.
+- Offline support covers cached reads, queued writes and local library drafts
+  while the app is open; there is no background sync when the app is closed.
+  Shared library edits (including deleting or restoring a shared exercise) and
+  publishing a draft require a connection. Drafts live only on the device until
+  explicitly published, and failed sync attempts can be retried from the
+  status pill.
 
 ---
 
@@ -461,6 +546,11 @@ Run this once against the target Supabase project and deployment:
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — routing, feature modules, database
   contract, security policies, design system and local persistence keys.
+- [docs/decoupling.md](./docs/decoupling.md) — backend seam invariants, auth
+  gateway, authorization checklist and export/restore runbook.
+- [docs/native.md](./docs/native.md) — Capacitor Android/iOS Phase 1 setup,
+  native runtime behaviour, build requirements, verification evidence and
+  device checklist.
 - [PERFORMANCE.md](./PERFORMANCE.md) — profiling method, the startup layout
   bottleneck that was found, before/after benchmarks, and why the 10× target
   was not reachable for this workload.

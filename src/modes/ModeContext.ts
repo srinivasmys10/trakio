@@ -43,6 +43,18 @@ const THEME_COLORS: Record<ModeId, { light: string; dark: string }> = {
   atlas: { light: '#f1eadf', dark: '#080b10' },
   blueprint: { light: '#e9e0ca', dark: '#0b2b64' },
   kinetic: { light: '#f4f2ea', dark: '#0e0e0e' },
+  camp: { light: '#f1f4f5', dark: '#0a1824' },
+  score: { light: '#e9dfc8', dark: '#11101a' },
+  matchday: { light: '#f2f0e4', dark: '#0a2318' },
+  tminus: { light: '#f4efe3', dark: '#0f1110' },
+  cadence: { light: '#f0f3f4', dark: '#0d1118' },
+  allotment: { light: '#f2ead8', dark: '#101a12' },
+  loom: { light: '#efe8d8', dark: '#171410' },
+  microclimate: { light: '#e9f0f2', dark: '#0b1620' },
+  gauge: { light: '#f0f3ee', dark: '#0d1512' },
+  fieldlab: { light: '#f1eee6', dark: '#12100d' },
+  relay: { light: '#f5efe8', dark: '#141210' },
+  longgame: { light: '#f3eee4', dark: '#101418' },
 }
 
 /**

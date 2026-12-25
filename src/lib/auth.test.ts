@@ -212,6 +212,61 @@ describe('getCurrentUser', () => {
   })
 })
 
+describe('getAccessToken', () => {
+  it('returns the current bearer token or empty values when signed out', async () => {
+    const { getAccessToken, getAuthHeader } = await loadAuth()
+    authMock.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'u1' }, access_token: 'token-123' } },
+      error: null,
+    })
+    await expect(getAccessToken()).resolves.toBe('token-123')
+    await expect(getAuthHeader()).resolves.toEqual({ Authorization: 'Bearer token-123' })
+
+    authMock.getSession.mockResolvedValue({ data: { session: null }, error: null })
+    await expect(getAccessToken()).resolves.toBeNull()
+    await expect(getAuthHeader()).resolves.toEqual({})
+  })
+
+  it('maps session errors safely', async () => {
+    const { getAccessToken } = await loadAuth()
+    authMock.getSession.mockResolvedValueOnce({
+      data: { session: null },
+      error: { status: 500, message: 'relation "sessions" does not exist' },
+    })
+    const error = await getAccessToken().catch((e: unknown) => e)
+    expect(isAppError(error)).toBe(true)
+    expect((error as Error).message).not.toContain('relation')
+  })
+})
+
+describe('email sign-in', () => {
+  it('normalizes the email and maps the auth user', async () => {
+    const { signInWithEmail } = await loadAuth()
+    authMock.signInWithPassword.mockResolvedValueOnce({
+      data: {
+        user: {
+          id: 'u9',
+          email: 'alex@example.com',
+          user_metadata: { full_name: 'Alex' },
+          app_metadata: { provider: 'email' },
+        },
+      },
+      error: null,
+    })
+    await expect(signInWithEmail('  Alex@Example.com ', 'secret')).resolves.toEqual({
+      id: 'u9',
+      email: 'alex@example.com',
+      name: 'Alex',
+      avatarUrl: undefined,
+      provider: 'email',
+    })
+    expect(authMock.signInWithPassword).toHaveBeenCalledWith({
+      email: 'alex@example.com',
+      password: 'secret',
+    })
+  })
+})
+
 describe('signOut', () => {
   function makeStorage(): Storage {
     const store = new Map<string, string>()

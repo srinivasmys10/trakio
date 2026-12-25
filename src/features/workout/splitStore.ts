@@ -29,19 +29,35 @@ function mark(owner: string, split: WeekSplit, status: SplitSyncStatus): void {
 
 async function push(owner: string, split: WeekSplit): Promise<void> {
   try {
-    await saveAccountSplit(split)
+    // Pass the owner captured at edit time: saveAccountSplit refuses to write
+    // when another account has signed in before the debounced save runs.
+    await saveAccountSplit(owner, split)
     mark(owner, split, 'saved')
   } catch {
     mark(owner, split, 'error')
   }
 }
 
+function cancelPendingSave(): void {
+  if (timer) {
+    clearTimeout(timer)
+    timer = null
+  }
+}
+
+/** Cancels pending saves and resets the shared store on sign-out. */
+export function clearSavedSplitStore(): void {
+  cancelPendingSave()
+  version += 1
+  store.set({ owner: null, split: cachedSplit(null), status: 'device' })
+}
+
 function setSplit(owner: string | null, split: WeekSplit): void {
   version += 1
+  cancelPendingSave()
   store.set(current => ({ ...current, owner, split, status: owner ? 'saving' : 'device' }))
   if (!owner) return
   writeLocalSplit(split, owner)
-  if (timer) clearTimeout(timer)
   timer = setTimeout(() => {
     timer = null
     void push(owner, split)
@@ -52,7 +68,15 @@ export function useSavedSplit(owner: string | null) {
   const state = useStore(store)
 
   useEffect(() => {
-    if (!owner || store.get().owner === owner) return
+    if (store.get().owner === owner) return
+    // A pending edit belongs to the previous owner; never let it fire after
+    // the account changed.
+    cancelPendingSave()
+    version += 1
+    if (!owner) {
+      store.set({ owner: null, split: cachedSplit(null), status: 'device' })
+      return
+    }
     store.set({ owner, split: cachedSplit(owner), status: 'device' })
     const started = version
     loadAccountSplit(owner)
@@ -70,7 +94,7 @@ export function useSavedSplit(owner: string | null) {
 
   const mine = state.owner === owner
   return {
-    split: mine ? state.split : store.get().split,
+    split: mine ? state.split : cachedSplit(owner),
     status: mine ? state.status : 'device' as SplitSyncStatus,
     setSplit: (split: WeekSplit) => setSplit(owner, split),
   }

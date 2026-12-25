@@ -1,3 +1,4 @@
+import { isDeviceOffline } from './connectivity'
 import { getErrorStatus, isNetworkError, isTimeoutError } from './retry'
 
 export interface AppError extends Error {
@@ -12,6 +13,18 @@ export function appError(code: string, message: string): AppError {
 
 export function isAppError(e: unknown): e is AppError {
   return e instanceof Error && typeof (e as Partial<AppError>).code === 'string'
+}
+
+/** True when an error represents a connectivity failure (offline/network/timeout). */
+export function isConnectivityError(e: unknown): boolean {
+  if (isTimeoutError(e) || isNetworkError(e)) return true
+  if (!isAppError(e)) return false
+  return e.code === 'network' || e.code === 'timeout' || e.code === 'offline'
+}
+
+/** True when a write should be queued for later sync instead of failing. */
+export function isQueueableError(e: unknown): boolean {
+  return isDeviceOffline() || isConnectivityError(e)
 }
 
 const NETWORK_MESSAGE = 'Network error. Please check your connection and try again.'

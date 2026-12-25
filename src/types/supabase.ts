@@ -69,14 +69,14 @@ isOneToOne: false
                   ]
                 },"exercise_library": {
                   Row: {
-                    "archived_at": string | null,"audio_url": string | null,"created_at": string,"created_by": string | null,"default_reps": string,"default_sets": number,"description": string,"exercise_type": string,"id": number,"impact_areas": (string)[],"name": string,"sort_order": number
+                    "archived_at": string | null,"client_mutation_id"?: string | null,"created_at": string,"created_by": string | null,"default_reps": string,"default_sets": number,"description": string,"exercise_type": string,"id": number,"impact_areas": (string)[],"name": string,"sort_order": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "archived_at"?: string | null,"audio_url"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name": string,"sort_order"?: number
+                    "archived_at"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name": string,"sort_order"?: number
                   }
                   Update: {
-                    "archived_at"?: string | null,"audio_url"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name"?: string,"sort_order"?: number
+                    "archived_at"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name"?: string,"sort_order"?: number
                   }
                   Relationships: [
                     
@@ -137,6 +137,20 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"user_mode_state": {
+                  Row: {
+                    "mode_id": string,"payload": Json,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "mode_id": string,"payload"?: Json,"updated_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "mode_id"?: string,"payload"?: Json,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"user_profiles": {
                   Row: {
                     "created_at": string,"id": string,"preferred_mode": string | null,"username": string | null,"week_split": Json | null
@@ -167,14 +181,14 @@ isOneToOne: false
                   ]
                 },"workout_plans": {
                   Row: {
-                    "completed_at": string | null,"created_at": string,"custom_reps": string | null,"custom_sets": number | null,"exercise_id": number,"id": number,"notes": string,"sort_order": number,"user_id": string,"week_start": string,"weekday": Database["public"]['Enums']["weekday"]
+                    "client_mutation_id"?: string | null,"completed_at": string | null,"created_at": string,"custom_reps": string | null,"custom_sets": number | null,"exercise_id": number,"id": number,"notes": string,"sort_order": number,"user_id": string,"week_start": string,"weekday": Database["public"]['Enums']["weekday"]
                   }
                   ComputedFields: never
                   Insert: {
-                    "completed_at"?: string | null,"created_at"?: string,"custom_reps"?: string | null,"custom_sets"?: number | null,"exercise_id": number,"id"?: number,"notes"?: string,"sort_order"?: number,"user_id"?: string,"week_start": string,"weekday": Database["public"]['Enums']["weekday"]
+                    "client_mutation_id"?: string | null,"completed_at"?: string | null,"created_at"?: string,"custom_reps"?: string | null,"custom_sets"?: number | null,"exercise_id": number,"id"?: number,"notes"?: string,"sort_order"?: number,"user_id"?: string,"week_start": string,"weekday": Database["public"]['Enums']["weekday"]
                   }
                   Update: {
-                    "completed_at"?: string | null,"created_at"?: string,"custom_reps"?: string | null,"custom_sets"?: number | null,"exercise_id"?: number,"id"?: number,"notes"?: string,"sort_order"?: number,"user_id"?: string,"week_start"?: string,"weekday"?: Database["public"]['Enums']["weekday"]
+                    "client_mutation_id"?: string | null,"completed_at"?: string | null,"created_at"?: string,"custom_reps"?: string | null,"custom_sets"?: number | null,"exercise_id"?: number,"id"?: number,"notes"?: string,"sort_order"?: number,"user_id"?: string,"week_start"?: string,"weekday"?: Database["public"]['Enums']["weekday"]
                   }
                   Relationships: [
                     {

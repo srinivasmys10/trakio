@@ -2,6 +2,7 @@ import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, use
 import {
   loadExerciseLibrary, getCachedExerciseLibrary, addExercise, updateExercise,
   deleteExercise, restoreExercise, clearExerciseCache, subscribeExerciseLibrary,
+  publishLibraryDraft, discardLibraryDraft,
 } from '../lib/exerciseLibrary'
 import { toErrorMessage } from '../lib/errors'
 import {
@@ -27,6 +28,10 @@ export interface UseExerciseLibraryResult {
   hide:      (id: number) => Promise<void>
   /** Shows a hidden exercise again; also Undo for hide. */
   unhide:    (id: number) => Promise<void>
+  /** Publishes a local draft to the shared library after explicit confirmation. */
+  publish:   (id: number) => Promise<ExerciseLibraryItem>
+  /** Discards an unpublished local draft without changing the shared library. */
+  discard:   (id: number) => Promise<void>
   refetch:   () => Promise<void>
 }
 
@@ -77,6 +82,13 @@ export function useExerciseLibrary(): UseExerciseLibraryResult {
   // Another screen deleted or restored an exercise: reload quietly. Requests
   // from several screens share one in-flight load.
   useEffect(() => subscribeExerciseLibrary(() => { void fetch(false, true) }), [fetch])
+
+  // Queued mutations replayed with server IDs: refresh so temp IDs resolve.
+  useEffect(() => {
+    const onSynced = () => { void fetch(true, true) }
+    window.addEventListener('trakio:offline-synced', onSynced)
+    return () => window.removeEventListener('trakio:offline-synced', onSynced)
+  }, [fetch])
 
   /** Run a mutation with consistent error reporting (errors are surfaced, not swallowed). */
   const run = useCallback(async <T,>(fn: () => Promise<T>, fallback: string): Promise<T> => {
@@ -138,11 +150,26 @@ export function useExerciseLibrary(): UseExerciseLibraryResult {
   const hide = useCallback((id: number) => hideExercise(id), [])
   const unhide = useCallback((id: number) => unhideExercise(id), [])
 
+  const publish = useCallback(async (id: number) => {
+    return run(async () => {
+      const published = await publishLibraryDraft(id)
+      setExercises(prev => [...prev.filter(ex => ex.id !== id && ex.id !== published.id), published])
+      return published
+    }, 'Could not publish exercise')
+  }, [run])
+
+  const discard = useCallback(async (id: number) => {
+    await run(async () => {
+      await discardLibraryDraft(id)
+      setExercises(prev => prev.filter(ex => ex.id !== id))
+    }, 'Could not discard draft')
+  }, [run])
+
   const refetch = useCallback(() => fetch(true), [fetch])
   const clearError = useCallback(() => setError(null), [])
 
   return {
     exercises: visible, hiddenExercises, loading, error, saving, clearError,
-    add, update, remove, restore, hide, unhide, refetch,
+    add, update, remove, restore, hide, unhide, publish, discard, refetch,
   }
 }

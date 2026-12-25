@@ -1,14 +1,17 @@
-import { lazy, memo, Suspense } from 'react'
+import { lazy, memo, Suspense, useEffect, useRef } from 'react'
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
 import { useTheme } from './hooks/useTheme'
 import { signOut } from './lib/auth'
+import { clearAccountLocalState } from './lib/accountCleanup'
+import { setActiveOfflineUser } from './lib/offline/sync'
 import AuthGate     from './components/AuthGate'
 import ThemeToggle  from './components/ThemeToggle'
 import UserMenu     from './components/UserMenu'
 import ErrorBoundary from './components/ErrorBoundary'
 import ModesMenu from './components/ModesMenu'
 import { ToastProvider } from './components/Toast'
+import OfflineStatusBar from './components/OfflineStatusBar'
 import { modeTargetForPath } from './modes/registry'
 import { usePreferredMode } from './modes/preferredMode'
 import type { NavItem, Theme } from './types'
@@ -27,6 +30,18 @@ const PaperMode     = lazy(() => import('./modes/paper'))
 const AtlasMode     = lazy(() => import('./modes/atlas'))
 const BlueprintMode = lazy(() => import('./modes/blueprint'))
 const KineticMode   = lazy(() => import('./modes/kinetic'))
+const CampMode      = lazy(() => import('./modes/camp'))
+const ScoreMode     = lazy(() => import('./modes/score'))
+const MatchdayMode  = lazy(() => import('./modes/matchday'))
+const TminusMode    = lazy(() => import('./modes/tminus'))
+const CadenceMode   = lazy(() => import('./modes/cadence'))
+const AllotmentMode = lazy(() => import('./modes/allotment'))
+const LoomMode      = lazy(() => import('./modes/loom'))
+const MicroclimateMode = lazy(() => import('./modes/microclimate'))
+const GaugeMode     = lazy(() => import('./modes/gauge'))
+const FieldLabMode  = lazy(() => import('./modes/fieldlab'))
+const RelayMode     = lazy(() => import('./modes/relay'))
+const LongGameMode  = lazy(() => import('./modes/longgame'))
 
 // ─── Feature registry (drives nav, routes and header title) ───────────────────
 
@@ -233,8 +248,21 @@ function TrainingApp({ user }: { user: AuthUserShape }) {
         <Route path="/atlas/*"     element={<ModeRoute><AtlasMode /></ModeRoute>} />
         <Route path="/blueprint/*" element={<ModeRoute><BlueprintMode /></ModeRoute>} />
         <Route path="/kinetic/*"   element={<ModeRoute><KineticMode /></ModeRoute>} />
+        <Route path="/camp/*"      element={<ModeRoute><CampMode /></ModeRoute>} />
+        <Route path="/score/*"     element={<ModeRoute><ScoreMode /></ModeRoute>} />
+        <Route path="/matchday/*"  element={<ModeRoute><MatchdayMode /></ModeRoute>} />
+        <Route path="/tminus/*"    element={<ModeRoute><TminusMode /></ModeRoute>} />
+        <Route path="/cadence/*"   element={<ModeRoute><CadenceMode /></ModeRoute>} />
+        <Route path="/allotment/*" element={<ModeRoute><AllotmentMode /></ModeRoute>} />
+        <Route path="/loom/*"      element={<ModeRoute><LoomMode /></ModeRoute>} />
+        <Route path="/microclimate/*" element={<ModeRoute><MicroclimateMode /></ModeRoute>} />
+        <Route path="/gauge/*"     element={<ModeRoute><GaugeMode /></ModeRoute>} />
+        <Route path="/fieldlab/*"  element={<ModeRoute><FieldLabMode /></ModeRoute>} />
+        <Route path="/relay/*"     element={<ModeRoute><RelayMode /></ModeRoute>} />
+        <Route path="/longgame/*"  element={<ModeRoute><LongGameMode /></ModeRoute>} />
         <Route path="*"            element={<StandardApp user={user} />} />
       </Routes>
+      <OfflineStatusBar />
     </ToastProvider>
   )
 }
@@ -265,6 +293,17 @@ function AuthPage() {
 
 export default function App() {
   const { user, loading: authLoading } = useAuth()
+  const previousUserId = useRef<string | null>(null)
+
+  useEffect(() => {
+    const nextUserId = user?.id ?? null
+    const previous = previousUserId.current
+    previousUserId.current = nextUserId
+    if (previous && previous !== nextUserId) {
+      void clearAccountLocalState(previous)
+    }
+    setActiveOfflineUser(nextUserId)
+  }, [user?.id])
 
   // Show auth loading splash
   if (authLoading) return (
