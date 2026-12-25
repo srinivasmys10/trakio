@@ -5,7 +5,7 @@ import { addWeeks, formatWeekRange, weekdayToDate } from '../../lib/dates'
 import { useRecentlyDone } from '../../hooks/useRecentlyDone'
 import {
   WEEKDAYS,
-  type DayCompletion, type ExerciseLibraryItem, type Weekday, type WorkoutSlot,
+  type DayCompletion, type ExerciseLibraryItem, type NewExerciseLibraryItem, type Weekday, type WorkoutSlot,
 } from '../../types'
 
 // The week builder (and the running data it checks against) loads only when opened.
@@ -24,6 +24,7 @@ interface WeekPlanTabProps {
   onRetry:            () => void
   onAddSlot:          (params: { weekStart: string; weekday: string; exerciseId: number; sets?: number | null; reps?: string | null; notes?: string }) => Promise<boolean>
   onAddSlots:         (days: Array<{ weekday: Weekday; exerciseIds: number[] }>) => Promise<WorkoutSlot[]>
+  onCreateExercise:   (item: NewExerciseLibraryItem) => Promise<ExerciseLibraryItem>
   onToggleCompleted:  (id: number, completed: boolean, weekday: Weekday, weekStart: string) => Promise<void>
   onMarkDayDone:      (weekStart: string, weekday: Weekday, completed: boolean) => Promise<void>
   onRemoveSlot:       (id: number) => Promise<void>
@@ -34,7 +35,7 @@ interface WeekPlanTabProps {
 
 function WeekPlanTab({
   weekStart, onWeekStartChange, today, slots, dayCompletions, exercises,
-  loading, error, saving, onRetry, onAddSlot, onAddSlots, onToggleCompleted,
+  loading, error, saving, onRetry, onAddSlot, onAddSlots, onCreateExercise, onToggleCompleted,
   onMarkDayDone, onRemoveSlot, onCopySlots, onClearDay, onOpenExercise,
 }: WeekPlanTabProps) {
   const [showPicker, setShowPicker] = useState(false)
@@ -309,6 +310,7 @@ function WeekPlanTab({
                 onClearDay={handlers.onClearDay}
                 onAdd={handlers.onAdd}
                 onBuildDay={handlers.onBuildDay}
+                onCreateExercise={onCreateExercise}
                 onRemove={onRemoveSlot}
                 onInspectExercise={handlers.onInspectExercise}
                 onToggle={handlers.onToggle}

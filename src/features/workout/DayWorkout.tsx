@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState } from 'react'
 import AreaHeader from './AreaHeader'
 import ExerciseCountPicker from './ExerciseCountPicker'
 import FocusPicker from './FocusPicker'
+import ExerciseScanPanel, { type ExerciseScanResult } from '../../components/ExerciseScanPanel'
 import VirtualList from '../../components/VirtualList'
 import { groupByArea } from './groupByArea'
 import { formatDayMonth, weekdayToDate } from '../../lib/dates'
@@ -9,7 +10,7 @@ import { toErrorMessage } from '../../lib/errors'
 import { buildFocusLabel, buildWorkout, daysAgo, newBuildSeed, type BuildFocusId } from '../../lib/workoutBuilder'
 import {
   WEEKDAYS, exerciseTypeInfo,
-  type ExerciseLibraryItem, type Weekday, type WorkoutSlot,
+  type ExerciseLibraryItem, type NewExerciseLibraryItem, type Weekday, type WorkoutSlot,
 } from '../../types'
 
 type PickerRow =
@@ -34,6 +35,8 @@ interface DayWorkoutProps {
   onAdd:             (exerciseId: number) => Promise<boolean>
   /** Adds the previewed exercises to this day; resolves to how many were added. */
   onBuildDay:        (exerciseIds: number[]) => Promise<number>
+  /** Creates a new library exercise while confirming a scanned list. */
+  onCreateExercise:  (item: NewExerciseLibraryItem) => Promise<ExerciseLibraryItem>
   /** Exercise id → date last done, for exercises done in the last week. */
   recentlyDone:      ReadonlyMap<number, string>
   onRemove:          (id: number) => Promise<void>
@@ -46,10 +49,12 @@ interface DayWorkoutProps {
 
 function DayWorkout({
   day, slots, exercises, saving, weekStart, dayDone, isToday, expanded, today, recentlyDone,
-  onToggleExpand, onAdd, onBuildDay, onRemove, onToggle, onDayToggle, onCopy, onClearDay, onInspectExercise,
+  onToggleExpand, onAdd, onBuildDay, onCreateExercise, onRemove, onToggle, onDayToggle, onCopy,
+  onClearDay, onInspectExercise,
 }: DayWorkoutProps) {
   const [showPicker, setShowPicker] = useState(false)
   const [showBuilder, setShowBuilder] = useState(false)
+  const [builderView, setBuilderView] = useState<'focus' | 'scan'>('focus')
   const [builderCount, setBuilderCount] = useState(4)
   const [builderFocus, setBuilderFocus] = useState<BuildFocusId | null>(null)
   const [builderSeed, setBuilderSeed] = useState(0)
@@ -84,6 +89,7 @@ function DayWorkout({
   }, [showPicker, exercises, pickerQuery])
 
   const slotGroups = useMemo(() => groupByArea(slots, sl => sl.exercise), [slots])
+  const existingIds = useMemo(() => slots.map(slot => slot.exercise_id), [slots])
 
   // Only count selections for slots that still exist (removed / cleared ones drop out)
   const selected = useMemo(() => {
@@ -156,9 +162,20 @@ function DayWorkout({
   }, [showBuilder, builderFocus, exercises, slots, builderCount, builderSeed, recentlyDone])
 
   const openBuilder = () => {
-    setShowBuilder(true); setShowPicker(false); setSearchQ('')
+    setShowBuilder(true); setBuilderView('focus'); setShowPicker(false); setSearchQ('')
     setBuilderFocus(null)
     setBuilderSeed(newBuildSeed())
+  }
+
+  const openScan = () => {
+    setShowBuilder(true); setBuilderView('scan'); setShowPicker(false); setSearchQ('')
+    setBuilderFocus(null)
+  }
+
+  const closeBuilder = () => {
+    setShowBuilder(false)
+    setBuilderView('focus')
+    setBuilderFocus(null)
   }
 
   const pickFocus = (focus: BuildFocusId) => {
@@ -177,12 +194,19 @@ function DayWorkout({
         setNotice({ text: `No new exercises found for ${buildFocusLabel(focus)}`, error: true })
         return
       }
-      setShowBuilder(false)
-      setBuilderFocus(null)
+      closeBuilder()
       setNotice({ text: `Added ${added} exercise${added !== 1 ? 's' : ''} for ${buildFocusLabel(focus)}` })
     } catch (e: unknown) {
       setNotice({ text: toErrorMessage(e, 'Could not build your workout'), error: true })
     }
+  }
+
+  const handleScanDone = ({ added, created }: ExerciseScanResult) => {
+    closeBuilder()
+    const newNote = created > 0
+      ? ` (${created} new in your library)`
+      : ''
+    setNotice({ text: `Added ${added} exercise${added !== 1 ? 's' : ''} from the scan${newNote}` })
   }
 
   const headerClasses = ['day-card']
@@ -384,66 +408,92 @@ function DayWorkout({
           {/* Add exercise picker / workout builder */}
           {showBuilder ? (
             <div className="builder-card">
-              <div className="builder-card-title">
-                <span aria-hidden="true" className="emoji">✨</span> Build my day
+              <div className="builder-card-head">
+                <div className="builder-card-title">
+                  <span aria-hidden="true" className="emoji">✨</span> Build my day
+                </div>
+                {builderView === 'focus' && (
+                  <button
+                    type="button"
+                    className="builder-secondary-btn builder-scan-btn"
+                    onClick={() => setBuilderView('scan')}
+                    disabled={saving}
+                  >
+                    <span aria-hidden="true" className="emoji">📷</span> Scan list
+                  </button>
+                )}
               </div>
-              <p className="builder-card-hint">
-                Choose how many exercises and a focus for {day}. You’ll see the picks before anything is added;
-                exercises you did in the last week go to the back of the queue.
-              </p>
-              <ExerciseCountPicker
-                idPrefix={`builder-${day}`}
-                value={builderCount}
-                onChange={setBuilderCount}
-                disabled={saving}
-              />
-              {builderFocus === null ? (
-                <>
-                  <div className="builder-label">Focus</div>
-                  <FocusPicker onPick={pickFocus} disabled={saving} />
-                </>
+              {builderView === 'scan' ? (
+                <ExerciseScanPanel
+                  exercises={exercises}
+                  existingIds={existingIds}
+                  saving={saving}
+                  onCreateExercise={onCreateExercise}
+                  onAdd={onBuildDay}
+                  onCancel={closeBuilder}
+                  onDone={handleScanDone}
+                />
               ) : (
                 <>
-                  <div className="builder-label">{buildFocusLabel(builderFocus)} · {preview.length} exercise{preview.length === 1 ? '' : 's'}</div>
-                  {preview.length === 0 ? (
-                    <div className="picker-empty">No new exercises match this focus.</div>
+                  <p className="builder-card-hint">
+                    Choose how many exercises and a focus for {day}. You’ll see the picks before anything is added;
+                    exercises you did in the last week go to the back of the queue.
+                  </p>
+                  <ExerciseCountPicker
+                    idPrefix={`builder-${day}`}
+                    value={builderCount}
+                    onChange={setBuilderCount}
+                    disabled={saving}
+                  />
+                  {builderFocus === null ? (
+                    <>
+                      <div className="builder-label">Focus</div>
+                      <FocusPicker onPick={pickFocus} disabled={saving} />
+                    </>
                   ) : (
-                    <ul className="builder-preview" aria-label={`Exercises that will be added to ${day}`} aria-live="polite">
-                      {preview.map(ex => {
-                        const last = recentlyDone.get(ex.id)
-                        const ago = last ? daysAgo(last, todayISO) : null
-                        return (
-                          <li key={ex.id}>
-                            <span className="builder-preview-name">{ex.name}</span>
-                            <span className="builder-preview-sub">
-                              {ex.impact_areas.slice(0, 2).join(' · ') || ex.exercise_type.replace('_', ' ')}
-                              {ago !== null ? <span className="builder-preview-recent"> · done {ago === 0 ? 'today' : `${ago}d ago`}</span> : null}
-                            </span>
-                          </li>
-                        )
-                      })}
-                    </ul>
+                    <>
+                      <div className="builder-label">{buildFocusLabel(builderFocus)} · {preview.length} exercise{preview.length === 1 ? '' : 's'}</div>
+                      {preview.length === 0 ? (
+                        <div className="picker-empty">No new exercises match this focus.</div>
+                      ) : (
+                        <ul className="builder-preview" aria-label={`Exercises that will be added to ${day}`} aria-live="polite">
+                          {preview.map(ex => {
+                            const last = recentlyDone.get(ex.id)
+                            const ago = last ? daysAgo(last, todayISO) : null
+                            return (
+                              <li key={ex.id}>
+                                <span className="builder-preview-name">{ex.name}</span>
+                                <span className="builder-preview-sub">
+                                  {ex.impact_areas.slice(0, 2).join(' · ') || ex.exercise_type.replace('_', ' ')}
+                                  {ago !== null ? <span className="builder-preview-recent"> · done {ago === 0 ? 'today' : `${ago}d ago`}</span> : null}
+                                </span>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      )}
+                      <div className="builder-actions">
+                        <button type="button" className="builder-add-btn" onClick={() => void handleBuild(builderFocus)} disabled={saving || preview.length === 0}>
+                          Add {preview.length || ''}
+                        </button>
+                        <button type="button" className="builder-secondary-btn" onClick={() => setBuilderSeed(newBuildSeed())} disabled={saving}>
+                          <span aria-hidden="true" className="emoji">🔀</span> Shuffle
+                        </button>
+                        <button type="button" className="builder-secondary-btn" onClick={() => setBuilderFocus(null)} disabled={saving}>
+                          Change focus
+                        </button>
+                      </div>
+                    </>
                   )}
-                  <div className="builder-actions">
-                    <button type="button" className="builder-add-btn" onClick={() => void handleBuild(builderFocus)} disabled={saving || preview.length === 0}>
-                      Add {preview.length || ''}
-                    </button>
-                    <button type="button" className="builder-secondary-btn" onClick={() => setBuilderSeed(newBuildSeed())} disabled={saving}>
-                      <span aria-hidden="true" className="emoji">🔀</span> Shuffle
-                    </button>
-                    <button type="button" className="builder-secondary-btn" onClick={() => setBuilderFocus(null)} disabled={saving}>
-                      Change focus
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={closeBuilder}
+                    className="picker-cancel"
+                  >
+                    Cancel
+                  </button>
                 </>
               )}
-              <button
-                type="button"
-                onClick={() => { setShowBuilder(false); setBuilderFocus(null) }}
-                className="picker-cancel"
-              >
-                Cancel
-              </button>
             </div>
           ) : !showPicker ? (
             <div className="day-add-actions">
@@ -460,6 +510,13 @@ function DayWorkout({
                 className="day-add-btn"
               >
                 <span aria-hidden="true" className="emoji">💪</span> Add exercise
+              </button>
+              <button
+                type="button"
+                onClick={openScan}
+                className="day-add-btn"
+              >
+                <span aria-hidden="true" className="emoji">📷</span> Scan list
               </button>
             </div>
           ) : (
@@ -524,7 +581,8 @@ function dayWorkoutPropsEqual(prev: DayWorkoutProps, next: DayWorkoutProps): boo
     prev.exercises !== next.exercises ||
     prev.today.weekStart !== next.today.weekStart || prev.today.weekday !== next.today.weekday ||
     prev.onToggleExpand !== next.onToggleExpand || prev.onAdd !== next.onAdd ||
-    prev.onBuildDay !== next.onBuildDay || prev.recentlyDone !== next.recentlyDone ||
+    prev.onBuildDay !== next.onBuildDay || prev.onCreateExercise !== next.onCreateExercise ||
+    prev.recentlyDone !== next.recentlyDone ||
     prev.onRemove !== next.onRemove || prev.onToggle !== next.onToggle ||
     prev.onDayToggle !== next.onDayToggle || prev.onCopy !== next.onCopy ||
     prev.onClearDay !== next.onClearDay || prev.onInspectExercise !== next.onInspectExercise

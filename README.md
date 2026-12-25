@@ -44,6 +44,11 @@ authentication and Postgres data.
 - Email/password authentication plus optional Google OAuth (PKCE).
 - Weekly planner with seven collapsible day cards, exercise copy/clear actions
   and whole-day completion.
+- **Scan a workout list** in Build day (standard planner and every mode’s Build
+  day dialog): take a photo or choose an image, or paste/edit text; browser-side
+  OCR runs on-device with self-hosted assets, then matched and unmatched rows
+  are reviewed before any new library exercises are created or anything is
+  added.
 - Exercise library shared by all signed-in users; only the creator can edit or
   delete an exercise.
 - Removing an exercise or clearing a day happens straight away, with **Undo**

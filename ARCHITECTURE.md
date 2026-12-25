@@ -40,7 +40,7 @@ removed.
 ```text
 trakio/
 ├── index.html                 # fonts, viewport/safe-area meta, theme-color
-├── vite.config.ts             # React + React Compiler
+├── vite.config.ts             # React + React Compiler + self-hosted OCR assets
 ├── vitest.config.ts           # Vitest (node environment)
 ├── public/_redirects          # SPA fallback → /index.html
 ├── supabase/
@@ -266,6 +266,15 @@ Tabs:
    `lib/workoutBuilder.ts` selects matching, balanced
    exercises (skipping ones already on the day; the week builder prefers
    least-used exercises so days differ) and inserts them in one request.
+   **Scan list** in `DayWorkout` and the modes’ `BuildDayContent` opens the
+   shared `components/ExerciseScanPanel.tsx`: `lib/ocr.ts` lazy-loads
+   `tesseract.js` only when a photo is scanned and reads images on-device using
+   self-hosted `/ocr/*` assets (worker, LSTM WASM cores, `eng.traineddata.gz`)
+   served in dev and emitted on build by the `trakio-ocr-assets` plugin in
+   `vite.config.ts`. `lib/exerciseScan.ts` parses one-exercise-per-line text
+   (bullets, numbering, sets/reps formats) and matches names against the
+   library; unmatched rows can be edited or turned into new library exercises
+   before all selected ids are added in one batch.
 3. **Library** — `features/library/LibraryPanel.tsx` provides search by name or
    impact area, exercise-type filters, area-grouped results, and add/edit/delete
    actions. Edit and delete controls appear only for exercises created by the

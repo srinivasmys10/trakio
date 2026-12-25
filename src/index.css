@@ -648,6 +648,8 @@ select:focus-visible { border-color: var(--focus-ring); }
 }
 .builder-card--week { margin-bottom: 14px; }
 .builder-card-title { font-size: 15px; font-weight: 800; color: var(--text-primary); }
+.builder-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.builder-scan-btn { margin-left: auto; }
 .builder-card-hint { font-size: 12px; color: var(--text-muted); margin: 4px 0 12px; }
 .builder-label {
   font-size: 10px; font-weight: 700; color: var(--text-muted); text-transform: uppercase;

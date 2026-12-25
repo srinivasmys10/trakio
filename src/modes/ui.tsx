@@ -6,6 +6,7 @@ import { useRecentlyDone } from '../hooks/useRecentlyDone'
 import { deleteExercise, restoreExercise } from '../lib/exerciseLibrary'
 import { hideExercise, unhideExercise } from '../lib/hiddenExercises'
 import WeekBuilder from '../features/workout/WeekBuilder'
+import ExerciseScanPanel from '../components/ExerciseScanPanel'
 import type { Weekday } from '../types'
 import { formatPace, paceSecondsPerKm, validateRunLogInput } from '../lib/runLogs'
 import { toErrorMessage } from '../lib/errors'
@@ -234,12 +235,13 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
   const recentlyDone = useRecentlyDone(today)
   // A new seed each time the dialog opens, so repeated builds give different days.
   const [seed, setSeed] = useState(newBuildSeed)
-  const [mode, setMode] = useState<'auto' | 'manual'>('auto')
+  const [mode, setMode] = useState<'auto' | 'manual' | 'scan'>('auto')
   const [focus, setFocus] = useState<BuildFocusId>('full_body')
   const [count, setCount] = useState(BUILD_FOCUSES[0].limit)
   const [query, setQuery] = useState('')
   const [picked, setPicked] = useState<number[]>([])
   const [saving, setSaving] = useState(false)
+  const [scanBusy, setScanBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const day = plan.dayFor(date)
@@ -283,26 +285,31 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
   return (
     <ModeModal
       open
-      onOpenChange={(next) => { if (!next && !saving) onClose() }}
+      onOpenChange={(next) => { if (!next && !saving && !scanBusy) onClose() }}
       eyebrow="Build"
       title={`Build ${fmt(date, { weekday: 'long' })}`}
-      description={day.slots.length ? `${day.slots.length} already planned on ${dayLabel}.` : `Pick a focus and we’ll fill ${dayLabel}, or choose each exercise.`}
-      size="md"
-      footer={
+      description={
+        mode === 'scan'
+          ? `Scan a photo or paste a list, then review matches before adding to ${dayLabel}.`
+          : day.slots.length ? `${day.slots.length} already planned on ${dayLabel}.` : `Pick a focus and we’ll fill ${dayLabel}, or choose each exercise.`
+      }
+      size={mode === 'scan' ? 'lg' : 'md'}
+      footer={mode === 'scan' ? undefined : (
         <>
           <button type="button" className="md-btn md-btn--ghost" onClick={onClose} disabled={saving}>Cancel</button>
           <button type="button" className="md-btn" onClick={() => void submit()} disabled={saving || ids.length === 0} data-testid="mode-build-submit">
             {saving ? 'Adding…' : `Add ${ids.length || ''}`.trim()}
           </button>
         </>
-      }
+      )}
     >
-      <div className="md-tabs" role="group" aria-label="Build mode">
-        <button type="button" aria-pressed={mode === 'auto'} className={cx('md-tab', mode === 'auto' && 'is-on')} onClick={() => setMode('auto')}>Auto-build</button>
-        <button type="button" aria-pressed={mode === 'manual'} className={cx('md-tab', mode === 'manual' && 'is-on')} onClick={() => setMode('manual')}>Pick manually</button>
+      <div className={cx('md-tabs', mode === 'scan' && 'md-tabs--scan')} role="group" aria-label="Build mode">
+        <button type="button" aria-pressed={mode === 'auto'} className={cx('md-tab', mode === 'auto' && 'is-on')} onClick={() => { setMode('auto'); setError(null) }} disabled={saving || scanBusy}>Auto-build</button>
+        <button type="button" aria-pressed={mode === 'manual'} className={cx('md-tab', mode === 'manual' && 'is-on')} onClick={() => { setMode('manual'); setError(null) }} disabled={saving || scanBusy}>Pick manually</button>
+        <button type="button" aria-pressed={mode === 'scan'} className={cx('md-tab', mode === 'scan' && 'is-on')} onClick={() => { setMode('scan'); setError(null) }} disabled={saving || scanBusy}>Scan list</button>
       </div>
 
-      {library.loading && library.exercises.length === 0 ? (
+      {library.loading && library.exercises.length === 0 && mode !== 'scan' ? (
         <p className="md-note" role="status">Loading the library…</p>
       ) : mode === 'auto' ? (
         <>
@@ -363,7 +370,7 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
             </>
           )}
         </>
-      ) : (
+      ) : mode === 'manual' ? (
         <>
           <label className="md-field">
             <span>Search</span>
@@ -389,6 +396,26 @@ function BuildDayContent({ plan, date, onClose }: { plan: WeekPlan; date: string
             })}
           </ul>
         </>
+      ) : (
+        <ExerciseScanPanel
+          exercises={library.exercises}
+          existingIds={existingIds}
+          saving={saving || library.saving}
+          onCreateExercise={library.add}
+          onAdd={exerciseIds => plan.addMany(date, exerciseIds)}
+          onCancel={onClose}
+          onBusyChange={setScanBusy}
+          onDone={({ added, created }) => {
+            toast({
+              title: `${added} exercise${added === 1 ? '' : 's'} added`,
+              description: created > 0
+                ? `${dayLabel} is ready · ${created} new in your library.`
+                : `${dayLabel} is ready.`,
+              tone: 'success',
+            })
+            onClose()
+          }}
+        />
       )}
       {error ? <p className="md-error" role="alert">{error}</p> : null}
     </ModeModal>

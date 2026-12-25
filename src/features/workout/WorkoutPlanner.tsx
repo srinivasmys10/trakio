@@ -332,6 +332,7 @@ export default function WorkoutPlanner() {
                   onRetry={retryWeek}
                   onAddSlot={addSlot}
                   onAddSlots={addSlots}
+                  onCreateExercise={add}
                   onToggleCompleted={toggleCompleted}
                   onMarkDayDone={markDayDone}
                   onRemoveSlot={removeSlotWithUndo}

@@ -62,8 +62,12 @@ html[data-mode] .md-error { margin: 12px 0 0; font-size: 14px; color: var(--md-a
 html[data-mode] .md-subtitle { margin: 14px 0 8px; font-family: var(--md-display); font-weight: var(--md-display-weight); font-size: 20px; }
 
 html[data-mode] .md-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border: var(--md-border) solid var(--md-line); border-radius: var(--md-btn-radius); }
+html[data-mode] .md-tabs--scan { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 html[data-mode] .md-tab { min-height: 40px; border: 0; border-radius: var(--md-btn-radius); background: transparent; color: var(--md-muted); font: 700 13px var(--md-font); cursor: pointer; }
 html[data-mode] .md-tab.is-on { background: var(--md-accent); color: var(--md-on-accent); }
+@media (max-width: 480px) {
+  html[data-mode] .md-tabs--scan .md-tab { padding: 4px; font-size: 12px; line-height: 1.15; }
+}
 html[data-mode] .md-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 html[data-mode] .md-chip { min-height: 36px; padding: 6px 12px; border: var(--md-border) solid var(--md-line); border-radius: var(--md-btn-radius); background: transparent; color: var(--md-ink); font: 600 13px var(--md-font); cursor: pointer; }
 html[data-mode] .md-chip.is-on { background: var(--md-accent); border-color: var(--md-accent); color: var(--md-on-accent); }
