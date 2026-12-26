@@ -18,6 +18,8 @@ import { connectWebHeartRate, hasWebBluetooth, type HeartRateConnection } from '
 import { adoptNativeSensors, clearSavedRun, useRecorder } from './recorderStore'
 import { findNativeRecording, mergeNativeRecording } from './androidDeps'
 import RecordView from './RecordView'
+import { ModeThemeScope } from '../modeTheme'
+import { useRequestedMode, withModeQuery } from '../modeQuery'
 import '../detail/runDetail.css'
 import './record.css'
 
@@ -31,6 +33,7 @@ export default function RecordPage() {
   const owner = user?.id ?? 'signed-out'
   const navigate = useNavigate()
   const location = useLocation()
+  const requestedMode = useRequestedMode()
   const toast = useToast()
   const { recorder, snapshot } = useRecorder(owner)
   const native = useMemo(() => hasNativeRecorder(), [])
@@ -216,7 +219,7 @@ export default function RecordPage() {
       notifyHealthSync({ kind: 'saved', activityId: activity.id })
       void loadRunning(owner, true)
       toast({ title: `${activity.activityType === 'walk' ? 'Walk' : 'Run'} saved`, description: activity.title, tone: 'success' })
-      navigate(`/runs/${encodeURIComponent(activity.id)}`, { replace: true })
+      navigate(withModeQuery(`/runs/${encodeURIComponent(activity.id)}`, requestedMode), { replace: true })
     } catch (e) {
       const noun = built.activity.activityType === 'walk' ? 'walk' : 'run'
       setError(toErrorMessage(e, `Could not save the ${noun}. It is still kept on this device.`))
@@ -253,7 +256,7 @@ export default function RecordPage() {
   }
 
   return (
-    <>
+    <ModeThemeScope mode={requestedMode}>
       <RecordView
         snapshot={snapshot}
         problem={problem}
@@ -317,6 +320,6 @@ export default function RecordPage() {
           )}
         />
       ) : null}
-    </>
+    </ModeThemeScope>
   )
 }

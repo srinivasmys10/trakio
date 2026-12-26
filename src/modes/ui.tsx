@@ -15,6 +15,7 @@ import { useToast } from '../components/toastContext'
 import { useMode } from './ModeContext'
 import { entryLine, toModeExercise, type ModeExercise, type RunPlan, type WeekPlan } from './data'
 import { runDetailPath } from '../features/running/history'
+import { withModeQuery } from '../features/running/modeQuery'
 import { startOptions, type RunningPlanTemplate } from '../data/runningPlans'
 import { useStartChooser } from '../features/running/useStartChooser'
 import RunStats from '../features/running/RunStats'
@@ -903,7 +904,7 @@ export function RunningPanel({ runs, showCatalogue = true, showStats = true, his
   const [editing, setEditing] = useState<FreeRun | null>(null)
   const [starting, setStarting] = useState<string | null>(null)
   const history = runs.history.slice(0, historyLimit)
-  const { today } = useMode()
+  const { mode, today } = useMode()
   const totalKm = Math.round(runs.history.reduce((sum, entry) => sum + (entry.distanceM ?? 0), 0) / 100) / 10
 
   return (
@@ -913,7 +914,7 @@ export function RunningPanel({ runs, showCatalogue = true, showStats = true, his
         <div className="md-section__head">
           <h2 id="md-runs-title" className="md-subtitle">Your runs</h2>
           <span className="md-row__actions">
-            <Link to="/record" className="md-btn">Record</Link>
+            <Link to={withModeQuery('/record', mode.id)} className="md-btn">Record</Link>
             <button type="button" className="md-btn md-btn--ghost" onClick={() => setLogOpen(true)}>Log a run or walk</button>
           </span>
         </div>
@@ -930,7 +931,7 @@ export function RunningPanel({ runs, showCatalogue = true, showStats = true, his
                 {entry.freeRun ? (
                   <span className="md-row__actions">
                     {entry.activityId
-                      ? <Link to={runDetailPath(entry) ?? '/running'} className="md-btn md-btn--ghost md-btn--sm" aria-label={`View ${entry.activityType === 'walk' ? 'walk' : 'run'} on ${entry.date}`}>View</Link>
+                      ? <Link to={withModeQuery(runDetailPath(entry) ?? '/running', mode.id)} className="md-btn md-btn--ghost md-btn--sm" aria-label={`View ${entry.activityType === 'walk' ? 'walk' : 'run'} on ${entry.date}`}>View</Link>
                       : <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => setEditing(entry.freeRun)} aria-label={`Edit ${entry.activityType === 'walk' ? 'walk' : 'run'} on ${entry.date}`}>Edit</button>}
                     <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => { if (entry.freeRun) void runs.deleteFreeRun(entry.freeRun) }} aria-label={`Delete ${entry.activityType === 'walk' ? 'walk' : 'run'} on ${entry.date}`}>Delete</button>
                   </span>

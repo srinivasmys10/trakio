@@ -1,0 +1,5 @@
+/* Presentation-only mode theme applied by ModeThemeScope on shared pages. */
+.rd-theme { min-height: 100dvh; }
+.rd-theme .rd-title,
+.rd-theme .rd-dialog__title { font-family: var(--font-display, inherit); }
+.rd-theme .rd-btn { border-radius: var(--rd-btn-radius, 999px); }

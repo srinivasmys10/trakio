@@ -15,6 +15,8 @@ import { ELEVATION_API_URL, TERRAIN_ENABLED } from './mapConfig'
 import { useUnits } from '../../../hooks/useUnits'
 import { deleteRichRun, undoDeleteRichRun, updateRichRunDetails } from '../runningStore'
 import RunDetailView, { type RouteState } from './RunDetailView'
+import { ModeThemeScope } from '../modeTheme'
+import { useRequestedMode } from '../modeQuery'
 import { ConfirmDeleteDialog, EditRunDialog } from './RunDetailDialogs'
 import ExportRunDialog from './ExportRunDialog'
 import { hasHealthConnect } from '../../../lib/native/healthConnect'
@@ -56,6 +58,7 @@ export default function RunDetailPage() {
   const { activityId = '' } = useParams()
   const navigate = useNavigate()
   const location = useLocation()
+  const requestedMode = useRequestedMode()
   const toast = useToast()
   const { theme } = useTheme()
   const { status: offline } = useOfflineStatus()
@@ -206,27 +209,35 @@ export default function RunDetailPage() {
         : { status: 'none' }
 
   if (view === null) {
-    return <div className="rd-page rd-page--center" role="status" aria-live="polite"><p className="rd-note">Loading run…</p></div>
+    return (
+      <ModeThemeScope mode={requestedMode}>
+        <div className="rd-page rd-page--center" role="status" aria-live="polite"><p className="rd-note">Loading run…</p></div>
+      </ModeThemeScope>
+    )
   }
   if (view.status === 'offline') {
     return (
-      <Centered title="Run not on this device">
-        <p className="rd-note">This run hasn’t been opened on this device before. Connect to the internet to load it.</p>
-        <div className="rd-actions">
-          <button type="button" className="rd-btn" onClick={() => { void load() }}>Try again</button>
-          <button type="button" className="rd-btn rd-btn--ghost" onClick={goBack}>Back</button>
-        </div>
-      </Centered>
+      <ModeThemeScope mode={requestedMode}>
+        <Centered title="Run not on this device">
+          <p className="rd-note">This run hasn’t been opened on this device before. Connect to the internet to load it.</p>
+          <div className="rd-actions">
+            <button type="button" className="rd-btn" onClick={() => { void load() }}>Try again</button>
+            <button type="button" className="rd-btn rd-btn--ghost" onClick={goBack}>Back</button>
+          </div>
+        </Centered>
+      </ModeThemeScope>
     )
   }
   if (view.status === 'missing') {
     return (
-      <Centered title="Run not found">
-        <p className="rd-note">It may have been deleted on this or another device.</p>
-        <div className="rd-actions">
-          <button type="button" className="rd-btn" onClick={() => navigate('/running?tab=runs', { replace: true })}>Your runs</button>
-        </div>
-      </Centered>
+      <ModeThemeScope mode={requestedMode}>
+        <Centered title="Run not found">
+          <p className="rd-note">It may have been deleted on this or another device.</p>
+          <div className="rd-actions">
+            <button type="button" className="rd-btn" onClick={() => navigate('/running?tab=runs', { replace: true })}>Your runs</button>
+          </div>
+        </Centered>
+      </ModeThemeScope>
     )
   }
 
@@ -268,7 +279,7 @@ export default function RunDetailPage() {
   }
 
   return (
-    <>
+    <ModeThemeScope mode={requestedMode}>
       <RunDetailView
         activity={shown}
         units={units}
@@ -328,6 +339,6 @@ export default function RunDetailPage() {
       {dialog === 'delete' ? (
         <ConfirmDeleteDialog title={activity.title} onConfirm={confirmDelete} onClose={() => setDialog(null)} />
       ) : null}
-    </>
+    </ModeThemeScope>
   )
 }
