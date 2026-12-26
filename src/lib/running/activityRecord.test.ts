@@ -68,6 +68,19 @@ describe('buildRunActivity', () => {
     expect(a.movingS).toBe(a.elapsedS)
     expect(a.movingTimeEstimated).toBe(true)
   })
+
+  it('defaults old payloads to a run and titles empty walks as Walk', () => {
+    const { trace } = syntheticRun({ seed: 3, distanceKm: 1.5 })
+    const old = buildRunActivity({
+      id: ID, startedAtMs: START, timezone: 'Australia/Sydney', processed: processTrack(trace), source: 'phone',
+    })
+    expect(old.activityType).toBe('run')
+    const walk = buildRunActivity({
+      id: ID, activityType: 'walk', title: '   ', startedAtMs: START, timezone: 'Australia/Sydney',
+      processed: processTrack(trace), source: 'phone',
+    })
+    expect(walk).toMatchObject({ activityType: 'walk', title: 'Walk' })
+  })
 })
 
 describe('validation', () => {
@@ -94,8 +107,23 @@ describe('validation', () => {
 describe('free run mirror and rows', () => {
   it('mirrors date, distance, moving time and notes', () => {
     const a = activity({ notes: 'Tempo' })
-    expect(freeRunSummary(a)).toEqual({ date: '2026-12-27', distanceM: a.distanceM, durationS: a.movingS, notes: 'Tempo' })
+    expect(freeRunSummary(a)).toEqual({ date: '2026-12-27', distanceM: a.distanceM, durationS: a.movingS, notes: 'Tempo', activityType: 'run' })
     expect(freeRunSummary(activity({ movingS: 0 })).durationS).toBe(activity().elapsedS)
+  })
+
+  it('keeps walks distinct in titles, summaries and rows', () => {
+    const { trace } = syntheticRun({ seed: 3, distanceKm: 1.2 })
+    const walk = buildRunActivity({
+      id: ID, activityType: 'walk', startedAtMs: START, timezone: 'Australia/Sydney', processed: processTrack(trace),
+      source: 'phone', recordingPlatform: 'web',
+    })
+    expect(walk.activityType).toBe('walk')
+    expect(walk.title).toBe('Morning Walk')
+    expect(freeRunSummary(walk).activityType).toBe('walk')
+    const row = toActivityRow(walk)
+    expect(row.activity_type).toBe('walk')
+    expect(fromActivityRow(JSON.parse(JSON.stringify(row)), [])?.activityType).toBe('walk')
+    expect(validateRunActivity({ ...walk, activityType: 'bike' as never })).toMatch(/invalid type/)
   })
 
   it('round-trips through database rows', () => {

@@ -48,3 +48,12 @@
 /* M6: battery guidance steps and a stronger warning card */
 .rec-steps { margin: 8px 0 0; padding-left: 20px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); display: grid; gap: 4px; }
 .rec-card--warn { box-shadow: inset 3px 0 0 var(--amber, #f5a524); }
+
+/* Run | Walk chooser before Start */
+.rec-type { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 14px; }
+.rec-type__btn {
+  min-height: 52px; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--bg-input); color: var(--text-primary); font-size: 15px; font-weight: 700;
+  font-family: inherit; cursor: pointer;
+}
+.rec-type__btn--active { background: var(--green); color: var(--on-accent); border-color: transparent; }

@@ -180,16 +180,17 @@ describe('favourites and mode state offline', () => {
 })
 
 describe('running, run logs and marathon progress offline', () => {
-  it('queues free runs with UUID refs and supports local edit and delete offline', async () => {
-    const run = await addFreeRun({ date: '2026-12-25', distanceM: 5000, durationS: 1500, notes: 'easy' })
+  it('queues free runs with UUID refs and supports local edit and delete offline, keeping walk type', async () => {
+    const run = await addFreeRun({ activityType: 'walk', date: '2026-12-25', distanceM: 5000, durationS: 1500, notes: 'easy' })
     expect(run.id).toBe(-1)
+    expect(run.activityType).toBe('walk')
     expect(run.ref).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     await expect(loadFreeRuns()).resolves.toEqual([run])
 
     const updated = await updateFreeRun(run.id, {
-      date: '2026-12-26', distanceM: 6000, durationS: 1800, notes: 'steady',
+      activityType: 'run', date: '2026-12-26', distanceM: 6000, durationS: 1800, notes: 'steady',
     })
-    expect(updated).toMatchObject({ id: -1, ref: run.ref, date: '2026-12-26', distanceM: 6000 })
+    expect(updated).toMatchObject({ id: -1, ref: run.ref, activityType: 'walk', date: '2026-12-26', distanceM: 6000 })
     await expect(loadFreeRuns()).resolves.toEqual([updated])
 
     await deleteFreeRun(run.id)

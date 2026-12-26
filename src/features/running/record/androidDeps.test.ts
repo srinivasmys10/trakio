@@ -210,6 +210,13 @@ describe('recovery', () => {
 
     const rebuilt = mergeNativeRecording(null, native, { ownerId: 'u', timezone: 'UTC', nowWall: 9 })
     expect(rebuilt.meta).toMatchObject({ id: ID, ownerId: 'u', startedAtWall: 5, timezone: 'UTC', autoPause: true, lastTMs: 3000, savedAtWall: 9 })
+    expect(rebuilt.meta.activityType).toBe('run')
+    const walk = mergeNativeRecording(
+      { ...saved, meta: { ...saved.meta, activityType: 'walk' } },
+      native,
+      { ownerId: 'u', timezone: 'UTC', nowWall: 9 },
+    )
+    expect(walk.meta.activityType).toBe('walk')
     const other = mergeNativeRecording({ ...saved, meta: { ...saved.meta, id: 'different' } }, native, { ownerId: 'u', timezone: 'UTC', nowWall: 9 })
     expect(other.meta.id).toBe(ID)
     expect(other.fixes).toHaveLength(2)

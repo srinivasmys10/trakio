@@ -39,12 +39,12 @@ import type { FreeRun } from '../../lib/running'
 const RICH = '0f8fad5b-d9cb-469f-a165-70867728950e'
 const PENDING = '7c9e6679-7425-40de-944b-e07fc1f90ae7'
 
-const richRun: FreeRun = { id: 41, ref: RICH, date: '2026-12-27', distanceM: 5012, durationS: 1800, notes: 'Loop' }
-const manualRun: FreeRun = { id: 40, ref: 'aaaaaaaa-0000-4000-8000-000000000040', date: '2026-12-20', distanceM: 3000, durationS: 1000, notes: null }
-const pendingRun: FreeRun = { id: -3, ref: PENDING, date: '2026-12-28', distanceM: 2000, durationS: 700, notes: null }
+const richRun: FreeRun = { id: 41, ref: RICH, activityType: 'run', date: '2026-12-27', distanceM: 5012, durationS: 1800, notes: 'Loop' }
+const manualRun: FreeRun = { id: 40, ref: 'aaaaaaaa-0000-4000-8000-000000000040', activityType: 'run', date: '2026-12-20', distanceM: 3000, durationS: 1000, notes: null }
+const pendingRun: FreeRun = { id: -3, ref: PENDING, activityType: 'run', date: '2026-12-28', distanceM: 2000, durationS: 700, notes: null }
 
 const summary = (id: string, title: string) => ({
-  id, title, startedAt: '2026-12-26T19:30:00.000Z', localDate: '2026-12-27', distanceM: 5012, movingS: 1800, source: 'phone' as const, hasRoute: true,
+  id, activityType: 'run' as const, title, startedAt: '2026-12-26T19:30:00.000Z', localDate: '2026-12-27', distanceM: 5012, movingS: 1800, source: 'phone' as const, hasRoute: true,
 })
 
 let owner = 0

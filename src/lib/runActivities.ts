@@ -17,9 +17,9 @@ import {
 } from './offline/runActivityStore'
 import { cacheLinkedFreeRun, patchCachedFreeRunNotes, removeCachedFreeRunByRef, type FreeRun } from './running'
 import {
-  RUN_ACTIVITY_COLUMNS, RUN_ACTIVITY_SPLIT_COLUMNS, freeRunSummary, fromActivityRow, normaliseDetails,
+  RUN_ACTIVITY_COLUMNS, RUN_ACTIVITY_SPLIT_COLUMNS, activityTypeLabel, freeRunSummary, fromActivityRow, normaliseDetails,
   validateDetails, validateRunActivity,
-  type RunActivity, type RunActivityDetails,
+  type ActivityType, type RunActivity, type RunActivityDetails,
 } from './running/activityRecord'
 import {
   StreamDecodeError, decodeActivityStream, encodeActivityStream,
@@ -44,6 +44,7 @@ import {
 
 export interface RunActivitySummary {
   id: string
+  activityType: ActivityType
   title: string
   startedAt: string
   localDate: string
@@ -74,11 +75,12 @@ export interface SaveRunActivityInput {
 
 export const RUN_ACTIVITY_INDEX_KEY = 'runActivities:index'
 const INDEX_LIMIT = 1000
-const SUMMARY_COLUMNS = 'id, title, started_at, local_date, distance_m, moving_s, source, has_route, source_uid'
+const SUMMARY_COLUMNS = 'id, activity_type, title, started_at, local_date, distance_m, moving_s, source, has_route, source_uid'
 
 function toSummary(activity: RunActivity): RunActivitySummary {
   return {
     id: activity.id,
+    activityType: activity.activityType,
     title: activity.title,
     startedAt: activity.startedAt,
     localDate: activity.localDate,
@@ -101,9 +103,11 @@ function summaryFromRow(row: Record<string, unknown>): RunActivitySummary | null
   if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return null
   const parsedDate = new Date(`${datePart}T00:00:00Z`)
   if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== datePart) return null
+  const activityType: ActivityType = row.activity_type === 'walk' ? 'walk' : 'run'
   return {
     id,
-    title: typeof title === 'string' && title ? title : 'Run',
+    activityType,
+    title: typeof title === 'string' && title ? title : activityTypeLabel(activityType),
     startedAt: new Date(startedMs).toISOString(),
     localDate: datePart,
     distanceM,
@@ -142,7 +146,10 @@ async function storeStream(userId: string, activityId: string, encoded: EncodedS
 /** The run-list (free_runs) entry for a rich run, under the given id. */
 export function linkedFreeRun(activity: RunActivity, id: number): FreeRun {
   const summary = freeRunSummary(activity)
-  return { id, ref: activity.id, date: summary.date, distanceM: summary.distanceM, durationS: summary.durationS, notes: summary.notes }
+  return {
+    id, ref: activity.id, activityType: summary.activityType, date: summary.date,
+    distanceM: summary.distanceM, durationS: summary.durationS, notes: summary.notes,
+  }
 }
 
 /**
@@ -163,7 +170,7 @@ async function storeAndQueue(userId: string, activity: RunActivity, restore: boo
  * Works offline. Saving the same id twice returns the run already saved.
  */
 export async function saveRunActivity(input: SaveRunActivityInput): Promise<RunActivity> {
-  const details = normaliseDetails(input.activity)
+  const details = normaliseDetails(input.activity, activityTypeLabel(input.activity.activityType))
   const activity: RunActivity = { ...input.activity, ...details }
   const problem = validateRunActivity(activity)
   if (problem) throw appError('validation', problem)
@@ -342,9 +349,14 @@ export async function loadRunActivityIndex(): Promise<RunActivitySummary[]> {
       if (!isConnectivityError(error)) throw error
     }
   }
+  // Cached entries from before walks existed lack activityType; treat them as runs.
+  const normalizedRemote = (remote ?? []).map(summary => ({
+    ...summary,
+    activityType: summary.activityType === 'walk' ? 'walk' as const : 'run' as const,
+  }))
   const deleted = new Set(await listLocalRunDeleted(userId))
   const byId = new Map<string, RunActivitySummary>()
-  for (const summary of remote ?? []) byId.set(summary.id, summary)
+  for (const summary of normalizedRemote) byId.set(summary.id, summary)
 
   // A synced local copy missing from a fresh, complete server list was deleted
   // on another device: drop it here too.
@@ -382,7 +394,7 @@ export async function updateRunActivityDetails(activityId: string, input: Partia
       title: input.title !== undefined ? input.title : current.title,
       notes: input.notes !== undefined ? input.notes : current.notes,
       rpe: input.rpe !== undefined ? input.rpe : current.rpe,
-    })
+    }, activityTypeLabel(current.activityType))
     const problem = validateDetails(details)
     if (problem) throw appError('validation', problem)
     const record = await getLocalRunActivity(userId, activityId)

@@ -704,6 +704,7 @@ export function FreeRunDialog({ runs, open, run, onClose }: {
 
 function FreeRunContent({ runs, run, onClose }: { runs: RunPlan; run: FreeRun | null; onClose: () => void }) {
   const { today } = useMode()
+  const [activityType, setActivityType] = useState(run?.activityType ?? 'run')
   const [date, setDate] = useState(run?.date ?? today)
   const [distanceKm, setDistanceKm] = useState(typeof run?.distanceM === 'number' ? String(Math.round(run.distanceM / 10) / 100) : '')
   const [minutes, setMinutes] = useState(typeof run?.durationS === 'number' ? String(Math.round((run.durationS / 60) * 10) / 10) : '')
@@ -722,30 +723,50 @@ function FreeRunContent({ runs, run, onClose }: { runs: RunPlan; run: FreeRun | 
     setError(null)
     setWorking(true)
     try {
-      await runs.logFreeRun({ date, ...result.value }, run?.id)
+      await runs.logFreeRun({ activityType, date, ...result.value }, run?.id)
       onClose()
     } catch {
       setWorking(false)
     }
   }
 
+  const noun = activityType === 'walk' ? 'Walk' : 'Run'
+
   return (
     <ModeModal
       open
       onOpenChange={(next) => { if (!next && !working) onClose() }}
       eyebrow="Running"
-      title={run ? 'Edit run' : 'Log a run'}
-      description="Any run, with or without a plan. It counts toward your activity and streak."
+      title={run ? `Edit ${noun.toLowerCase()}` : `Log a ${noun.toLowerCase()}`}
+      description={`Any ${noun.toLowerCase()}, with or without a plan. It counts toward your activity and streak.`}
       footer={
         <>
           <button type="button" className="md-btn md-btn--ghost" onClick={onClose} disabled={working}>Cancel</button>
           <button type="button" className="md-btn" onClick={() => void submit()} disabled={working} data-testid="mode-free-run-save">
-            {working ? 'Saving…' : run ? 'Save changes' : 'Log run'}
+            {working ? 'Saving…' : run ? 'Save changes' : `Log ${noun.toLowerCase()}`}
           </button>
         </>
       }
     >
       <div className="md-form-grid">
+        {run === null && (
+          <div className="md-field md-field--full" role="group" aria-label="Activity type">
+            <span>Activity</span>
+            <div className="md-choice">
+              {(['run', 'walk'] as const).map(type => (
+                <button
+                  key={type}
+                  type="button"
+                  className={`md-btn${activityType === type ? '' : ' md-btn--ghost'}`}
+                  aria-pressed={activityType === type}
+                  onClick={() => setActivityType(type)}
+                >
+                  {type === 'run' ? '🏃 Run' : '🚶 Walk'}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <label className="md-field">
           <span>Date</span>
           <input type="date" value={date} max={today} onChange={(event) => setDate(event.target.value)} />
@@ -893,10 +914,10 @@ export function RunningPanel({ runs, showCatalogue = true, showStats = true, his
           <h2 id="md-runs-title" className="md-subtitle">Your runs</h2>
           <span className="md-row__actions">
             <Link to="/record" className="md-btn">Record</Link>
-            <button type="button" className="md-btn md-btn--ghost" onClick={() => setLogOpen(true)}>Log a run</button>
+            <button type="button" className="md-btn md-btn--ghost" onClick={() => setLogOpen(true)}>Log a run or walk</button>
           </span>
         </div>
-        <p className="md-note">{runs.history.length ? `${plural(runs.history.length, 'run')} · ${totalKm} km logged` : 'No runs yet. Log one, or start a plan below.'}</p>
+        <p className="md-note">{runs.history.length ? `${plural(runs.history.length, 'activity', 'activities')} · ${totalKm} km logged` : 'No runs or walks yet. Log one, or start a plan below.'}</p>
         {history.length > 0 ? (
           <ul className="md-list">
             {history.map(entry => (
@@ -909,9 +930,9 @@ export function RunningPanel({ runs, showCatalogue = true, showStats = true, his
                 {entry.freeRun ? (
                   <span className="md-row__actions">
                     {entry.activityId
-                      ? <Link to={runDetailPath(entry) ?? '/running'} className="md-btn md-btn--ghost md-btn--sm" aria-label={`View run on ${entry.date}`}>View</Link>
-                      : <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => setEditing(entry.freeRun)} aria-label={`Edit run on ${entry.date}`}>Edit</button>}
-                    <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => { if (entry.freeRun) void runs.deleteFreeRun(entry.freeRun) }} aria-label={`Delete run on ${entry.date}`}>Delete</button>
+                      ? <Link to={runDetailPath(entry) ?? '/running'} className="md-btn md-btn--ghost md-btn--sm" aria-label={`View ${entry.activityType === 'walk' ? 'walk' : 'run'} on ${entry.date}`}>View</Link>
+                      : <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => setEditing(entry.freeRun)} aria-label={`Edit ${entry.activityType === 'walk' ? 'walk' : 'run'} on ${entry.date}`}>Edit</button>}
+                    <button type="button" className="md-btn md-btn--ghost md-btn--sm" onClick={() => { if (entry.freeRun) void runs.deleteFreeRun(entry.freeRun) }} aria-label={`Delete ${entry.activityType === 'walk' ? 'walk' : 'run'} on ${entry.date}`}>Delete</button>
                   </span>
                 ) : <span className="md-row__tag">Plan</span>}
               </li>

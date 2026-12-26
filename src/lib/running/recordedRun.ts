@@ -1,4 +1,4 @@
-import { buildRunActivity, normaliseDetails, validateRunActivity, type RunActivity, type RunActivityDetails } from './activityRecord'
+import { buildRunActivity, defaultActivityTitle, normaliseDetails, validateRunActivity, type RunActivity, type RunActivityDetails } from './activityRecord'
 import type { FinishedRecording } from './recorder'
 import { buildActivityStream, type ActivityStreamV1 } from './streamCodec'
 
@@ -18,9 +18,10 @@ export function buildRecordedRun(result: FinishedRecording, details: Partial<Run
   if (!canSaveRecording(result)) {
     return { ok: false, reason: result.processed.summary.exceedsLimits ? 'Runs longer than 200 km or 24 hours can’t be saved.' : 'Nothing was recorded long enough to save.' }
   }
-  const normalised = normaliseDetails(details)
+  const normalised = normaliseDetails(details, defaultActivityTitle(result.startedAtWall, result.timezone, result.activityType))
   const activity = buildRunActivity({
     id: result.sessionId,
+    activityType: result.activityType,
     startedAtMs: result.startedAtWall,
     timezone: result.timezone,
     processed: result.processed,

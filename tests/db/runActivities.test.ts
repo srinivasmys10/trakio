@@ -148,6 +148,34 @@ describe('save_run_activity', () => {
     expect((await db.query('select duration_s, distance_m from public.free_runs')).rows).toEqual([{ duration_s: 1900, distance_m: 0 }])
   })
 
+  it('saves walks, mirrors their type and keeps it immutable', async () => {
+    await signInAs(db, USER_A)
+    await save(activity(RUN_1, { activity_type: 'walk', title: '' }))
+    expect((await db.query('select activity_type, title from public.run_activities')).rows)
+      .toEqual([{ activity_type: 'walk', title: 'Walk' }])
+    expect((await db.query('select activity_type from public.free_runs')).rows)
+      .toEqual([{ activity_type: 'walk' }])
+
+    // Invalid types are rejected before anything is stored.
+    await expectRejected(save(activity(RUN_2, { activity_type: 'swim' })))
+    expect(await count('run_activities')).toBe(1)
+
+    // Neither the activity nor its linked free-run mirror can change type.
+    await expectRejected(db.query("update public.run_activities set activity_type = 'run' where id = $1", [RUN_1]))
+    await db.query("update public.free_runs set activity_type = 'run' where ref = $1", [RUN_1])
+    expect((await db.query('select activity_type from public.free_runs')).rows)
+      .toEqual([{ activity_type: 'walk' }])
+
+    // Replay/restore keeps the saved type.
+    await save(activity(RUN_1, { activity_type: 'run', title: 'Renamed walk', client_updated_at: '2026-12-27T08:00:00Z' }))
+    expect((await db.query('select activity_type from public.run_activities')).rows)
+      .toEqual([{ activity_type: 'walk' }])
+    await db.query('select public.delete_run_activity($1)', [RUN_1])
+    await save(activity(RUN_1, { activity_type: 'walk' }), SPLITS, STREAM, true)
+    expect((await db.query('select activity_type from public.free_runs')).rows)
+      .toEqual([{ activity_type: 'walk' }])
+  })
+
   it('rolls back everything when any part is invalid', async () => {
     await signInAs(db, USER_A)
     await expectRejected(save(activity(RUN_1), [{ ...SPLITS[0], moving_ms: 999_999_999 }]))

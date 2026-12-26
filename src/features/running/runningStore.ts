@@ -201,8 +201,9 @@ function isRichRun(run: Pick<FreeRun, 'ref'>): boolean {
 
 function summaryOf(activity: RunActivity): RunActivitySummary {
   return {
-    id: activity.id, title: activity.title, startedAt: activity.startedAt, localDate: activity.localDate,
-    distanceM: activity.distanceM, movingS: activity.movingS, source: activity.source, hasRoute: activity.hasRoute,
+    id: activity.id, activityType: activity.activityType, title: activity.title, startedAt: activity.startedAt,
+    localDate: activity.localDate, distanceM: activity.distanceM, movingS: activity.movingS,
+    source: activity.source, hasRoute: activity.hasRoute,
   }
 }
 
@@ -245,7 +246,7 @@ export async function removeFreeRun(run: FreeRun): Promise<void> {
 /** Undo for a deleted free run: re-inserts it with the same ref (a recorded run comes back with its route). */
 export function restoreFreeRun(run: FreeRun): Promise<FreeRun> {
   if (richBackups.has(run.ref)) return undoDeleteRichRun(run.ref).then(restored => restored ?? run)
-  return saveFreeRun({ date: run.date, distanceM: run.distanceM, durationS: run.durationS, notes: run.notes, ref: run.ref })
+  return saveFreeRun({ activityType: run.activityType, date: run.date, distanceM: run.distanceM, durationS: run.durationS, notes: run.notes, ref: run.ref })
 }
 
 // ─── Rich (recorded / imported) runs ──────────────────────────────────────────

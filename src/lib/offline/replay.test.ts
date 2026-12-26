@@ -213,12 +213,12 @@ describe('queued planner and running replay', () => {
     const ref = '0b6f5e10-5f20-4f52-9c19-2e1f8a0a1b2c'
     responses.push({ table: 'free_runs', data: { id: 900 } })
     await replayMutation('user-1', await mutation(MUTATION_TYPES.freeRunAdd, {
-      localId: -3, ref, date: '2026-12-25', distanceM: 5000, durationS: 1500, notes: 'easy',
+      localId: -3, ref, activityType: 'walk', date: '2026-12-25', distanceM: 5000, durationS: 1500, notes: 'easy',
     }))
     const addCall = callsFor('free_runs', 'upsert')[0]
     const [row, options] = opsFor(addCall, 'upsert')[0] as [Record<string, unknown>, Record<string, unknown>]
     expect(options).toEqual({ onConflict: 'user_id,ref' })
-    expect(row).toMatchObject({ user_id: 'user-1', ref, run_date: '2026-12-25', distance_m: 5000 })
+    expect(row).toMatchObject({ user_id: 'user-1', ref, activity_type: 'walk', run_date: '2026-12-25', distance_m: 5000 })
     await expect(getTempId('user-1', 'run', -3)).resolves.toBe(900)
 
     await replayMutation('user-1', await mutation(MUTATION_TYPES.freeRunUpdate, {
@@ -229,6 +229,7 @@ describe('queued planner and running replay', () => {
     expect(opsFor(updateCall, 'update')[0][0]).toMatchObject({
       run_date: '2026-12-26', distance_m: 6000, duration_s: 1800, notes: 'steady',
     })
+    expect(opsFor(updateCall, 'update')[0][0]).not.toHaveProperty('activity_type')
     expect(opsFor(updateCall, 'eq')[0]).toEqual(['id', 900])
 
     await replayMutation('user-1', await mutation(MUTATION_TYPES.freeRunDelete, { id: -3 }))

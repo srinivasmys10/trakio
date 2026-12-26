@@ -7,6 +7,7 @@ import type {
   TimedValue, TrackPlatform, TrackPoint,
 } from './trackTypes'
 import type { RecordingMeta, SavedRecording } from '../offline/recordingStore'
+import type { ActivityType } from './activityRecord'
 
 // ─── Run recorder (milestone M4; web now, the native recorders reuse it) ─────
 // Owns one recording: GPS warm-up and status, the live track (through the same
@@ -101,6 +102,7 @@ export type RecorderPhase = 'idle' | 'warming' | 'recording' | 'paused' | 'finis
 
 export interface FinishedRecording {
   sessionId: string
+  activityType: ActivityType
   startedAtWall: number
   timezone: string
   processed: ProcessedTrack
@@ -109,6 +111,8 @@ export interface FinishedRecording {
 
 export interface RecorderSnapshot {
   phase: RecorderPhase
+  /** Chosen before Start; carried through recovery. */
+  activityType: ActivityType
   sessionId: string | null
   startedAtWall: number | null
   signal: GpsSignal
@@ -153,7 +157,7 @@ export interface Recorder {
   /** Stops a warm-up that never started recording (leaving the page). */
   stopWarmUp: () => void
   setAutoPause: (enabled: boolean) => void
-  start: () => boolean
+  start: (options?: { activityType?: ActivityType }) => boolean
   pause: () => void
   resume: () => void
   finish: () => FinishedRecording | null
@@ -181,6 +185,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
   let autoPause = true
   let recovered = false
   let sessionId: string | null = null
+  let activityType: ActivityType = 'run'
   let startedAtWall: number | null = null
   let timezone = deps.timezone()
   let t0 = 0
@@ -246,6 +251,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
     const live = processor && (phase === 'recording' || phase === 'paused') ? processor.snapshot(tNow()) : null
     return {
       phase,
+      activityType,
       sessionId,
       startedAtWall,
       signal: phase === 'idle' || phase === 'finished' ? 'searching' : signal(),
@@ -299,6 +305,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
     return {
       id: sessionId,
       ownerId: deps.ownerId,
+      activityType,
       startedAtWall,
       timezone,
       autoPause,
@@ -460,6 +467,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
 
   function resetSession() {
     sessionId = null
+    activityType = 'run'
     startedAtWall = null
     processor = null
     result = null
@@ -503,6 +511,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
     persist()
     result = {
       sessionId,
+      activityType,
       startedAtWall,
       timezone,
       processed,
@@ -573,7 +582,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
       }
     },
 
-    start: () => {
+    start: (options) => {
       if (disposed || (phase !== 'idle' && phase !== 'warming')) return false
       if (locationError === 'denied' || detectApproximateLocation(accuracySamples)) return false
       stopTimer?.()
@@ -583,6 +592,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
         chain = chain.then(() => deps.persistence.clearOrphans?.()).catch((error) => { deps.persistence.onError?.(error) })
       }
       sessionId = deps.newId()
+      activityType = options?.activityType ?? 'run'
       startedAtWall = deps.wall()
       timezone = deps.timezone()
       t0 = deps.now()
@@ -647,6 +657,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
       resetSession()
       const m = saved.meta
       sessionId = m.id
+      activityType = m.activityType ?? 'run'
       startedAtWall = m.startedAtWall
       timezone = m.timezone
       autoPause = m.autoPause

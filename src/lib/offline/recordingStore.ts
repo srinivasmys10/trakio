@@ -1,4 +1,5 @@
 import type { KnownInterruption, ManualPause, RawFix, TimedValue } from '../running/trackTypes'
+import type { ActivityType } from '../running/activityRecord'
 import { getOfflineStorage, userScopedKey } from './storage'
 
 // ─── In-progress recording, persisted as it happens ──────────────────────────
@@ -12,6 +13,8 @@ import { getOfflineStorage, userScopedKey } from './storage'
 export interface RecordingMeta {
   id: string
   ownerId: string
+  /** Chosen activity type when recording started; older saved sessions default to 'run'. */
+  activityType?: ActivityType
   /** Wall-clock start, epoch ms; elapsed time after a reload is measured from this. */
   startedAtWall: number
   timezone: string

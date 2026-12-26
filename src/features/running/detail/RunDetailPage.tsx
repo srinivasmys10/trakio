@@ -112,7 +112,7 @@ export default function RunDetailPage() {
 
   useEffect(() => { void load() }, [load])
 
-  const pageTitle = view?.status === 'ready' ? view.activity.title : 'Run'
+  const pageTitle = view?.status === 'ready' ? view.activity.title : 'Activity'
   useEffect(() => {
     const previous = document.title
     document.title = `${pageTitle} — Trakio`
@@ -145,7 +145,12 @@ export default function RunDetailPage() {
       : null),
     [units, stream],
   )
-  const efforts = useMemo(() => (processed ? bestEfforts(processed.points, processed.pauses, processed.gaps) : []), [processed])
+  // Walks are never compared for best efforts or personal records: running only.
+  const isWalk = view?.status === 'ready' && view.activity.activityType === 'walk'
+  const efforts = useMemo(
+    () => (processed && !isWalk ? bestEfforts(processed.points, processed.pauses, processed.gaps) : []),
+    [processed, isWalk],
+  )
   const [ranks, setRanks] = useState<Record<string, 1 | 2 | 3 | null>>({})
   // M13: terrain elevation for runs measured with GPS altitude only (no barometer). Display-only.
   const [terrain, setTerrain] = useState<{ status: 'idle' | 'loading' | 'ready' | 'failed'; gainM?: number; lossM?: number }>({ status: 'idle' })
@@ -235,29 +240,31 @@ export default function RunDetailPage() {
         ? { ...prev, activity: updated }
         : prev,
     )
-    toast({ title: 'Run updated', tone: 'success' })
+    toast({ title: `${updated.activityType === 'walk' ? 'Walk' : 'Run'} updated`, tone: 'success' })
   }
 
   const confirmDelete = () => {
+    const noun = activity.activityType === 'walk' ? 'Walk' : 'Run'
+    const lower = noun.toLowerCase()
     setDialog(null)
     deleteRichRun(activity.id)
       .then(() => {
         toast({
-          title: 'Run deleted',
+          title: `${noun} deleted`,
           description: activity.title,
           tone: 'info',
           action: {
             label: 'Undo',
             onAction: () => {
               undoDeleteRichRun(activity.id)
-                .then(() => toast({ title: 'Run restored', tone: 'success' }))
-                .catch(e => toast({ title: 'Could not restore that run', description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
+                .then(() => toast({ title: `${noun} restored`, tone: 'success' }))
+                .catch(e => toast({ title: `Could not restore that ${lower}`, description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
             },
           },
         })
         goBack()
       })
-      .catch(e => toast({ title: 'Could not delete that run', description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
+      .catch(e => toast({ title: `Could not delete that ${lower}`, description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
   }
 
   return (

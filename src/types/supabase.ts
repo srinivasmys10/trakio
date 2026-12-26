@@ -21,28 +21,28 @@ export type Database = {
                   ]
                 },"free_runs": {
                   Row: {
-                    "created_at": string,"distance_m": number | null,"duration_s": number | null,"id": number,"notes": string | null,"ref": string,"run_date": string,"updated_at": string,"user_id": string
+                    "activity_type": string,"created_at": string,"distance_m": number | null,"duration_s": number | null,"id": number,"notes": string | null,"ref": string,"run_date": string,"updated_at": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"distance_m"?: number | null,"duration_s"?: number | null,"id"?: never,"notes"?: string | null,"ref"?: string,"run_date": string,"updated_at"?: string,"user_id"?: string
+                    "activity_type"?: string,"created_at"?: string,"distance_m"?: number | null,"duration_s"?: number | null,"id"?: never,"notes"?: string | null,"ref"?: string,"run_date": string,"updated_at"?: string,"user_id"?: string
                   }
                   Update: {
-                    "created_at"?: string,"distance_m"?: number | null,"duration_s"?: number | null,"id"?: never,"notes"?: string | null,"ref"?: string,"run_date"?: string,"updated_at"?: string,"user_id"?: string
+                    "activity_type"?: string,"created_at"?: string,"distance_m"?: number | null,"duration_s"?: number | null,"id"?: never,"notes"?: string | null,"ref"?: string,"run_date"?: string,"updated_at"?: string,"user_id"?: string
                   }
                   Relationships: [
                     
                   ]
                 },"run_activities": {
                   Row: {
-                    "avg_cadence_spm": number | null,"avg_heart_rate_bpm": number | null,"calories_kcal": number | null,"client_updated_at": string,"created_at": string,"distance_m": number,"elapsed_s": number,"elevation_gain_m": number | null,"elevation_loss_m": number | null,"engine_version": number,"gps_quality": Json | null,"has_route": boolean,"id": string,"local_date": string,"max_heart_rate_bpm": number | null,"moving_s": number,"moving_time_estimated": boolean,"notes": string | null,"recording_platform": string | null,"route_bounds": Json | null,"rpe": number | null,"source": string,"source_uid": string | null,"started_at": string,"timezone": string,"title": string,"updated_at": string,"user_id": string
+                    "activity_type": string,"avg_cadence_spm": number | null,"avg_heart_rate_bpm": number | null,"calories_kcal": number | null,"client_updated_at": string,"created_at": string,"distance_m": number,"elapsed_s": number,"elevation_gain_m": number | null,"elevation_loss_m": number | null,"engine_version": number,"gps_quality": Json | null,"has_route": boolean,"id": string,"local_date": string,"max_heart_rate_bpm": number | null,"moving_s": number,"moving_time_estimated": boolean,"notes": string | null,"recording_platform": string | null,"route_bounds": Json | null,"rpe": number | null,"source": string,"source_uid": string | null,"started_at": string,"timezone": string,"title": string,"updated_at": string,"user_id": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "avg_cadence_spm"?: number | null,"avg_heart_rate_bpm"?: number | null,"calories_kcal"?: number | null,"client_updated_at"?: string,"created_at"?: string,"distance_m": number,"elapsed_s": number,"elevation_gain_m"?: number | null,"elevation_loss_m"?: number | null,"engine_version"?: number,"gps_quality"?: Json | null,"has_route"?: boolean,"id": string,"local_date": string,"max_heart_rate_bpm"?: number | null,"moving_s": number,"moving_time_estimated"?: boolean,"notes"?: string | null,"recording_platform"?: string | null,"route_bounds"?: Json | null,"rpe"?: number | null,"source": string,"source_uid"?: string | null,"started_at": string,"timezone": string,"title"?: string,"updated_at"?: string,"user_id"?: string
+                    "activity_type"?: string,"avg_cadence_spm"?: number | null,"avg_heart_rate_bpm"?: number | null,"calories_kcal"?: number | null,"client_updated_at"?: string,"created_at"?: string,"distance_m": number,"elapsed_s": number,"elevation_gain_m"?: number | null,"elevation_loss_m"?: number | null,"engine_version"?: number,"gps_quality"?: Json | null,"has_route"?: boolean,"id": string,"local_date": string,"max_heart_rate_bpm"?: number | null,"moving_s": number,"moving_time_estimated"?: boolean,"notes"?: string | null,"recording_platform"?: string | null,"route_bounds"?: Json | null,"rpe"?: number | null,"source": string,"source_uid"?: string | null,"started_at": string,"timezone": string,"title"?: string,"updated_at"?: string,"user_id"?: string
                   }
                   Update: {
-                    "avg_cadence_spm"?: number | null,"avg_heart_rate_bpm"?: number | null,"calories_kcal"?: number | null,"client_updated_at"?: string,"created_at"?: string,"distance_m"?: number,"elapsed_s"?: number,"elevation_gain_m"?: number | null,"elevation_loss_m"?: number | null,"engine_version"?: number,"gps_quality"?: Json | null,"has_route"?: boolean,"id"?: string,"local_date"?: string,"max_heart_rate_bpm"?: number | null,"moving_s"?: number,"moving_time_estimated"?: boolean,"notes"?: string | null,"recording_platform"?: string | null,"route_bounds"?: Json | null,"rpe"?: number | null,"source"?: string,"source_uid"?: string | null,"started_at"?: string,"timezone"?: string,"title"?: string,"updated_at"?: string,"user_id"?: string
+                    "activity_type"?: string,"avg_cadence_spm"?: number | null,"avg_heart_rate_bpm"?: number | null,"calories_kcal"?: number | null,"client_updated_at"?: string,"created_at"?: string,"distance_m"?: number,"elapsed_s"?: number,"elevation_gain_m"?: number | null,"elevation_loss_m"?: number | null,"engine_version"?: number,"gps_quality"?: Json | null,"has_route"?: boolean,"id"?: string,"local_date"?: string,"max_heart_rate_bpm"?: number | null,"moving_s"?: number,"moving_time_estimated"?: boolean,"notes"?: string | null,"recording_platform"?: string | null,"route_bounds"?: Json | null,"rpe"?: number | null,"source"?: string,"source_uid"?: string | null,"started_at"?: string,"timezone"?: string,"title"?: string,"updated_at"?: string,"user_id"?: string
                   }
                   Relationships: [
                     

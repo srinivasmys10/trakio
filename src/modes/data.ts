@@ -416,12 +416,13 @@ export function useRunPlan(today: string) {
   }
 
   const logFreeRun = async (input: FreeRunInput, id?: number) => {
+    const noun = input.activityType === 'walk' ? 'Walk' : 'Run'
     try {
       await saveFreeRun(input, id)
       notifyChange()
-      toast({ title: id === undefined ? 'Run logged' : 'Run updated', tone: 'success' })
+      toast({ title: id === undefined ? `${noun} logged` : `${noun} updated`, tone: 'success' })
     } catch (e) {
-      fail('Could not save that run', e)
+      fail(`Could not save that ${noun.toLowerCase()}`, e)
       throw e
     }
   }

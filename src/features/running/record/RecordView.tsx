@@ -1,5 +1,6 @@
 import { useMemo, useRef } from 'react'
 import type { RecorderSnapshot } from '../../../lib/running/recorder'
+import type { ActivityType } from '../../../lib/running/activityRecord'
 import type { SavedRecording } from '../../../lib/offline/recordingStore'
 import RouteDiagram from '../detail/RouteDiagram'
 import { formatClock, formatDistanceKm, formatPacePerKm, routeGeometry } from '../detail/runDetailModel'
@@ -27,6 +28,9 @@ export interface RecordViewProps {
   problem: Problem | null
   saved: SavedRecording | null | 'checking'
   nowWall: number
+  /** Activity type chosen before Start. */
+  activityType: ActivityType
+  onActivityType: (type: ActivityType) => void
   review: ReviewForm
   onBack: () => void
   onStart: () => void
@@ -107,9 +111,11 @@ export default function RecordView(props: RecordViewProps) {
   if (s.phase === 'finished' && s.result) {
     const sum = s.result.processed.summary
     const r = props.review
+    const finishedType = s.result.activityType
+    const finishedNoun = finishedType === 'walk' ? 'walk' : 'run'
     body = (
       <section className="rd-card" aria-labelledby="rec-review-title">
-        <h2 id="rec-review-title" className="rd-h2">Save your run</h2>
+        <h2 id="rec-review-title" className="rd-h2">Save your {finishedNoun}</h2>
         <dl className="rec-stats">
           <Stat big label="Distance" value={formatDistanceKm(sum.distanceM)} />
           <Stat big label="Moving time" value={formatClock(sum.movingMs / 1000)} />
@@ -136,12 +142,12 @@ export default function RecordView(props: RecordViewProps) {
             {r.error ? <p role="alert" className="rd-form__error">{r.error}</p> : null}
             <div className="rec-controls">
               <button type="button" className="rd-btn rd-btn--danger-ghost" onClick={props.onDiscard}>Discard</button>
-              <button type="submit" className="rd-btn rec-btn--primary" disabled={r.saving}>{r.saving ? 'Saving…' : 'Save run'}</button>
+              <button type="submit" className="rd-btn rec-btn--primary" disabled={r.saving}>{r.saving ? 'Saving…' : `Save ${finishedNoun}`}</button>
             </div>
           </form>
         ) : (
           <>
-            <p className="rd-note">{sum.exceedsLimits ? 'Runs longer than 200 km or 24 hours can’t be saved.' : 'Nothing was recorded long enough to save.'}</p>
+            <p className="rd-note">{sum.exceedsLimits ? 'Activities longer than 200 km or 24 hours can’t be saved.' : 'Nothing was recorded long enough to save.'}</p>
             <div className="rec-controls">
               <button type="button" className="rd-btn rd-btn--danger" onClick={props.onDiscard}>Discard</button>
             </div>
@@ -151,6 +157,7 @@ export default function RecordView(props: RecordViewProps) {
     )
   } else if (recording && live) {
     const split = live.currentSplit
+    const recordingNoun = s.activityType === 'walk' ? 'walk' : 'run'
     const note = recordingNote(s.backgroundRecording, s.wakeLock, props.android?.notificationsOff ?? false, s.platform === 'ios' ? 'ios' : s.platform === 'android' ? 'android' : 'web')
     body = (
       <>
@@ -199,17 +206,18 @@ export default function RecordView(props: RecordViewProps) {
           </section>
         ) : null}
         <div className="rec-controls">
-          <button type="button" className="rd-btn rd-btn--danger-ghost" onClick={props.onDiscard}>Discard run</button>
+          <button type="button" className="rd-btn rd-btn--danger-ghost" onClick={props.onDiscard}>Discard {recordingNoun}</button>
         </div>
       </>
     )
   } else if (saved === 'checking') {
     body = <p className="rd-note" role="status">Checking for an unfinished run…</p>
   } else if (saved) {
+    const savedNoun = saved.meta.activityType === 'walk' ? 'walk' : 'run'
     body = (
       <section className="rd-card" aria-labelledby="rec-recover-title">
-        <h2 id="rec-recover-title" className="rd-h2">Unfinished run</h2>
-        <p className="rd-note">A run you started {recoveredWhen(saved.meta.startedAtWall, props.nowWall)} wasn’t finished, probably because the page closed. Everything up to then is saved.</p>
+        <h2 id="rec-recover-title" className="rd-h2">Unfinished {savedNoun}</h2>
+        <p className="rd-note">A {savedNoun} you started {recoveredWhen(saved.meta.startedAtWall, props.nowWall)} wasn’t finished, probably because the page closed. Everything up to then is saved.</p>
         <div className="rec-controls">
           <button type="button" className="rd-btn rec-btn--primary" onClick={() => props.onRecover(true)}>Keep recording</button>
           <button type="button" className="rd-btn rd-btn--ghost" onClick={() => props.onRecover(false)}>Finish and save</button>
@@ -231,16 +239,30 @@ export default function RecordView(props: RecordViewProps) {
     )
   } else {
     const ready = s.signal === 'ready'
+    const chosenNoun = props.activityType === 'walk' ? 'walk' : 'run'
     body = (
       <>
         <div className="rec-status"><span className={`rec-chip rec-chip--${chip.tone}`} role="status">{chip.text}</span></div>
         <section className="rd-card">
           <h2 className="rd-h2" {...headingTap}>Before you start</h2>
+          <div role="group" aria-label="Activity type" className="rec-type">
+            {(['run', 'walk'] as const).map(type => (
+              <button
+                key={type}
+                type="button"
+                aria-pressed={props.activityType === type}
+                className={`rec-type__btn${props.activityType === type ? ' rec-type__btn--active' : ''}`}
+                onClick={() => props.onActivityType(type)}
+              >
+                {type === 'run' ? '🏃 Run' : '🚶 Walk'}
+              </button>
+            ))}
+          </div>
           {s.backgroundRecording ? (
             <ul className="rec-tips">
               <li>You can lock the screen and put your phone away: Trakio keeps recording and shows a notification.</li>
               <li>Start outdoors with a clear view of the sky, and wait for “GPS ready” for the most accurate distance.</li>
-              <li>Don’t swipe Trakio away from recent apps while you run; if your phone closes it anyway, reopen Trakio to recover the run.</li>
+              <li>Don’t swipe Trakio away from recent apps while you record; if your phone closes it anyway, reopen Trakio to recover the {chosenNoun}.</li>
             </ul>
           ) : (
             <ul className="rec-tips">
@@ -283,7 +305,11 @@ export default function RecordView(props: RecordViewProps) {
           <span aria-hidden="true">←</span>
         </button>
         <div className="rd-header__text">
-          <h1 className="rd-title">{recording ? (s.phase === 'paused' ? 'Paused' : 'Recording') : s.phase === 'finished' ? 'Run finished' : 'Record a run'}</h1>
+          <h1 className="rd-title">{recording
+            ? (s.phase === 'paused' ? 'Paused' : 'Recording')
+            : s.phase === 'finished'
+              ? `${s.result?.activityType === 'walk' ? 'Walk' : 'Run'} finished`
+              : `Record a ${props.activityType === 'walk' ? 'walk' : 'run'}`}</h1>
         </div>
       </header>
       <p className="sr-only" aria-live="polite" aria-atomic="true">{s.announcement?.text ?? ''}</p>

@@ -77,7 +77,7 @@ export default function RunStats({ history, today, plan = null, className }: Run
         <div className="rs-tile">
           <dt>Average pace</dt>
           <dd>{formatPaceShort(stats.totals.paceSPerKm)}</dd>
-          <small>all runs with distance and time</small>
+          <small>all activities with distance and time</small>
         </div>
         <div className="rs-tile">
           <dt>All time</dt>
@@ -85,7 +85,7 @@ export default function RunStats({ history, today, plan = null, className }: Run
           <small>{stats.totals.runs} runs{stats.totals.durationS > 0 ? ` · ${formatDuration(stats.totals.durationS)}` : ''}</small>
         </div>
         <div className="rs-tile">
-          <dt>Longest run</dt>
+          <dt>Longest run or walk</dt>
           <dd>{stats.longest ? formatKm(stats.longest.distanceM) : '—'}</dd>
           <small>{stats.longest ? formatDayMonth(stats.longest.date) : 'log a distance'}</small>
         </div>

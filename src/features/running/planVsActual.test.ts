@@ -9,7 +9,7 @@ const TODAY = '2026-12-24' // Thursday
 const plan = datedPlan(getRunningPlan('5k-8')!, '2026-11-30', '5k-8@2026-11-30')
 
 function run(date: string, km: number): RunEntry {
-  return { key: `f:${date}:${km}`, date, title: 'Run', distanceM: km * 1000, durationS: null, notes: null, freeRun: null }
+  return { key: `f:${date}:${km}`, date, title: 'Run', activityType: 'run', distanceM: km * 1000, durationS: null, notes: null, freeRun: null }
 }
 
 function sessionKm(weekIndex: number, onOrBefore = '9999-12-31'): number {

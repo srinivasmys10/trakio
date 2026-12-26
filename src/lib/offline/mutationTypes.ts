@@ -1,6 +1,7 @@
 import type { Weekday } from '../../types'
 import type { RunLog } from '../runLogs'
 import type { FreeRunInput } from '../running'
+import type { ActivityType } from '../running/activityRecord'
 
 // ─── Mutation payload contracts ───────────────────────────────────────────────
 // Shared by the offline-aware data layer (producers) and the replay handlers.
@@ -54,6 +55,7 @@ export interface DayClearPayload {
 export interface FreeRunAddPayload {
   localId: number
   ref: string
+  activityType?: ActivityType
   date: string
   distanceM: number | null
   durationS: number | null

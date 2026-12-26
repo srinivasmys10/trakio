@@ -270,7 +270,7 @@ describe('delete and undo', () => {
     const { activity, stream } = sample()
     await saveRunActivity({ activity, stream })
     await setCachedValue<RunActivitySummary[]>(USER, RUN_ACTIVITY_INDEX_KEY, [{
-      id: ID_1, title: activity.title, startedAt: activity.startedAt, localDate: activity.localDate,
+      id: ID_1, activityType: 'run', title: activity.title, startedAt: activity.startedAt, localDate: activity.localDate,
       distanceM: activity.distanceM, movingS: activity.movingS, source: 'phone', hasRoute: true,
     }])
 

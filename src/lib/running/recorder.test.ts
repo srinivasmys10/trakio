@@ -259,6 +259,20 @@ describe('recording', () => {
       expect(built.stream).toBeNull()
     }
   })
+
+  it('records and saves a walk with a walk default title', () => {
+    expect(rec.start({ activityType: 'walk' })).toBe(true)
+    expect(rec.getSnapshot().activityType).toBe('walk')
+    run(f, 60, 1.4)
+    const done = rec.finish()
+    if (!done) throw new Error('expected a result')
+    expect(done.activityType).toBe('walk')
+    const built = buildRecordedRun(done, {})
+    expect(built.ok).toBe(true)
+    if (built.ok) {
+      expect(built.activity).toMatchObject({ activityType: 'walk', title: 'Morning Walk' })
+    }
+  })
 })
 
 describe('persistence and recovery', () => {
@@ -306,6 +320,22 @@ describe('persistence and recovery', () => {
     expect(reopened.getSnapshot().phase).toBe('finished')
     expect(done?.processed.summary.elapsedMs).toBe(120_000)
     expect(f.locationRunning()).toBe(false)
+  })
+
+  it('keeps a walk type through persistence and recovery', async () => {
+    rec.start({ activityType: 'walk' })
+    run(f, 60, 2)
+    await rec.flushed()
+    const found = await loadSavedRecording(OWNER)
+    expect(found?.meta.activityType).toBe('walk')
+    rec.dispose()
+    const reopened = makeRecorder(f.deps)
+    if (!found) throw new Error('expected a saved recording')
+    const done = reopened.restore(found, { resume: false })
+    expect(reopened.getSnapshot().activityType).toBe('walk')
+    expect(done?.activityType).toBe('walk')
+    const built = done ? buildRecordedRun(done, {}) : null
+    expect(built?.ok && built.activity).toMatchObject({ activityType: 'walk', title: 'Morning Walk' })
   })
 
   it('forgets the recording once saved or discarded', async () => {

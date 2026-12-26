@@ -110,11 +110,12 @@ export default function RunningPage() {
 
   // ── Actions ──
   const submitFree = async (value: RunFormValue, run: FreeRun | null) => {
+    const noun = value.activityType === 'walk' ? 'Walk' : 'Run'
     try {
       await saveFreeRun(value, run?.id)
-      toast({ title: run ? 'Run updated' : 'Run logged', tone: 'success' })
+      toast({ title: run ? `${noun} updated` : `${noun} logged`, tone: 'success' })
     } catch (e) {
-      fail('Could not save that run', e)
+      fail(`Could not save that ${noun.toLowerCase()}`, e)
       throw e
     }
   }
@@ -130,21 +131,22 @@ export default function RunningPage() {
   }
 
   const deleteFree = (run: FreeRun) => {
+    const noun = run.activityType === 'walk' ? 'Walk' : 'Run'
     removeFreeRun(run)
       .then(() => toast({
-        title: 'Run deleted',
+        title: `${noun} deleted`,
         description: formatDayMonth(run.date),
         tone: 'info',
         action: {
           label: 'Undo',
           onAction: () => {
             restoreFreeRun(run)
-              .then(() => toast({ title: 'Run restored', tone: 'success' }))
-              .catch(e => fail('Could not restore that run', e))
+              .then(() => toast({ title: `${noun} restored`, tone: 'success' }))
+              .catch(e => fail(`Could not restore that ${noun.toLowerCase()}`, e))
           },
         },
       }))
-      .catch(e => fail('Could not delete that run', e))
+      .catch(e => fail(`Could not delete that ${noun.toLowerCase()}`, e))
   }
 
   const clearSession = (date: string) => {
@@ -278,10 +280,14 @@ export default function RunningPage() {
       {form?.kind === 'free' && (
         <RunForm
           title={form.run ? 'Edit run' : 'Log a run'}
+          titleWalk={form.run ? 'Edit walk' : 'Log a walk'}
           subtitle="Any run, with or without a plan."
+          subtitleWalk="Any walk, with or without a plan."
           today={todayISO}
           initial={form.run}
+          initialActivityType={form.run?.activityType ?? 'run'}
           submitLabel={form.run ? 'Save changes' : 'Log run'}
+          submitLabelWalk={form.run ? 'Save changes' : 'Log walk'}
           requireMeasure
           onSubmit={value => submitFree(value, form.run)}
           onClose={() => setForm(null)}
@@ -331,7 +337,7 @@ function PlanHeader({ plan, template, done, onLog }: {
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
             <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run</Link>
-            <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run</button>
+            <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run or walk</button>
             <ImportRunButton style={pill(false)} />
             {hasHealthConnect() ? <Link to="/health" style={{ ...pill(false), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>❤️ Google Health</Link> : null}
           </div>
@@ -375,7 +381,7 @@ function NoPlanHeader({ history, onLog, onBrowse }: { history: RunEntry[]; onLog
       </p>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run</Link>
-        <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run</button>
+        <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run or walk</button>
         <ImportRunButton style={pill(false)} />
         {hasHealthConnect() ? <Link to="/health" style={{ ...pill(false), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>❤️ Google Health</Link> : null}
         <button type="button" onClick={onBrowse} style={pill(false)}>📋 Browse plans</button>
@@ -482,8 +488,8 @@ function RunList({ history, onEdit, onDelete, onLog }: {
   if (history.length === 0) {
     return (
       <div style={{ ...card, textAlign: 'center' }}>
-        <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '0 0 12px' }}>No runs yet.</p>
-        <button type="button" onClick={onLog} style={pill(true)}>➕ Log your first run</button>
+        <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: '0 0 12px' }}>No runs or walks yet.</p>
+        <button type="button" onClick={onLog} style={pill(true)}>➕ Log your first run or walk</button>
       </div>
     )
   }
@@ -497,14 +503,16 @@ function RunList({ history, onEdit, onDelete, onLog }: {
         {history.map(entry => {
           const summary = logSummary(entry)
           const detail = runDetailPath(entry)
+          const isWalk = entry.activityType === 'walk'
           return (
             <li key={entry.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderTop: '1px solid var(--border)' }}>
               <span style={{ width: 56, flexShrink: 0, fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{formatDayMonth(entry.date)}</span>
               <span style={{ flex: 1, minWidth: 0 }}>
                 <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
                   {detail ? <Link to={detail} style={{ color: 'inherit', textDecoration: 'none' }}>{entry.title}</Link> : entry.title}{' '}
+                  {isWalk && <span style={{ ...chip, fontSize: 9, padding: '2px 8px', textTransform: 'uppercase' }}>Walk</span>}
                   {detail && <span style={{ ...chip, fontSize: 9, padding: '2px 8px', textTransform: 'uppercase' }}>GPS</span>}
-                  {entry.activityId && prs.get(entry.activityId) ? (
+                  {entry.activityType === 'run' && entry.activityId && prs.get(entry.activityId) ? (
                     <span title={`Personal record: ${prs.get(entry.activityId)?.join(', ')}`} style={{ ...chip, fontSize: 9, padding: '2px 8px', color: 'var(--on-accent)', background: 'var(--green)' }}>
                       PR · {prs.get(entry.activityId)?.join(', ')}
                     </span>
@@ -519,8 +527,8 @@ function RunList({ history, onEdit, onDelete, onLog }: {
                 <span style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
                   {detail
                     ? <Link to={detail} aria-label={`View run on ${formatDayMonth(entry.date)}`} style={{ width: 40, height: 40, borderRadius: '50%', background: 'var(--bg-input)', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none', fontSize: 18 }}>›</Link>
-                    : <button type="button" aria-label={`Edit run on ${formatDayMonth(entry.date)}`} onClick={() => { if (entry.freeRun) onEdit(entry.freeRun) }} style={{ width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'var(--bg-input)', cursor: 'pointer' }}>✏️</button>}
-                  <button type="button" aria-label={`Delete run on ${formatDayMonth(entry.date)}`} onClick={() => { if (entry.freeRun) onDelete(entry.freeRun) }} style={{ width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'var(--bg-input)', cursor: 'pointer' }}>🗑️</button>
+                    : <button type="button" aria-label={`Edit ${entry.activityType === 'walk' ? 'walk' : 'run'} on ${formatDayMonth(entry.date)}`} onClick={() => { if (entry.freeRun) onEdit(entry.freeRun) }} style={{ width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'var(--bg-input)', cursor: 'pointer' }}>✏️</button>}
+                  <button type="button" aria-label={`Delete ${isWalk ? 'walk' : 'run'} on ${formatDayMonth(entry.date)}`} onClick={() => { if (entry.freeRun) onDelete(entry.freeRun) }} style={{ width: 40, height: 40, borderRadius: '50%', border: 'none', background: 'var(--bg-input)', cursor: 'pointer' }}>🗑️</button>
                 </span>
               )}
             </li>

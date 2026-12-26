@@ -15,6 +15,7 @@ import {
   type FreeRunUpdatePayload,
 } from './offline/mutationTypes'
 import type { FreeRunRow, RunningEnrollmentRow } from '../types/rows'
+import type { ActivityType } from './running/activityRecord'
 
 // ─── Running: plan enrolments and free runs ──────────────────────────────────
 
@@ -29,6 +30,7 @@ export interface FreeRun {
   id: number
   /** Stable across delete + Undo, so rewards are never paid twice. */
   ref: string
+  activityType: ActivityType
   date: string
   distanceM: number | null
   durationS: number | null
@@ -36,6 +38,7 @@ export interface FreeRun {
 }
 
 export interface FreeRunInput {
+  activityType?: ActivityType
   date: string
   distanceM: number | null
   durationS: number | null
@@ -44,16 +47,23 @@ export interface FreeRunInput {
   ref?: string
 }
 
+function freeRunType(value: unknown): ActivityType {
+  return value === 'walk' ? 'walk' : 'run'
+}
+
 function rowToEnrollment(row: Pick<RunningEnrollmentRow, 'id' | 'plan_id' | 'start_date' | 'progress_key'>): Enrollment {
   return { id: row.id, planId: row.plan_id, startDate: row.start_date, progressKey: row.progress_key }
 }
 
-function rowToFreeRun(row: Pick<FreeRunRow, 'id' | 'ref' | 'run_date' | 'distance_m' | 'duration_s' | 'notes'>): FreeRun {
-  return { id: row.id, ref: row.ref, date: row.run_date, distanceM: row.distance_m, durationS: row.duration_s, notes: row.notes }
+function rowToFreeRun(row: Pick<FreeRunRow, 'id' | 'ref' | 'run_date' | 'distance_m' | 'duration_s' | 'notes'> & { activity_type?: string }): FreeRun {
+  return {
+    id: row.id, ref: row.ref, activityType: freeRunType(row.activity_type), date: row.run_date,
+    distanceM: row.distance_m, durationS: row.duration_s, notes: row.notes,
+  }
 }
 
 const ENROLLMENT_COLUMNS = 'id, plan_id, start_date, progress_key'
-const FREE_RUN_COLUMNS = 'id, ref, run_date, distance_m, duration_s, notes'
+const FREE_RUN_COLUMNS = 'id, ref, activity_type, run_date, distance_m, duration_s, notes'
 
 const ENROLLMENT_KEY = 'running:enrollment'
 const FREE_RUNS_KEY = 'running:freeRuns'
@@ -229,7 +239,7 @@ export async function loadFreeRuns(limit = 500): Promise<FreeRun[]> {
     )
     return (data ?? []).map(rowToFreeRun)
   })
-  return (rows ?? []).map(run => run)
+  return (rows ?? []).map(run => ({ ...run, activityType: run.activityType === 'walk' ? 'walk' : 'run' }))
 }
 
 function checkRun(input: FreeRunInput): void {
@@ -237,21 +247,25 @@ function checkRun(input: FreeRunInput): void {
   if (input.distanceM === null && input.durationS === null) {
     throw appError('validation', 'Add a distance or a duration.')
   }
+  if (input.activityType !== undefined && input.activityType !== 'run' && input.activityType !== 'walk') {
+    throw appError('validation', 'Choose run or walk.')
+  }
 }
 
 export async function addFreeRun(input: FreeRunInput): Promise<FreeRun> {
   checkRun(input)
   const userId = await getAuthUserId()
   const ref = input.ref ?? newRunRef()
+  const activityType = input.activityType ?? 'run'
 
   const queue = async (): Promise<FreeRun> => {
     const localId = await nextLocalId(userId)
     const run: FreeRun = {
-      id: localId, ref, date: input.date, distanceM: input.distanceM,
+      id: localId, ref, activityType, date: input.date, distanceM: input.distanceM,
       durationS: input.durationS, notes: input.notes,
     }
     const payload: FreeRunAddPayload = {
-      localId, ref, date: input.date, distanceM: input.distanceM,
+      localId, ref, activityType, date: input.date, distanceM: input.distanceM,
       durationS: input.durationS, notes: input.notes,
     }
     await enqueueMutation(userId, MUTATION_TYPES.freeRunAdd, payload)
@@ -269,6 +283,7 @@ export async function addFreeRun(input: FreeRunInput): Promise<FreeRun> {
           .insert({
             user_id: userId,
             ref,
+            activity_type: activityType,
             run_date: input.date,
             distance_m: input.distanceM,
             duration_s: input.durationS,
@@ -295,13 +310,17 @@ export async function updateFreeRun(id: number, input: FreeRunInput): Promise<Fr
   const userId = await getAuthUserId()
 
   const queue = async (): Promise<FreeRun> => {
-    const payload: FreeRunUpdatePayload = { id, input }
-    await enqueueMutation(userId, MUTATION_TYPES.freeRunUpdate, payload)
     const current = await getCachedValue<FreeRun[]>(userId, FREE_RUNS_KEY)
     const existing = current?.find(item => item.id === id)
+    // Saved activities keep their type; edits never flip run <-> walk.
+    const activityType = existing?.activityType ?? input.activityType ?? 'run'
+    const queuedInput: FreeRunInput = { ...input, activityType }
+    const payload: FreeRunUpdatePayload = { id, input: queuedInput }
+    await enqueueMutation(userId, MUTATION_TYPES.freeRunUpdate, payload)
     const run: FreeRun = {
       id,
       ref: existing?.ref ?? input.ref ?? newRunRef(),
+      activityType,
       date: input.date,
       distanceM: input.distanceM,
       durationS: input.durationS,

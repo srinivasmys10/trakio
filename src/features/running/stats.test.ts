@@ -7,9 +7,9 @@ import {
 
 const TODAY = '2026-12-24' // Thursday; week starts Mon 21 Dec
 
-function run(date: string, km: number | null, minutes: number | null = null, title = 'Run'): RunEntry {
+function run(date: string, km: number | null, minutes: number | null = null, title = 'Run', activityType: RunEntry['activityType'] = 'run'): RunEntry {
   return {
-    key: `f:${date}:${km}:${minutes}`, date, title,
+    key: `f:${date}:${km}:${minutes}`, date, title, activityType,
     distanceM: km === null ? null : Math.round(km * 1000),
     durationS: minutes === null ? null : Math.round(minutes * 60),
     notes: null, freeRun: null,
@@ -78,6 +78,21 @@ describe('runningStats', () => {
     expect(empty.fastest).toBeNull()
     expect(empty.biggestWeek).toBeNull()
     expect(empty.weeks.every(week => week.runs === 0)).toBe(true)
+  })
+
+  it('counts walks in totals, streaks and longest, but not fastest pace', () => {
+    const history = [
+      run('2026-12-23', 5, 30, 'Run'),
+      run('2026-12-24', 12, 60, 'Walk', 'walk'), // longer and faster than the run
+      run('2026-12-17', 4, 24, 'Walk', 'walk'),
+    ]
+    const s = runningStats(history, TODAY)
+    expect(s.thisWeek).toMatchObject({ runs: 2, distanceM: 17000 })
+    expect(s.totals).toMatchObject({ runs: 3, distanceM: 21000 })
+    expect(s.longest).toMatchObject({ date: '2026-12-24', distanceM: 12000, title: 'Walk' })
+    expect(s.fastest).toMatchObject({ date: '2026-12-23', paceSPerKm: 360, title: 'Run' })
+    expect(s.weekStreak).toBe(2)
+    expect(runningStats([run('2026-12-24', 3, 40, 'Walk', 'walk')], TODAY).fastest).toBeNull()
   })
 })
 

@@ -321,6 +321,7 @@ export function mergeNativeRecording(
     : {
       id: native.sessionId,
       ownerId: defaults.ownerId,
+      activityType: 'run',
       startedAtWall: native.startedAtWall,
       timezone: defaults.timezone,
       autoPause: true,

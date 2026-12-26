@@ -304,6 +304,7 @@ export async function replayMutation(userId: string, mutation: OfflineMutation):
               {
                 user_id: userId,
                 ref: data.ref,
+                activity_type: data.activityType ?? 'run',
                 run_date: data.date,
                 distance_m: data.distanceM,
                 duration_s: data.durationS,

@@ -7,8 +7,8 @@ import type { FreeRun } from '../../lib/running'
 
 const plan = datedPlan(getRunningPlan('5k-8')!, '2026-12-21', '5k-8@2026-12-21')
 
-function freeRun(ref: string, date: string, distanceM: number | null, durationS: number | null = null): FreeRun {
-  return { id: Number(ref.replace(/\D/g, '')) || 1, ref, date, distanceM, durationS, notes: null }
+function freeRun(ref: string, date: string, distanceM: number | null, durationS: number | null = null, activityType: FreeRun['activityType'] = 'run'): FreeRun {
+  return { id: Number(ref.replace(/\D/g, '')) || 1, ref, activityType, date, distanceM, durationS, notes: null }
 }
 
 describe('runHistory', () => {
@@ -45,7 +45,7 @@ describe('logSummary', () => {
 
 describe('rich runs in history', () => {
   it('links recorded runs to their detail page and uses their title', () => {
-    const rich = new Map([['r2', { title: 'Morning Run' }]])
+    const rich = new Map([['r2', { activityType: 'run' as const, title: 'Morning Run' }]])
     const history = runHistory([freeRun('r1', '2026-12-20', 5000), freeRun('r2', '2026-12-26', 3000, 1200)], null, new Set(), new Map(), rich)
     expect(history[0]).toMatchObject({ title: 'Morning Run', activityId: 'r2' })
     expect(history[1].title).toBe('Run')
@@ -57,7 +57,12 @@ describe('rich runs in history', () => {
   it('stays unchanged for callers that do not pass rich runs', () => {
     const history = runHistory([freeRun('r1', '2026-12-20', 5000)], null, new Set(), new Map())
     expect(history[0]).toEqual({
-      key: 'f:r1', date: '2026-12-20', title: 'Run', distanceM: 5000, durationS: null, notes: null, freeRun: freeRun('r1', '2026-12-20', 5000),
+      key: 'f:r1', date: '2026-12-20', title: 'Run', activityType: 'run', distanceM: 5000, durationS: null, notes: null, freeRun: freeRun('r1', '2026-12-20', 5000),
     })
+  })
+
+  it('marks manual walks with a Walk title', () => {
+    const history = runHistory([freeRun('w1', '2026-12-24', 3200, 2100, 'walk')], null, new Set(), new Map())
+    expect(history[0]).toMatchObject({ title: 'Walk', activityType: 'walk' })
   })
 })

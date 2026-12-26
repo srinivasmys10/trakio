@@ -41,6 +41,7 @@ describe('migrations', () => {
       '20261226000001_remove_exercise_audio.sql',
       '20261227000000_run_activities.sql',
       '20261228000000_run_activity_import_dedupe.sql',
+      '20261229000000_activity_type.sql',
     ])
   })
 
@@ -583,8 +584,11 @@ describe('generic running migration', () => {
     )
     const ref = created.rows[0].ref
     expect(ref).toMatch(/^[0-9a-f-]{36}$/)
+    expect((await db.query<{ activity_type: string }>('select activity_type from public.free_runs')).rows)
+      .toEqual([{ activity_type: 'run' }])
     await expectRejected(db.query(`insert into public.free_runs (run_date) values ('2026-12-24')`))
     await expectRejected(db.query(`insert into public.free_runs (run_date, distance_m) values ('2026-12-24', 999999)`))
+    await expectRejected(db.query(`insert into public.free_runs (run_date, distance_m, activity_type) values ('2026-12-24', 5000, 'swim')`))
     await db.query(`delete from public.free_runs where ref = $1`, [ref])
     await db.query(`insert into public.free_runs (ref, run_date, distance_m) values ($1, '2026-12-24', 5000)`, [ref])
     await expectRejected(db.query(`insert into public.free_runs (ref, run_date, distance_m) values ($1, '2026-12-25', 1000)`, [ref]))

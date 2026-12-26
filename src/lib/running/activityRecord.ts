@@ -16,10 +16,18 @@ export const MAX_ACTIVITY_DISTANCE_M = 200_000
 export const MAX_ACTIVITY_DURATION_S = 86_400
 
 export type RecordingPlatform = 'android' | 'ios' | 'web'
+export type ActivityType = 'run' | 'walk'
+
+export const ACTIVITY_TYPES: readonly ActivityType[] = ['run', 'walk']
+
+export function activityTypeLabel(activityType: ActivityType | undefined): string {
+  return activityType === 'walk' ? 'Walk' : 'Run'
+}
 
 export interface RunActivity {
   /** Client-generated UUID; also the linked free_runs.ref. */
   id: string
+  activityType: ActivityType
   title: string
   notes: string | null
   /** Rate of perceived exertion, 1–10. */
@@ -61,6 +69,7 @@ export interface RunActivityDetails {
 
 export interface BuildRunActivityInput {
   id: string
+  activityType?: ActivityType
   /** Wall-clock start, epoch ms. */
   startedAtMs: number
   timezone: string
@@ -124,23 +133,29 @@ export function localDateIn(epochMs: number, timezone: string): string {
 
 /** "Morning Run", "Lunch Run", … from the local start hour. */
 export function defaultRunTitle(epochMs: number, timezone: string): string {
+  return defaultActivityTitle(epochMs, timezone, 'run')
+}
+
+/** "Morning Walk", "Lunch Walk", … or the run equivalent from the local start hour. */
+export function defaultActivityTitle(epochMs: number, timezone: string, activityType: ActivityType = 'run'): string {
+  const noun = activityTypeLabel(activityType)
   const hour = zonedParts(epochMs, timezone).hour
-  if (hour >= 5 && hour < 11) return 'Morning Run'
-  if (hour >= 11 && hour < 14) return 'Lunch Run'
-  if (hour >= 14 && hour < 17) return 'Afternoon Run'
-  if (hour >= 17 && hour < 21) return 'Evening Run'
-  return 'Night Run'
+  if (hour >= 5 && hour < 11) return `Morning ${noun}`
+  if (hour >= 11 && hour < 14) return `Lunch ${noun}`
+  if (hour >= 14 && hour < 17) return `Afternoon ${noun}`
+  if (hour >= 17 && hour < 21) return `Evening ${noun}`
+  return `Night ${noun}`
 }
 
 // ─── Details (title, notes, RPE) ──────────────────────────────────────────────
 
-/** Trims and normalises user-editable fields; empty title becomes 'Run', empty notes null. */
-export function normaliseDetails(details: Partial<RunActivityDetails>): RunActivityDetails {
+/** Trims and normalises user-editable fields; empty title becomes the fallback ('Run'), empty notes null. */
+export function normaliseDetails(details: Partial<RunActivityDetails>, fallbackTitle = 'Run'): RunActivityDetails {
   const title = (details.title ?? '').trim().replace(/\s+/g, ' ')
   const notes = (details.notes ?? '').trim()
   const rpe = details.rpe
   return {
-    title: title || 'Run',
+    title: title || fallbackTitle,
     notes: notes || null,
     rpe: typeof rpe === 'number' && Number.isFinite(rpe) ? Math.round(rpe) : null,
   }
@@ -195,16 +210,18 @@ export function buildRunActivity(input: BuildRunActivityInput): RunActivity {
   const { processed } = input
   const summary = processed.summary
   const timezone = resolveTimezone(input.timezone)
+  const activityType = input.activityType ?? 'run'
   const elapsedS = Math.round(summary.elapsedMs / 1000)
   const movingS = input.movingTimeEstimated ? elapsedS : Math.min(elapsedS, Math.round(summary.movingMs / 1000))
   const details = normaliseDetails({
-    title: input.title ?? defaultRunTitle(input.startedAtMs, timezone),
+    title: input.title ?? defaultActivityTitle(input.startedAtMs, timezone, activityType),
     notes: input.notes ?? null,
     rpe: input.rpe ?? null,
-  })
+  }, activityTypeLabel(activityType))
   const bounds = summary.routeBounds
   return {
     id: input.id,
+    activityType,
     ...details,
     startedAt: new Date(input.startedAtMs).toISOString(),
     timezone,
@@ -241,6 +258,7 @@ export function validateRunActivity(activity: RunActivity): string | null {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(activity.id)) {
     return 'This run has an invalid id.'
   }
+  if (!ACTIVITY_TYPES.includes(activity.activityType)) return 'This activity has an invalid type.'
   if (!(activity.elapsedS >= 1)) return 'This run has no recorded time, so there is nothing to save.'
   if (activity.elapsedS > MAX_ACTIVITY_DURATION_S || activity.distanceM > MAX_ACTIVITY_DISTANCE_M) {
     return 'Runs longer than 200 km or 24 hours cannot be saved.'
@@ -256,12 +274,13 @@ export function validateRunActivity(activity: RunActivity): string | null {
 }
 
 /** The free_runs summary mirrored for history, stats, streaks and XP. */
-export function freeRunSummary(activity: RunActivity): { date: string; distanceM: number; durationS: number; notes: string | null } {
+export function freeRunSummary(activity: RunActivity): { date: string; distanceM: number; durationS: number; notes: string | null; activityType: ActivityType } {
   return {
     date: activity.localDate,
     distanceM: activity.distanceM,
     durationS: activity.movingS > 0 ? activity.movingS : activity.elapsedS,
     notes: activity.notes,
+    activityType: activity.activityType,
   }
 }
 
@@ -269,6 +288,7 @@ export function freeRunSummary(activity: RunActivity): { date: string; distanceM
 
 export interface RunActivityRowData {
   id: string
+  activity_type: ActivityType
   title: string
   notes: string | null
   rpe: number | null
@@ -318,7 +338,7 @@ export interface RunActivityStreamRowData {
 }
 
 export const RUN_ACTIVITY_COLUMNS = [
-  'id', 'title', 'notes', 'rpe', 'started_at', 'timezone', 'local_date', 'elapsed_s', 'moving_s',
+  'id', 'activity_type', 'title', 'notes', 'rpe', 'started_at', 'timezone', 'local_date', 'elapsed_s', 'moving_s',
   'moving_time_estimated', 'distance_m', 'elevation_gain_m', 'elevation_loss_m', 'avg_heart_rate_bpm',
   'max_heart_rate_bpm', 'avg_cadence_spm', 'calories_kcal', 'source', 'source_uid', 'recording_platform',
   'has_route', 'route_bounds', 'gps_quality', 'engine_version', 'client_updated_at',
@@ -332,6 +352,7 @@ export const RUN_ACTIVITY_SPLIT_COLUMNS = [
 export function toActivityRow(a: RunActivity): RunActivityRowData {
   return {
     id: a.id,
+    activity_type: a.activityType,
     title: a.title,
     notes: a.notes,
     rpe: a.rpe,
@@ -461,9 +482,11 @@ export function fromActivityRow(row: Record<string, unknown>, splitRows: readonl
   const distanceM = num(row.distance_m)
   if (!id || !startedAt || !localDate || !source || elapsedS === null || movingS === null || distanceM === null) return null
   const rpe = num(row.rpe)
+  const activityType: ActivityType = row.activity_type === 'walk' ? 'walk' : 'run'
   return {
     id,
-    title: str(row.title) || 'Run',
+    activityType,
+    title: str(row.title) || activityTypeLabel(activityType),
     notes: str(row.notes),
     rpe,
     startedAt: new Date(startedAt).toISOString(),

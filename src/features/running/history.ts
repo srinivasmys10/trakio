@@ -1,12 +1,14 @@
 import type { MarathonPlanDefinition } from '../../data/marathonPlan'
 import { formatPace, paceSecondsPerKm, type RunLog } from '../../lib/runLogs'
 import type { FreeRun } from '../../lib/running'
+import { activityTypeLabel, type ActivityType } from '../../lib/running/activityRecord'
 
 /** A run in the history list: a free run, or a ticked plan session (with its log if any). */
 export interface RunEntry {
   key: string
   date: string
   title: string
+  activityType: ActivityType
   distanceM: number | null
   durationS: number | null
   notes: string | null
@@ -18,6 +20,7 @@ export interface RunEntry {
 
 /** What history needs to know about a rich run (see lib/runActivities). */
 export interface RichRunInfo {
+  activityType: ActivityType
   title: string
 }
 
@@ -35,9 +38,10 @@ export function runHistory(
 ): RunEntry[] {
   const entries: RunEntry[] = freeRuns.map((run) => {
     const rich = richRuns?.get(run.ref)
+    const activityType = rich?.activityType ?? run.activityType ?? 'run'
     const entry: RunEntry = {
-      key: `f:${run.ref}`, date: run.date, title: rich?.title ?? 'Run',
-      distanceM: run.distanceM, durationS: run.durationS, notes: run.notes, freeRun: run,
+      key: `f:${run.ref}`, date: run.date, title: rich?.title ?? activityTypeLabel(activityType),
+      activityType, distanceM: run.distanceM, durationS: run.durationS, notes: run.notes, freeRun: run,
     }
     if (rich) entry.activityId = run.ref
     return entry
@@ -47,7 +51,7 @@ export function runHistory(
       if (day.session.type === 'rest' || !done.has(day.date)) continue
       const log = logs.get(day.date)
       entries.push({
-        key: `p:${day.date}`, date: day.date, title: day.session.title,
+        key: `p:${day.date}`, date: day.date, title: day.session.title, activityType: 'run',
         distanceM: log?.distanceM ?? null, durationS: log?.durationS ?? null, notes: log?.notes ?? null, freeRun: null,
       })
     }

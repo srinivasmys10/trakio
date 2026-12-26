@@ -152,7 +152,7 @@ export function runningStats(history: readonly RunEntry[], today: string, weeksB
     if (distanceM > 0 && (!longest || distanceM > longest.distanceM)) {
       longest = { date: entry.date, title: entry.title, distanceM, durationS: entry.durationS }
     }
-    const runPace = distanceM >= MIN_PACE_DISTANCE_M && entry.durationS ? pace(distanceM, entry.durationS) : null
+    const runPace = entry.activityType === 'run' && distanceM >= MIN_PACE_DISTANCE_M && entry.durationS ? pace(distanceM, entry.durationS) : null
     if (runPace !== null && (!fastest || runPace < fastest.paceSPerKm)) {
       fastest = { date: entry.date, title: entry.title, distanceM, durationS: entry.durationS, paceSPerKm: runPace }
     }

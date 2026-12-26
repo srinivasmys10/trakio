@@ -4,7 +4,7 @@ import { useAuth } from '../../../hooks/useAuth'
 import { useToast } from '../../../components/toastContext'
 import { toErrorMessage } from '../../../lib/errors'
 import { saveRunActivity } from '../../../lib/runActivities'
-import { defaultRunTitle, deviceTimezone } from '../../../lib/running/activityRecord'
+import { defaultActivityTitle, deviceTimezone, type ActivityType } from '../../../lib/running/activityRecord'
 import { buildRecordedRun, canSaveRecording } from '../../../lib/running/recordedRun'
 import { loadSavedRecording, type SavedRecording } from '../../../lib/offline/recordingStore'
 import { notifyHealthSync } from '../../../lib/native/healthConnect'
@@ -39,6 +39,7 @@ export default function RecordPage() {
 
   const [saved, setSaved] = useState<SavedRecording | null | 'checking'>(() => (recorder.getSnapshot().phase === 'idle' ? 'checking' : null))
   const [dialog, setDialog] = useState<'finish' | 'discard' | 'discardSaved' | null>(null)
+  const [activityType, setActivityType] = useState<ActivityType>('run')
   const [title, setTitle] = useState('')
   const [notes, setNotes] = useState('')
   const [rpe, setRpe] = useState('')
@@ -189,7 +190,7 @@ export default function RecordPage() {
       const next = await TrakioRunRecorder.requestNotifications().catch(() => nativeStatus)
       setNativeStatus(next)
     }
-    if (!recorder.start()) {
+    if (!recorder.start({ activityType })) {
       toast({
         title: 'Can’t start recording',
         description: native
@@ -214,18 +215,20 @@ export default function RecordPage() {
       await recorder.complete()
       notifyHealthSync({ kind: 'saved', activityId: activity.id })
       void loadRunning(owner, true)
-      toast({ title: 'Run saved', description: activity.title, tone: 'success' })
+      toast({ title: `${activity.activityType === 'walk' ? 'Walk' : 'Run'} saved`, description: activity.title, tone: 'success' })
       navigate(`/runs/${encodeURIComponent(activity.id)}`, { replace: true })
     } catch (e) {
-      setError(toErrorMessage(e, 'Could not save the run. It is still kept on this device.'))
+      const noun = built.activity.activityType === 'walk' ? 'walk' : 'run'
+      setError(toErrorMessage(e, `Could not save the ${noun}. It is still kept on this device.`))
       setSaving(false)
     }
   }
 
   const discard = () => {
+    const noun = snapshot.activityType === 'walk' ? 'walk' : 'run'
     setDialog(null)
     void recorder.discard().then(() => {
-      toast({ title: 'Run discarded', tone: 'info' })
+      toast({ title: `${noun === 'walk' ? 'Walk' : 'Run'} discarded`, tone: 'info' })
       goBack()
     })
   }
@@ -256,9 +259,11 @@ export default function RecordPage() {
         problem={problem}
         saved={saved}
         nowWall={nowWall}
+        activityType={activityType}
+        onActivityType={setActivityType}
         review={{
           title, notes, rpe, saving, error,
-          defaultTitle: result ? defaultRunTitle(result.startedAtWall, result.timezone) : 'Run',
+          defaultTitle: result ? defaultActivityTitle(result.startedAtWall, result.timezone, result.activityType) : (activityType === 'walk' ? 'Walk' : 'Run'),
           canSave: result ? canSaveRecording(result) : false,
           onTitle: setTitle, onNotes: setNotes, onRpe: setRpe, onSave: () => { void save() },
         }}
@@ -284,7 +289,7 @@ export default function RecordPage() {
       />
       {dialog === 'finish' ? (
         <DetailDialog
-          title="Finish this run?"
+          title={`Finish this ${snapshot.activityType === 'walk' ? 'walk' : 'run'}?`}
           description="You’ll see a summary and can add a title and notes before saving."
           onClose={() => setDialog(null)}
           footer={(
@@ -297,7 +302,11 @@ export default function RecordPage() {
       ) : null}
       {dialog === 'discard' || dialog === 'discardSaved' ? (
         <DetailDialog
-          title="Discard this run?"
+          title={`Discard this ${
+            dialog === 'discardSaved' && saved !== null && saved !== 'checking'
+              ? (saved.meta.activityType === 'walk' ? 'walk' : 'run')
+              : snapshot.activityType === 'walk' ? 'walk' : 'run'
+          }?`}
           description="The recording will be deleted from this device and can’t be recovered."
           onClose={() => setDialog(null)}
           footer={(
