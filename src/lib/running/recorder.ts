@@ -128,6 +128,8 @@ export interface RecorderSnapshot {
   points: readonly TrackPoint[]
   /** Hidden-page interruptions in this recording. */
   interruptions: number
+  /** Latest location fix, kept during warm-up too so the recorder map can centre on the user. */
+  lastFix: { lat: number; lon: number } | null
   /** Latest strap heart rate (within 10 s), or null. */
   heartRateBpm: number | null
   /** True when this session was restored after a reload or crash. */
@@ -205,6 +207,8 @@ export function createRecorder(deps: RecorderDeps): Recorder {
   let warmStart = 0
   let lastFixMono: number | null = null
   let everReady = false
+  /** Latest reported position (warm-up or recording) for the live map. */
+  let lastFix: { lat: number; lon: number } | null = null
 
   // Session data
   let allFixes: RawFix[] = []
@@ -264,6 +268,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
       live,
       points: processor ? [...processor.points()] : [],
       interruptions: hiddenCount,
+      lastFix: lastFix ? { ...lastFix } : null,
       heartRateBpm: lastHeartRateMono !== null && deps.now() - lastHeartRateMono <= 10_000 && heartRate.length ? heartRate[heartRate.length - 1].value : null,
       recovered,
       announcement,
@@ -361,6 +366,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
     if (locationError !== 'denied') locationError = null
     const recordingNow = (phase === 'recording' || phase === 'paused') && processor !== null
     for (const fix of fixes) {
+      if (Number.isFinite(fix.lat) && Number.isFinite(fix.lon)) lastFix = { lat: fix.lat, lon: fix.lon }
       const sourceT = typeof fix.tMs === 'number' && Number.isFinite(fix.tMs) ? fix.tMs : null
       if (typeof fix.accM === 'number' && Number.isFinite(fix.accM)) {
         recentAccuracy.push(fix.accM)
@@ -492,6 +498,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
     accuracySamples.length = 0
     everReady = false
     lastFixMono = null
+    lastFix = null
     locationError = null
     warmStart = 0
   }
@@ -563,6 +570,7 @@ export function createRecorder(deps: RecorderDeps): Recorder {
       accuracySamples.length = 0
       everReady = false
       lastFixMono = null
+      lastFix = null
       startLocation()
       stopTimer = deps.every(1000, emit)
       emit()
@@ -663,13 +671,17 @@ export function createRecorder(deps: RecorderDeps): Recorder {
       autoPause = m.autoPause
       recovered = true
       allFixes = [...saved.fixes]
+      const restoredFix = allFixes.length ? allFixes[allFixes.length - 1] : null
+      lastFix = restoredFix && Number.isFinite(restoredFix.lat) && Number.isFinite(restoredFix.lon)
+        ? { lat: restoredFix.lat, lon: restoredFix.lon }
+        : null
       manualPauses = m.manualPauses.map(p => ({ ...p }))
       interruptions = m.interruptions.map(i => ({ ...i }))
       hiddenCount = interruptions.filter(i => i.reason === 'hidden_tab').length
       chunkIndex = Math.max(m.chunkCount, saved.nextChunk ?? 0)
       nextChunkIndex = chunkIndex
-      const lastFix = allFixes.length ? allFixes[allFixes.length - 1].tMs : 0
-      lastPersistedT = Math.max(m.lastTMs, lastFix)
+      const lastFixT = allFixes.length ? allFixes[allFixes.length - 1].tMs : 0
+      lastPersistedT = Math.max(m.lastTMs, lastFixT)
       const savedHr = [...(saved.heartRate ?? [])]
         .filter(h => Number.isFinite(h.tMs) && Number.isFinite(h.value))
         .sort((a, b) => a.tMs - b.tMs)

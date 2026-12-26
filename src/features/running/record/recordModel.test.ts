@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { positionToFix, recordingBlocker, newRecordingId } from './browserDeps'
-import { gpsChip, recordingProblem, recoveredWhen, wakeLockNote } from './recordModel'
+import { setUnitsForTest } from '../../../lib/units'
+import type { LiveTrackState } from '../../../lib/running/trackTypes'
+import {
+  distanceUnitLabel, distanceValue, formatLiveClock, formatShortClock, gpsChip,
+  paceUnitLabel, paceValue, recordingProblem, recoveredWhen, splitBarModel,
+  splitBarsSummary, wakeLockNote,
+} from './recordModel'
 
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => { vi.unstubAllGlobals(); setUnitsForTest('metric') })
 
 function position(coords: Partial<GeolocationCoordinates>): GeolocationPosition {
   return {
@@ -60,5 +66,61 @@ describe('recorder text', () => {
 
   it('makes v4 UUIDs', () => {
     expect(newRecordingId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  })
+})
+
+describe('live recorder display helpers', () => {
+  it('formats the start card and fixed-width live timer', () => {
+    expect(formatShortClock(0)).toBe('00:00')
+    expect(formatShortClock(4_000)).toBe('00:04')
+    expect(formatShortClock(3_661_000)).toBe('1:01:01')
+    expect(formatShortClock(Number.NaN)).toBe('00:00')
+    expect(formatLiveClock(0)).toBe('00:00:00')
+    expect(formatLiveClock(4_000)).toBe('00:00:04')
+    expect(formatLiveClock(3_661_000)).toBe('01:01:01')
+    expect(formatLiveClock(-5_000)).toBe('00:00:00')
+  })
+
+  it('formats pace and distance without units, in the current unit system', () => {
+    expect(paceValue(null)).toBe('--:--')
+    expect(paceValue(0)).toBe('--:--')
+    expect(paceValue(303)).toBe('5:03')
+    expect(distanceValue(1234)).toBe('1.23')
+    expect(distanceValue(Number.NaN)).toBe('0.00')
+    expect(paceUnitLabel()).toBe('/km')
+    expect(distanceUnitLabel()).toBe('km')
+
+    setUnitsForTest('imperial')
+    expect(paceValue(303)).toBe('8:08')
+    expect(distanceValue(1609.344)).toBe('1.00')
+    expect(paceUnitLabel()).toBe('/mi')
+    expect(distanceUnitLabel()).toBe('mi')
+  })
+
+  it('builds the split bar strip and its screen-reader summary', () => {
+    const live = {
+      completedSplits: [],
+      currentSplit: null,
+    } as unknown as LiveTrackState
+    expect(splitBarModel(live)).toEqual([
+      { key: 'current-1', index: 1, state: 'current', pace: '--:--' },
+      { key: 'upcoming-2', index: 2, state: 'upcoming', pace: null },
+      { key: 'upcoming-3', index: 3, state: 'upcoming', pace: null },
+    ])
+    expect(splitBarsSummary(live)).toBe('Kilometre 1 in progress.')
+
+    const withSplits = {
+      completedSplits: [{ index: 1, paceSPerKm: 300 }],
+      currentSplit: { index: 2, paceSPerKm: 310 },
+    } as unknown as LiveTrackState
+    expect(splitBarModel(withSplits)).toEqual([
+      { key: 'done-1', index: 1, state: 'done', pace: '5:00' },
+      { key: 'current-2', index: 2, state: 'current', pace: '5:10' },
+      { key: 'upcoming-3', index: 3, state: 'upcoming', pace: null },
+    ])
+    expect(splitBarsSummary(withSplits)).toBe('Kilometre 1: 5:00 per km. Kilometre 2 in progress.')
+
+    setUnitsForTest('imperial')
+    expect(splitBarsSummary(withSplits)).toBe('Mile 1: 8:03 per mi. Mile 2 in progress.')
   })
 })

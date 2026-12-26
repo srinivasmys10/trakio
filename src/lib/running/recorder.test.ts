@@ -139,6 +139,18 @@ describe('warm-up', () => {
     expect(g.locationRunning()).toBe(false)
   })
 
+  it('exposes the latest fix for the live map during warm-up and recording', () => {
+    expect(rec.getSnapshot().lastFix).toBeNull()
+    rec.warmUp()
+    f.emitFix({ lat: -33.87, lon: 151.21, accM: 5 })
+    expect(rec.getSnapshot().lastFix).toEqual({ lat: -33.87, lon: 151.21 })
+    expect(rec.start()).toBe(true)
+    run(f, 1, 3, 0)
+    const liveFix = rec.getSnapshot().lastFix
+    expect(liveFix?.lat ?? -33.87).toBeGreaterThan(-33.87)
+    expect(liveFix?.lon ?? 151.21).toBeCloseTo(151.21, 4)
+  })
+
   it('clears a transient error when fixes return', () => {
     rec.warmUp()
     f.emitError('timeout')

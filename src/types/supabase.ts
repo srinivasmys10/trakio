@@ -101,6 +101,20 @@ isOneToOne: true
                   Relationships: [
                     
                   ]
+                },"feature_requests": {
+                  Row: {
+                    "body": string,"created_at": string,"created_by": string,"id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body": string,"created_at"?: string,"created_by"?: string,"id"?: string
+                  }
+                  Update: {
+                    "body"?: string,"created_at"?: string,"created_by"?: string,"id"?: string
+                  }
+                  Relationships: [
+
+                  ]
                 },"hidden_exercises": {
                   Row: {
                     "created_at": string,"exercise_id": number,"user_id": string

@@ -1,5 +1,6 @@
 import type { LocationErrorKind, WakeLockStatus } from '../../../lib/running/recorder'
-import type { GpsSignal } from '../../../lib/running/trackTypes'
+import type { LiveTrackState, GpsSignal } from '../../../lib/running/trackTypes'
+import { getUnits, METERS_PER_MILE } from '../../../lib/units'
 import type { RecordingBlocker } from './browserDeps'
 import type { NativeRecorderStatus } from '../../../lib/native/runRecorder'
 
@@ -121,3 +122,89 @@ export function locationOffNote(locationError: LocationErrorKind | null): string
 
 /** Taps on the "Before you start" heading that open the field-test diagnostics (Android). */
 export const DIAGNOSTICS_TAPS = 7
+
+// ─── Live recorder display helpers (pure) ────────────────────────────────────
+
+const pad2 = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, '0')
+
+/** Start card clock: "00:00", or "1:02:03" after an hour. */
+export function formatShortClock(ms: number): string {
+  const total = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`
+}
+
+/** Big live timer: fixed-width "HH:MM:SS" (the sample shows 00:00:04 at four seconds). */
+export function formatLiveClock(ms: number): string {
+  const total = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000))
+  return `${pad2(Math.floor(total / 3600))}:${pad2(Math.floor((total % 3600) / 60))}:${pad2(total % 60)}`
+}
+
+/** Pace without its unit, for labels that already say "(/km)" or "(/mi)". */
+export function paceValue(secondsPerKm: number | null): string {
+  if (secondsPerKm === null || !Number.isFinite(secondsPerKm) || secondsPerKm <= 0) return '--:--'
+  const imperial = getUnits() === 'imperial'
+  const s = Math.round(imperial ? secondsPerKm * (METERS_PER_MILE / 1000) : secondsPerKm)
+  return `${Math.floor(s / 60)}:${pad2(s % 60)}`
+}
+
+/** Distance without its unit, for labels that already carry the unit. */
+export function distanceValue(metres: number): string {
+  const safe = Number.isFinite(metres) ? Math.max(0, metres) : 0
+  return (getUnits() === 'imperial' ? safe / METERS_PER_MILE : safe / 1000).toFixed(2)
+}
+
+export function paceUnitLabel(): string {
+  return getUnits() === 'imperial' ? '/mi' : '/km'
+}
+
+export function distanceUnitLabel(): string {
+  return getUnits() === 'imperial' ? 'mi' : 'km'
+}
+
+export type SplitBarState = 'done' | 'current' | 'upcoming'
+
+export interface SplitBar {
+  key: string
+  index: number
+  state: SplitBarState
+  /** Split pace without unit; "upcoming" slots have none. */
+  pace: string | null
+}
+
+/**
+ * Horizontal split strip: one bar per completed kilometre/mile, the one in
+ * progress (even at 0 m, as on the sample start of a run), then placeholders
+ * until there are at least `minSlots` bars.
+ */
+export function splitBarModel(live: LiveTrackState, minSlots = 3): SplitBar[] {
+  const bars: SplitBar[] = live.completedSplits.map(sp => ({
+    key: `done-${sp.index}`,
+    index: sp.index,
+    state: 'done',
+    pace: paceValue(sp.paceSPerKm),
+  }))
+  const currentIndex = bars.length + 1
+  bars.push({
+    key: `current-${currentIndex}`,
+    index: currentIndex,
+    state: 'current',
+    pace: paceValue(live.currentSplit?.paceSPerKm ?? null),
+  })
+  while (bars.length < Math.max(1, minSlots)) {
+    const index = bars.length + 1
+    bars.push({ key: `upcoming-${index}`, index, state: 'upcoming', pace: null })
+  }
+  return bars
+}
+
+/** Screen-reader summary for the split strip. */
+export function splitBarsSummary(live: LiveTrackState): string {
+  const unit = distanceUnitLabel()
+  const name = unit === 'mi' ? 'Mile' : 'Kilometre'
+  const done = live.completedSplits.map(sp => `${name} ${sp.index}: ${paceValue(sp.paceSPerKm)} per ${unit}`)
+  const current = `${name} ${live.completedSplits.length + 1} in progress`
+  return done.length ? `${done.join('. ')}. ${current}.` : `${current}.`
+}

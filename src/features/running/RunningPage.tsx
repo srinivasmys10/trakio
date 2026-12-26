@@ -336,7 +336,7 @@ function PlanHeader({ plan, template, done, onLog }: {
             <span style={chip}>{plan.weeks.length} weeks</span>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
-            <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run</Link>
+            <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run or walk</Link>
             <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run or walk</button>
             <ImportRunButton style={pill(false)} />
             {hasHealthConnect() ? <Link to="/health" style={{ ...pill(false), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>❤️ Google Health</Link> : null}
@@ -380,7 +380,7 @@ function NoPlanHeader({ history, onLog, onBrowse }: { history: RunEntry[]; onLog
           : 'Log any run, or start a prebuilt plan from 5K to marathon.'}
       </p>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run</Link>
+        <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run or walk</Link>
         <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run or walk</button>
         <ImportRunButton style={pill(false)} />
         {hasHealthConnect() ? <Link to="/health" style={{ ...pill(false), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>❤️ Google Health</Link> : null}

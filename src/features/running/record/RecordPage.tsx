@@ -20,6 +20,8 @@ import { findNativeRecording, mergeNativeRecording } from './androidDeps'
 import RecordView from './RecordView'
 import { ModeThemeScope } from '../modeTheme'
 import { useRequestedMode, withModeQuery } from '../modeQuery'
+import { useTheme } from '../../../hooks/useTheme'
+import { MODE_THEMES } from '../../../modes/modeThemes'
 import '../detail/runDetail.css'
 import './record.css'
 
@@ -34,6 +36,8 @@ export default function RecordPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const requestedMode = useRequestedMode()
+  const { theme } = useTheme()
+  const mapDark = (requestedMode ? MODE_THEMES[requestedMode].scheme ?? theme : theme) === 'dark'
   const toast = useToast()
   const { recorder, snapshot } = useRecorder(owner)
   const native = useMemo(() => hasNativeRecorder(), [])
@@ -163,7 +167,7 @@ export default function RecordPage() {
 
   useEffect(() => {
     const previous = document.title
-    document.title = 'Record a run — Trakio'
+    document.title = 'Record a run or walk — Trakio'
     return () => { document.title = previous }
   }, [])
 
@@ -274,6 +278,7 @@ export default function RecordPage() {
         onStart={() => { void start() }}
         onProblemAction={problemAction}
         onHelp={() => navigate('/help/recording')}
+        mapDark={mapDark}
         heartRate={{ available: strapAvailable, ...strap, onConnect: () => { void connectStrap() }, onDisconnect: disconnectStrap }}
         android={native && nativeStatus ? {
           notificationsOff: nativeStatus.notifications !== 'granted',

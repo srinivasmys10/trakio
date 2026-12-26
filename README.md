@@ -30,6 +30,10 @@ A mobile-first training companion with two focused features:
   planned and due-so-far distance, a "Plan vs actual" line gives the share of
   due distance covered and how many finished weeks were on target, and the
   weekly table gets a Plan column.
+- **Feature requests and changelog** (`/features`): any signed-in user can
+  submit a feature request from the user menu (top-right avatar) or the
+  Features page, read all requests, and browse release notes grouped by version
+  from the repo-maintained `CHANGELOG.md`.
 - **Modes** — seventeen alternative ways to use the same data, each with its
   own pages, from **Arcade Quest** and **Paper Ledger** through **Field Lab**,
   **Relay** and **Long Game**. See [Modes](#modes).

@@ -15,7 +15,7 @@ export interface AuthState {
 
 // ─── Navigation types ─────────────────────────────────────────────────────────
 
-export type NavId = 'workout' | 'running'
+export type NavId = 'workout' | 'running' | 'features'
 
 export interface NavItem {
   id: NavId

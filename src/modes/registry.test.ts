@@ -39,6 +39,7 @@ describe('mode registry', () => {
     expect(modeTargetForPath('blueprint', '/marathon/sub-3-30')).toBe('/blueprint/route')
     expect(modeTargetForPath('kinetic', '/running')).toBe('/kinetic/running')
     expect(modeTargetForPath('arcade', '/somewhere-else')).toBeNull()
+    expect(modeTargetForPath('atlas', '/features')).toBeNull()
     expect(getMode('paper').label).toBe('Paper Ledger')
   })
 })

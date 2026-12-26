@@ -36,6 +36,7 @@ const Diagnostics = lazy(() => import('./features/diagnostics/DiagnosticsPage'))
 // M9/M10 Google Health (Health Connect) settings, Android.
 const HealthSettings = lazy(() => import('./features/health/HealthSettingsPage'))
 const RecordingHelp = lazy(() => import('./features/help/RecordingHelpPage'))
+const Features = lazy(() => import('./features/features/FeaturesPage'))
 
 /** Signing out wipes this device's data for the account, including a run still being recorded: ask first. */
 async function signOutChecked(userId: string): Promise<void> {
@@ -75,13 +76,13 @@ interface FeatureDef extends NavItem {
 const FEATURES: FeatureDef[] = [
   { id: 'workout',  label: 'Workout',  icon: '💪', path: '/workout',  title: 'Workout Planner' },
   { id: 'running',  label: 'Running',  icon: '🏃', path: '/running',  title: 'Running' },
+  { id: 'features', label: 'Features', icon: '✨', path: '/features', title: 'Features & changelog' },
 ]
 
 const AUTH_NAV: NavItem[] = FEATURES.map(({ id, label, icon }) => ({ id, label, icon }))
 
 function featureForPath(pathname: string): FeatureDef {
-  if (pathname === '/running' || pathname.startsWith('/running/')) return FEATURES[1]
-  return FEATURES[0]
+  return FEATURES.find(feature => pathname === feature.path || pathname.startsWith(`${feature.path}/`)) ?? FEATURES[0]
 }
 
 // ─── Shared Shell ─────────────────────────────────────────────────────────────
@@ -173,8 +174,8 @@ const BottomNav = memo(function BottomNav({ nav, active }: BottomNavProps) {
             aria-current={isActive ? 'page' : undefined}
             onClick={() => navigate(def?.path ?? '/workout')}
             style={{
-              flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              gap: 7, padding: '11px 10px', minHeight: 44, borderRadius: 999,
+              flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+              gap: 5, padding: '11px 6px', minHeight: 44, borderRadius: 999,
               background: isActive ? 'var(--green)' : 'transparent',
               color: isActive ? 'var(--on-accent)' : 'var(--text-secondary)',
               border: 'none', cursor: 'pointer', transition: 'background 0.2s, color 0.2s',
@@ -242,6 +243,7 @@ function StandardApp({ user }: { user: AuthUserShape }) {
             <Route path="/"          element={<WorkoutPlanner />} />
             <Route path="/workout/*" element={<WorkoutPlanner />} />
             <Route path="/running/*"  element={<Running />} />
+            <Route path="/features/*" element={<Features />} />
             {/* The old Marathon route now lives under Running */}
             <Route path="/marathon/*" element={<Navigate to="/running" replace />} />
             {/* Catch-all → Workout Planner */}

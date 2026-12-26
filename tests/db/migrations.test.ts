@@ -42,6 +42,7 @@ describe('migrations', () => {
       '20261227000000_run_activities.sql',
       '20261228000000_run_activity_import_dedupe.sql',
       '20261229000000_activity_type.sql',
+      '20261230000000_feature_requests.sql',
     ])
   })
 
