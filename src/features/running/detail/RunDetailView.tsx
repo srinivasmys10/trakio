@@ -2,18 +2,21 @@ import { lazy, Suspense, useState } from 'react'
 import type { RunActivity } from '../../../lib/running/activityRecord'
 import type { RunSyncState } from '../../../lib/offline/runActivityStore'
 import RouteDiagram from './RouteDiagram'
+import { RouteReplayControls } from './RouteReplayControls'
 import { DistanceChart, SplitBars, SplitsTableView } from './RunCharts'
 import { MAPS_ENABLED } from './mapConfig'
 import {
   formatClock, formatDistanceKm, formatMetres, formatRunDateTime, gpsQualityLine, rpeLabel, sourceLabel, splitTable, summaryMetrics,
   type ChartSeries, type RouteGeometry,
 } from './runDetailModel'
+import type { ReplayProgress, RouteReplay } from './routeReplay'
+import { useRouteReplay } from './useRouteReplay'
 
 const RouteMap = lazy(() => import('./RouteMap'))
 
 export type RouteState =
   | { status: 'loading' }
-  | { status: 'ready'; geometry: RouteGeometry }
+  | { status: 'ready'; geometry: RouteGeometry; replay: RouteReplay | null }
   | { status: 'none' }
   | { status: 'unavailable'; reason: 'offline' | 'corrupt' }
 
@@ -41,7 +44,6 @@ export interface RunDetailViewProps {
   onRetryRoute: () => void
 }
 
-/** Route block: the diagram always, with the map laid over it once tiles are drawn. */
 function RouteSection({ route, online, dark, distance, onRetry }: {
   route: RouteState
   online: boolean
@@ -49,7 +51,6 @@ function RouteSection({ route, online, dark, distance, onRetry }: {
   distance: string
   onRetry: () => void
 }) {
-  const [map, setMap] = useState<'loading' | 'ready' | 'failed'>('loading')
   if (route.status === 'none') return null
   if (route.status === 'loading') {
     return <div className="rd-card rd-route-box rd-route-box--empty" role="status">Loading route…</div>
@@ -64,20 +65,49 @@ function RouteSection({ route, online, dark, distance, onRetry }: {
       </div>
     )
   }
-  const geometry = route.geometry
+  return (
+    <RouteReady
+      geometry={route.geometry}
+      replay={route.replay}
+      online={online}
+      dark={dark}
+      distance={distance}
+    />
+  )
+}
+
+/** Route block: the diagram always, with the map laid over it once tiles are drawn. */
+function RouteReady({ geometry, replay, online, dark, distance }: {
+  geometry: RouteGeometry
+  replay: RouteReplay | null
+  online: boolean
+  dark: boolean
+  distance: string
+}) {
+  const [map, setMap] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const replayState = useRouteReplay(replay)
+  const progress: ReplayProgress | null = replayState.progress
   const sections = geometry.paths.length
   const label = `Route map, ${distance}${sections > 1 ? `, in ${sections} sections because GPS was interrupted` : ''}. Green dot is the start, red the finish.`
   const showMap = MAPS_ENABLED && online && map !== 'failed'
   return (
     <div className="rd-card rd-route-box">
       <div className={`rd-map ${map === 'ready' ? 'is-ready' : ''}`}>
-        <RouteDiagram geometry={geometry} label={label} />
+        <RouteDiagram geometry={geometry} label={label} progress={progress} />
         {showMap ? (
           <Suspense fallback={null}>
-            <RouteMap lines={geometry.lines} dark={dark} onReady={() => setMap('ready')} onFail={() => setMap('failed')} />
+            <RouteMap
+              lines={geometry.lines}
+              dark={dark}
+              replayEnabled={replay !== null}
+              progress={progress}
+              onReady={() => setMap('ready')}
+              onFail={() => setMap('failed')}
+            />
           </Suspense>
         ) : null}
       </div>
+      {replay && replayState.frame ? <RouteReplayControls replay={replay} state={replayState} /> : null}
       {!online || map === 'failed'
         ? <p className="rd-note">{online ? 'Map tiles couldn’t load, so the route is shown on its own.' : 'Offline: the route is shown without the map.'}</p>
         : null}
@@ -114,6 +144,7 @@ export default function RunDetailView(props: RunDetailViewProps) {
 
       <main id="main-content" tabIndex={-1} className="rd-main">
         <RouteSection
+          key={a.id}
           route={props.route}
           online={props.online}
           dark={props.dark}

@@ -85,7 +85,11 @@ authentication and Postgres data.
   when online), summary, kilometre splits, pace/elevation/heart-rate charts,
   notes and effort, editable title/notes/effort, delete with Undo. Linked from
   the run history in the standard app and every mode. Map style is set with
-  `VITE_MAP_STYLE_URL` (see `.env.example`).
+  `VITE_MAP_STYLE_URL` (see `.env.example`). Runs and walks with a recorded GPS
+  route include Strava-style replay: play/pause, scrub the moving-time
+  timeline, choose 1× / 2× / 4× speed, and watch the travelled route highlight
+  with a moving marker while pauses and signal gaps are skipped. Replay works
+  on the SVG route offline and without WebGL, and respects reduced motion.
 - Export a run as **TCX or GPX** (route, laps, heart rate, cadence) for Strava,
   Garmin Connect and others, and **import GPX, TCX or FIT** files (also `.gz`)
   from other apps and watches, with a preview and duplicate check. Files are

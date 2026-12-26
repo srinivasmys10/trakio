@@ -25,6 +25,7 @@ import { linkText } from '../../health/healthModel'
 // The snapshot renderer (and the map capture it may load) only loads when asked for.
 const SnapshotDialog = lazy(() => import('../snapshot/SnapshotDialog'))
 import { chartSeries, pauseSummary, routeGeometry } from './runDetailModel'
+import { buildRouteReplay } from './routeReplay'
 import './runDetail.css'
 
 // ─── /runs/:activityId — one recorded or imported run (milestone M3) ────────
@@ -134,6 +135,10 @@ export default function RunDetailPage() {
     [stream],
   )
   const geometry = useMemo(() => (processed ? routeGeometry(processed.points) : null), [processed])
+  const replay = useMemo(
+    () => (processed && geometry ? buildRouteReplay(processed, geometry.lineIndices) : null),
+    [processed, geometry],
+  )
   const series = useMemo(
     () => (processed && stream.status === 'ready' ? chartSeries(processed, stream.stream) : []),
     [processed, stream],
@@ -205,7 +210,7 @@ export default function RunDetailPage() {
     : stream.status === 'unavailable'
       ? stream
       : geometry
-        ? { status: 'ready', geometry }
+        ? { status: 'ready', geometry, replay }
         : { status: 'none' }
 
   if (view === null) {

@@ -8,8 +8,8 @@ import type { RawFix } from '../../../lib/running/trackTypes'
 import { syntheticRun } from '../../../lib/running/__fixtures__/syntheticTraces'
 import {
   chartGeometry, chartSeries, formatClock, formatDistanceKm, formatPacePerKm, formatRunDateTime, formatSignedMetres,
-  formatSplitDistance, gpsQualityLine, pauseSummary, routeGeometry, rpeLabel, seriesSample, sourceLabel, splitTable,
-  summaryMetrics, type ChartSeries,
+  formatSplitDistance, gpsQualityLine, pauseSummary, projectRoutePoint, routeGeometry, rpeLabel, seriesSample, sourceLabel,
+  splitTable, summaryMetrics, type ChartSeries,
 } from './runDetailModel'
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e'
@@ -170,6 +170,21 @@ describe('routeGeometry', () => {
     expect(g?.paths).toHaveLength(0)
     expect(g?.lines).toHaveLength(0)
     expect(g?.projected).toHaveLength(0)
+  })
+
+  it('anchors start and finish to the drawn route when edge segments are dropped', () => {
+    const pts = [
+      { lat: 51.5, lon: -0.15, segment: 0 },
+      { lat: 51.501, lon: -0.149, segment: 1 },
+      { lat: 51.502, lon: -0.148, segment: 1 },
+      { lat: 51.503, lon: -0.147, segment: 2 },
+    ]
+    const g = routeGeometry(pts)
+    if (!g) throw new Error('expected geometry')
+    expect(g.lines).toEqual([[[pts[1].lon, pts[1].lat], [pts[2].lon, pts[2].lat]]])
+    expect(g.lineIndices).toEqual([[1, 2]])
+    expect(g.start).toEqual(projectRoutePoint(g, pts[1].lat, pts[1].lon))
+    expect(g.finish).toEqual(projectRoutePoint(g, pts[2].lat, pts[2].lon))
   })
 })
 

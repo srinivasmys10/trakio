@@ -209,6 +209,16 @@ export function splitTable(splits: readonly TrackSplit[]): SplitTable {
 
 // ─── Route geometry ───────────────────────────────────────────────────────────
 
+export interface RouteProjection {
+  /** cos(mean latitude), so longitude distances match latitude distances. */
+  kx: number
+  minX: number
+  minY: number
+  scale: number
+  offX: number
+  offY: number
+}
+
 export interface RouteGeometry {
   /** SVG viewBox "0 0 w h". */
   width: number
@@ -219,14 +229,27 @@ export interface RouteGeometry {
   finish: { x: number; y: number }
   /** [lon, lat] lines per segment, for the map. */
   lines: [number, number][][]
+  /** Source point indices for each rendered line, so replay follows the same simplified route. */
+  lineIndices: number[][]
   /** The same segments projected into the viewBox, for canvas drawing (snapshots). */
   projected: { x: number; y: number }[][]
+  /** Coefficients used to project raw coordinates into the same viewBox. */
+  projection: RouteProjection
 }
 
 interface LatLon {
   lat: number
   lon: number
   segment: number
+}
+
+/** Projects a coordinate into a route geometry's SVG viewBox (rounded like its paths). */
+export function projectRoutePoint(geometry: Pick<RouteGeometry, 'projection'>, lat: number, lon: number): { x: number; y: number } {
+  const p = geometry.projection
+  return {
+    x: Math.round((p.offX + (lon * p.kx - p.minX) * p.scale) * 10) / 10,
+    y: Math.round((p.offY + (-lat - p.minY) * p.scale) * 10) / 10,
+  }
 }
 
 /** Keeps at most `max` points per line, always including both ends. */
@@ -269,10 +292,8 @@ export function routeGeometry(points: readonly LatLon[], width = 600, padding = 
   const scale = Math.min(inner / spanX, (height - 2 * padding) / spanY)
   const offX = padding + (inner - spanX * scale) / 2
   const offY = padding + (height - 2 * padding - spanY * scale) / 2
-  const project = (i: number) => ({
-    x: Math.round((offX + (xs[i] - minX) * scale) * 10) / 10,
-    y: Math.round((offY + (ys[i] - minY) * scale) * 10) / 10,
-  })
+  const projection: RouteProjection = { kx, minX, minY, scale, offX, offY }
+  const project = (i: number) => projectRoutePoint({ projection }, points[i].lat, points[i].lon)
 
   const segments: number[][] = []
   for (let i = 0; i < points.length; i++) {
@@ -282,6 +303,7 @@ export function routeGeometry(points: readonly LatLon[], width = 600, padding = 
   }
   const paths: string[] = []
   const lines: [number, number][][] = []
+  const lineIndices: number[][] = []
   const projected: { x: number; y: number }[][] = []
   for (const seg of segments) {
     const kept = decimate(seg, maxPointsPerSegment)
@@ -290,9 +312,15 @@ export function routeGeometry(points: readonly LatLon[], width = 600, padding = 
       paths.push(pts.map((p, j) => `${j === 0 ? 'M' : 'L'}${p.x} ${p.y}`).join(' '))
       projected.push(pts)
       lines.push(kept.map(idx => [points[idx].lon, points[idx].lat]))
+      lineIndices.push([...kept])
     }
   }
-  return { width, height, paths, start: project(0), finish: project(points.length - 1), lines, projected }
+  // Anchor start/finish to the drawn route, so dropped one-point edge segments
+  // cannot leave the dots (and replay marker) at an undrawn fix.
+  const firstKept = lineIndices[0]?.[0] ?? 0
+  const lastLine = lineIndices[lineIndices.length - 1]
+  const lastKept = lastLine?.[lastLine.length - 1] ?? points.length - 1
+  return { width, height, paths, start: project(firstKept), finish: project(lastKept), lines, lineIndices, projected, projection }
 }
 
 // ─── Chart series ─────────────────────────────────────────────────────────────

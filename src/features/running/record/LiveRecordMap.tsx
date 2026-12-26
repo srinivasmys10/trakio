@@ -5,6 +5,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import type { TrackPoint } from '../../../lib/running/trackTypes'
 import { routeGeometry } from '../detail/runDetailModel'
 import { MAP_LOAD_TIMEOUT_MS, MAP_STYLE_URL, MAP_STYLE_URL_DARK, MAPS_ENABLED, hasWebGL } from '../detail/mapConfig'
+import { configureMapWorker } from '../detail/mapWorker'
 
 // ─── Live recorder map ───────────────────────────────────────────────────────
 // Full-bleed MapLibre map for the recorder: follows the latest fix while
@@ -80,6 +81,7 @@ export default function LiveRecordMap({ position, points, dark, onReady, onFail 
     }
     let map: MapLibreMap
     try {
+      configureMapWorker()
       map = new MapLibreMap({
         container: element,
         style: dark ? MAP_STYLE_URL_DARK : MAP_STYLE_URL,

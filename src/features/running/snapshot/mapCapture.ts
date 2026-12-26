@@ -1,5 +1,6 @@
 import { LngLatBounds, Map as MapLibreMap } from 'maplibre-gl'
 import { MAP_STYLE_URL, MAP_STYLE_URL_DARK, hasWebGL } from '../detail/mapConfig'
+import { configureMapWorker } from '../detail/mapWorker'
 import { addRouteLayers } from '../detail/routeLayers'
 import { hasContent, styleAttribution } from './captureChecks'
 
@@ -39,6 +40,7 @@ export async function captureRouteMap(options: MapCaptureOptions): Promise<MapCa
   document.body.appendChild(container)
   let map: MapLibreMap | null = null
   try {
+    configureMapWorker()
     const bounds = coords.reduce((b, c) => b.extend(c), new LngLatBounds(coords[0], coords[0]))
     map = new MapLibreMap({
       container,
