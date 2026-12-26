@@ -8,7 +8,8 @@ import type { RawFix } from '../../../lib/running/trackTypes'
 import { syntheticRun } from '../../../lib/running/__fixtures__/syntheticTraces'
 import {
   chartGeometry, chartSeries, formatClock, formatDistanceKm, formatPacePerKm, formatRunDateTime, formatSignedMetres,
-  gpsQualityLine, pauseSummary, routeGeometry, rpeLabel, seriesSample, sourceLabel, splitTable, summaryMetrics,
+  formatSplitDistance, gpsQualityLine, pauseSummary, routeGeometry, rpeLabel, seriesSample, sourceLabel, splitTable,
+  summaryMetrics, type ChartSeries,
 } from './runDetailModel'
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e'
@@ -33,6 +34,8 @@ describe('formatting', () => {
     expect(formatPacePerKm(null)).toBe('—')
     expect(formatPacePerKm(0)).toBe('—')
     expect(formatDistanceKm(5012)).toBe('5.01 km')
+    expect(formatSplitDistance(-50, true)).toBe('0.00 km')
+    expect(formatSplitDistance(480, true)).toBe('0.48 km')
     expect(formatSignedMetres(3.4)).toBe('+3 m')
     expect(formatSignedMetres(-2.6)).toBe('−3 m')
     expect(formatSignedMetres(0.2)).toBe('0 m')
@@ -98,6 +101,22 @@ describe('splitTable', () => {
     expect(table.rows[0].isFastest).toBe(false)
     expect(table.summary).toBe('No complete kilometres.')
   })
+
+  it('handles negative split distances and invalid paces without crashing', () => {
+    const table = splitTable([
+      {
+        index: 1, startMs: 0, endMs: 60_000, isPartial: true, distanceM: -20, elapsedMs: 60_000,
+        movingMs: 60_000, paceSPerKm: -300, elevationDeltaM: null, avgHeartRateBpm: null, avgCadenceSpm: null,
+      },
+      {
+        index: 2, startMs: 60_000, endMs: 360_000, isPartial: false, distanceM: 1000, elapsedMs: 300_000,
+        movingMs: 300_000, paceSPerKm: 300, elevationDeltaM: null, avgHeartRateBpm: null, avgCadenceSpm: null,
+      },
+    ])
+    expect(table.rows[0].distance).toBe('0.00 km')
+    expect(table.rows.every(r => r.barPct >= 0 && r.barPct <= 100)).toBe(true)
+    expect(table.rows[1].isFastest).toBe(false)
+  })
 })
 
 describe('routeGeometry', () => {
@@ -138,6 +157,19 @@ describe('routeGeometry', () => {
     const { replayed } = run({ distanceKm: 10 })
     const g = routeGeometry(replayed.points, 600, 24, 200)
     expect(g?.paths[0].split('L').length).toBe(200)
+  })
+
+  it('drops one-point segments so lines and paths stay valid', () => {
+    const pts = [
+      { lat: 51.5, lon: -0.15, segment: 0 },
+      { lat: 51.501, lon: -0.149, segment: 1 },
+      { lat: 51.502, lon: -0.148, segment: 2 },
+    ]
+    const g = routeGeometry(pts)
+    expect(g).not.toBeNull()
+    expect(g?.paths).toHaveLength(0)
+    expect(g?.lines).toHaveLength(0)
+    expect(g?.projected).toHaveLength(0)
   })
 })
 
@@ -203,6 +235,17 @@ describe('chartSeries', () => {
     const sample = seriesSample(pace)
     expect(sample.length).toBeLessThanOrEqual(12)
     expect(sample[0].km).toMatch(/^\d+\.\d$/)
+    expect(seriesSample(pace, 0)).toEqual([])
+    expect(seriesSample(pace, 1)).toHaveLength(1)
+  })
+
+  it('computes geometry for very large series without spreading points into Math.max', () => {
+    const part = Array.from({ length: 150_000 }, (_, i) => ({ x: i / 1000, y: i % 100 }))
+    const series: ChartSeries = {
+      id: 'elevation', label: 'Elevation', unit: 'm', invert: false, parts: [part],
+      min: 0, max: 99, format: v => `${Math.round(v)} m`, summary: '',
+    }
+    expect(() => chartGeometry(series, 150)).not.toThrow()
   })
 })
 

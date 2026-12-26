@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { LngLatBounds, Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { MAP_LOAD_TIMEOUT_MS, MAP_STYLE_URL, MAP_STYLE_URL_DARK, hasWebGL } from './mapConfig'
+import { addRouteLayers } from './routeLayers'
 
 // ─── Route map (MapLibre GL, lazy chunk) ──────────────────────────────────────
 // Loaded only on the run detail page. Draws the route as GL layers (so a later
@@ -34,8 +35,12 @@ export default function RouteMap({ lines, dark, onReady, onFail }: RouteMapProps
 
   useEffect(() => {
     const element = container.current
+    if (!element) return
     const coords = lines.flat()
-    if (!element || coords.length < 2) return
+    if (coords.length < 2) {
+      callbacks.current.onFail()
+      return
+    }
     let settled = false
     const fail = () => { if (!settled) { settled = true; callbacks.current.onFail() } }
     if (!hasWebGL()) {
@@ -65,33 +70,7 @@ export default function RouteMap({ lines, dark, onReady, onFail }: RouteMapProps
     const timer = setTimeout(fail, MAP_LOAD_TIMEOUT_MS)
 
     map.on('load', () => {
-      const routeColor = cssColor('--green', '#b9f94f')
-      const casingColor = dark ? '#000000' : '#ffffff'
-      map.addSource('route', {
-        type: 'geojson',
-        data: { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } },
-      })
-      map.addSource('ends', {
-        type: 'geojson',
-        data: {
-          type: 'FeatureCollection',
-          features: [
-            { type: 'Feature', properties: { kind: 'finish' }, geometry: { type: 'Point', coordinates: coords[coords.length - 1] } },
-            { type: 'Feature', properties: { kind: 'start' }, geometry: { type: 'Point', coordinates: coords[0] } },
-          ],
-        },
-      })
-      map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': casingColor, 'line-width': 7, 'line-opacity': 0.7 } })
-      map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': routeColor, 'line-width': 4 } })
-      map.addLayer({
-        id: 'route-ends', type: 'circle', source: 'ends',
-        paint: {
-          'circle-radius': 6,
-          'circle-color': ['match', ['get', 'kind'], 'start', '#2bb24c', '#e0402b'],
-          'circle-stroke-color': '#ffffff',
-          'circle-stroke-width': 2,
-        },
-      })
+      addRouteLayers(map, lines, { routeColor: cssColor('--green', '#b9f94f'), dark })
       map.once('idle', () => {
         if (settled) return
         settled = true

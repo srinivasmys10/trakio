@@ -5,7 +5,7 @@ import RouteDiagram from './RouteDiagram'
 import { DistanceChart, SplitBars, SplitsTableView } from './RunCharts'
 import { MAPS_ENABLED } from './mapConfig'
 import {
-  formatDistanceKm, formatRunDateTime, gpsQualityLine, rpeLabel, sourceLabel, splitTable, summaryMetrics,
+  formatClock, formatDistanceKm, formatMetres, formatRunDateTime, gpsQualityLine, rpeLabel, sourceLabel, splitTable, summaryMetrics,
   type ChartSeries, type RouteGeometry,
 } from './runDetailModel'
 
@@ -28,6 +28,16 @@ export interface RunDetailViewProps {
   onBack: () => void
   onEdit: () => void
   onDelete: () => void
+  onExport: () => void
+  onSnapshot: () => void
+  /** Android: Google Health sync status for this run (M9). */
+  healthLine?: string | null
+  /** M13: distance units and best efforts (rank 1 = personal record among runs seen on this device). */
+  units?: 'metric' | 'imperial'
+  onUnits?: (units: 'metric' | 'imperial') => void
+  efforts?: { id: string; label: string; timeS: number; rank: 1 | 2 | 3 | null }[]
+  /** M13: elevation from a terrain model for runs without a barometer. */
+  terrain?: { status: 'idle' | 'loading' | 'ready' | 'failed'; gainM?: number; lossM?: number; onRequest: () => void }
   onRetryRoute: () => void
 }
 
@@ -112,7 +122,16 @@ export default function RunDetailView(props: RunDetailViewProps) {
         />
 
         <section className="rd-card" aria-labelledby="rd-summary-title">
-          <h2 id="rd-summary-title" className="rd-h2">Summary</h2>
+          <div className="rd-summary-head">
+            <h2 id="rd-summary-title" className="rd-h2">Summary</h2>
+            {props.onUnits ? (
+              <div className="rd-units" role="group" aria-label="Distance units">
+                {(['metric', 'imperial'] as const).map(u => (
+                  <button key={u} type="button" aria-pressed={props.units === u} onClick={() => props.onUnits?.(u)}>{u === 'metric' ? 'km' : 'mi'}</button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           <dl className="rd-metrics">
             {metrics.map(m => (
               <div key={m.id} className={`rd-metric rd-metric--${m.id}`}>
@@ -124,6 +143,18 @@ export default function RunDetailView(props: RunDetailViewProps) {
           {props.breaks ? <p className="rd-note">{props.breaks}</p> : null}
           {gps ? <p className="rd-note">{gps}</p> : null}
           {a.movingTimeEstimated ? <p className="rd-note">This source didn’t record pauses, so moving time equals total time.</p> : null}
+          {props.terrain ? (
+            props.terrain.status === 'ready'
+              ? <p className="rd-note">Terrain elevation: gain {formatMetres(props.terrain.gainM ?? 0)}, loss {formatMetres(props.terrain.lossM ?? 0)} (from a map of the ground; GPS altitude is less accurate).</p>
+              : (
+                <p className="rd-note">
+                  This phone has no barometer, so elevation comes from GPS.{' '}
+                  <button type="button" className="rd-link" disabled={props.terrain.status === 'loading'} onClick={props.terrain.onRequest}>
+                    {props.terrain.status === 'loading' ? 'Checking terrain…' : props.terrain.status === 'failed' ? 'Couldn’t check terrain; try again' : 'Check terrain elevation'}
+                  </button>
+                </p>
+              )
+          ) : null}
         </section>
 
         {a.notes || a.rpe !== null ? (
@@ -149,8 +180,28 @@ export default function RunDetailView(props: RunDetailViewProps) {
           </section>
         ) : null}
 
+        {props.efforts && props.efforts.length > 0 ? (
+          <section className="rd-card" aria-labelledby="rd-efforts-title">
+            <h2 id="rd-efforts-title" className="rd-h2">Best efforts</h2>
+            <dl className="rd-efforts">
+              {props.efforts.map(e => (
+                <div key={e.id}>
+                  <dt>{e.label}</dt>
+                  <dd>
+                    {formatClock(e.timeS)}
+                    {e.rank ? <span className={`rd-pr rd-pr--${e.rank}`}>{e.rank === 1 ? 'PR' : e.rank === 2 ? '2nd' : '3rd'}</span> : null}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="rd-note">Fastest moving time over each distance in this run. Records compare runs opened on this device.</p>
+          </section>
+        ) : null}
+        {props.healthLine ? <p className="rd-note" role="status">{props.healthLine}</p> : null}
         <div className="rd-actions">
           <button type="button" className="rd-btn rd-btn--ghost" onClick={props.onEdit}>Edit details</button>
+          <button type="button" className="rd-btn" onClick={props.onSnapshot}>Share image</button>
+          <button type="button" className="rd-btn rd-btn--ghost" onClick={props.onExport}>Export file</button>
           <button type="button" className="rd-btn rd-btn--danger-ghost" onClick={props.onDelete}>Delete run</button>
         </div>
       </main>

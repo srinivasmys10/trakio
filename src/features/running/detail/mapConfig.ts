@@ -18,6 +18,13 @@ export const MAP_STYLE_URL = envString('VITE_MAP_STYLE_URL') ?? 'https://tiles.o
 export const MAP_STYLE_URL_DARK = envString('VITE_MAP_STYLE_URL_DARK') ?? MAP_STYLE_URL
 export const MAPS_ENABLED = envString('VITE_MAPS') !== 'off'
 
+/**
+ * Plain-text attribution drawn on snapshot images (the map's own HTML control
+ * isn't part of the canvas). Used when the style doesn't declare one; set
+ * VITE_MAP_ATTRIBUTION when changing provider.
+ */
+export const MAP_ATTRIBUTION = envString('VITE_MAP_ATTRIBUTION') ?? '© OpenFreeMap © OpenMapTiles © OpenStreetMap contributors'
+
 /** Give up on tiles (and keep the route diagram) if the map is not ready by then. */
 export const MAP_LOAD_TIMEOUT_MS = 15_000
 
@@ -31,3 +38,11 @@ export function hasWebGL(): boolean {
     return false
   }
 }
+
+/**
+ * Terrain elevation lookup (M13), Open-Meteo-compatible. VITE_TERRAIN=off hides
+ * the feature. Check the service's terms before release (Open-Meteo's free API
+ * is for non-commercial use; self-host or use a commercial plan otherwise).
+ */
+export const ELEVATION_API_URL = envString('VITE_ELEVATION_API_URL') ?? 'https://api.open-meteo.com/v1/elevation'
+export const TERRAIN_ENABLED = envString('VITE_TERRAIN') !== 'off'

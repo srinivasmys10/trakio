@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { PGlite } from '@electric-sql/pglite'
 import { createTestDb, expectRejected, queryAsSuperuser, signInAs } from './harness'
 
-// ─── Rich run activities (migration 20261227000000_run_activities.sql) ───────
+// ─── Rich run activities (migrations 20261227000000_run_activities.sql, 20261228000000_run_activity_import_dedupe.sql) ─
 
 const USER_A = '11111111-1111-4111-8111-111111111111'
 const USER_B = '22222222-2222-4222-8222-222222222222'
@@ -103,6 +103,28 @@ describe('save_run_activity', () => {
     expect(String((await db.query<{ d: string }>('select run_date::text as d from public.free_runs')).rows[0].d)).toBe('2026-12-27')
   })
 
+  it('keeps the first copy when the same file is imported twice under different ids', async () => {
+    await signInAs(db, USER_A)
+    const uid = 'file:' + 'b'.repeat(64)
+    expect((await save(activity(RUN_1, { source: 'file_import', source_uid: uid, recording_platform: null }))).status).toBe('saved')
+    const second = await save(activity(RUN_2, { source: 'file_import', source_uid: uid, recording_platform: null }))
+    expect(second.status).toBe('duplicate')
+    expect(await count('run_activities')).toBe(1)
+    expect(await count('free_runs')).toBe(1)
+    // Another user importing the same file is unaffected.
+    await signInAs(db, USER_B)
+    expect((await save(activity(RUN_2, { source: 'file_import', source_uid: uid, recording_platform: null }))).status).toBe('saved')
+  })
+
+  it('treats Health Connect sessions like files: one copy per user and record id', async () => {
+    await signInAs(db, USER_A)
+    const uid = 'hc:0f8fad5b-d9cb-469f-a165-70867728950e'
+    expect((await save(activity(RUN_1, { source: 'health_connect', source_uid: uid, recording_platform: null }))).status).toBe('saved')
+    expect((await save(activity(RUN_2, { source: 'health_connect', source_uid: uid, recording_platform: null }))).status).toBe('duplicate')
+    // The same record id from a file import is a different source and is allowed.
+    expect((await save(activity('aaaaaaaa-0000-4000-8000-000000000003', { source: 'file_import', source_uid: uid, recording_platform: null }))).status).toBe('saved')
+  })
+
   it('is idempotent on replay and never changes measured values', async () => {
     await signInAs(db, USER_A)
     const first = await save(activity(RUN_1))
@@ -160,7 +182,8 @@ describe('save_run_activity', () => {
   it('dedupes imports by source uid', async () => {
     await signInAs(db, USER_A)
     await save(activity(RUN_1, { source: 'health_connect', source_uid: 'hc-123', recording_platform: null }))
-    await expectRejected(save(activity(RUN_2, { source: 'health_connect', source_uid: 'hc-123', recording_platform: null })))
+    const duplicate = await save(activity(RUN_2, { source: 'health_connect', source_uid: 'hc-123', recording_platform: null }))
+    expect(duplicate).toEqual({ status: 'duplicate' })
     await save(activity(RUN_2, { source: 'file_import', source_uid: 'hc-123', recording_platform: null }))
     expect(await count('run_activities')).toBe(2)
   })
@@ -197,6 +220,27 @@ describe('update_run_activity_details', () => {
     await expectRejected(db.query('update public.run_activities set started_at = now() where id = $1', [RUN_1]))
     await db.query("update public.run_activities set title = 'Direct rename' where id = $1", [RUN_1])
     expect((await db.query('select title from public.run_activities')).rows).toEqual([{ title: 'Direct rename' }])
+    // Direct notes edits still keep the run-list mirror in step.
+    await db.query("update public.run_activities set notes = 'Direct notes' where id = $1", [RUN_1])
+    expect((await db.query('select notes from public.free_runs')).rows).toEqual([{ notes: 'Direct notes' }])
+  })
+
+  it('keeps splits, streams and tombstones RPC-only', async () => {
+    await signInAs(db, USER_A)
+    await save(activity(RUN_1))
+    await expectRejected(db.query(
+      'insert into public.run_activity_splits (activity_id, split_index, start_ms, end_ms, distance_m, elapsed_ms, moving_ms) values ($1, 9, 0, 1, 1, 1, 1)',
+      [RUN_1],
+    ))
+    await expectRejected(db.query('delete from public.run_activity_splits'))
+    await expectRejected(db.query('delete from public.run_activity_streams'))
+    await expectRejected(db.query(
+      "insert into public.run_activity_streams (activity_id, encoding, data, sample_count, byte_size) values ($1, 'base64-json-v1', 'e30=', 0, 2)",
+      [RUN_1],
+    ))
+    await db.query('select public.delete_run_activity($1)', [RUN_1])
+    await expectRejected(db.query('delete from public.run_activity_tombstones'))
+    expect(await count('run_activity_tombstones')).toBe(1)
   })
 })
 

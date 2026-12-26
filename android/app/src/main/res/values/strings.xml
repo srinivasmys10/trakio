@@ -4,4 +4,6 @@
     <string name="title_activity_main">Trakio</string>
     <string name="package_name">com.trakio.app</string>
     <string name="custom_url_scheme">com.trakio.app</string>
+    <!-- Health Connect permission rationale (M9): replace with the published privacy policy URL. -->
+    <string name="trakio_privacy_url">https://trakio.app/privacy</string>
 </resources>

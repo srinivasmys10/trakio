@@ -162,11 +162,18 @@ async function applyRunActivitySave(userId: string, payload: RunActivitySavePayl
     },
     { fallback: 'Could not sync that run. Please try again.' },
   )
-  if (result?.status === 'deleted') {
+  // A null/malformed RPC result must fail the mutation instead of marking the
+  // run synced without mapping its temporary run-list id.
+  if (!result) throw appError('server', 'Could not sync that run. Please try again.')
+  // 'duplicate': the same file was imported on another device first; that copy syncs down instead.
+  if (result.status === 'deleted' || result.status === 'duplicate') {
     await forgetDeletedRun(userId, payload.activityId)
     return
   }
-  if (typeof result?.free_run_id === 'number') await setTempId(userId, 'run', payload.freeRunLocalId, result.free_run_id)
+  if (typeof result.free_run_id !== 'number') {
+    throw appError('server', 'Could not sync that run. Please try again.')
+  }
+  await setTempId(userId, 'run', payload.freeRunLocalId, result.free_run_id)
   await markLocalRunSynced(userId, payload.activityId)
 }
 

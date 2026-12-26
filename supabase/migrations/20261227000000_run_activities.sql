@@ -8,7 +8,8 @@
 -- Every rich run is mirrored into free_runs (ref = run_activities.id), so
 -- history, stats, streaks and Arcade XP keep working with no new aggregation.
 --
--- Writes go through three RPCs (security invoker, so RLS still applies):
+-- Writes go through three RPCs (save_run_activity is security definer because
+-- splits/streams are RPC-only tables; every RPC still scopes by auth.uid()):
 --   save_run_activity(p_activity, p_splits, p_stream, p_restore)
 --       atomic insert of activity + splits + stream + free_runs mirror;
 --       idempotent for offline replay; refuses tombstoned ids unless restoring.
@@ -158,21 +159,12 @@ create policy "run_activity_splits_select_own" on public.run_activity_splits
   for select to authenticated
   using (user_id = auth.uid());
 
--- The foreign key alone would let a user attach rows to someone else's id.
+-- Splits are measured values and are only written by save_run_activity();
+-- clients can read their own rows but not insert, replace or delete them.
 drop policy if exists "run_activity_splits_insert_own" on public.run_activity_splits;
-create policy "run_activity_splits_insert_own" on public.run_activity_splits
-  for insert to authenticated
-  with check (
-    user_id = auth.uid()
-    and exists (select 1 from public.run_activities a where a.id = activity_id and a.user_id = auth.uid())
-  );
-
 drop policy if exists "run_activity_splits_delete_own" on public.run_activity_splits;
-create policy "run_activity_splits_delete_own" on public.run_activity_splits
-  for delete to authenticated
-  using (user_id = auth.uid());
-
-grant select, insert, delete on public.run_activity_splits to authenticated;
+revoke insert, update, delete on public.run_activity_splits from authenticated;
+grant select on public.run_activity_splits to authenticated;
 
 -- 3. Streams ──────────────────────────────────────────────────────────────────
 -- Postgres for v1 (RLS, cascade, offline replay, account cleanup for free).
@@ -196,20 +188,11 @@ create policy "run_activity_streams_select_own" on public.run_activity_streams
   for select to authenticated
   using (user_id = auth.uid());
 
+-- Streams are immutable once saved; only save_run_activity() writes them.
 drop policy if exists "run_activity_streams_insert_own" on public.run_activity_streams;
-create policy "run_activity_streams_insert_own" on public.run_activity_streams
-  for insert to authenticated
-  with check (
-    user_id = auth.uid()
-    and exists (select 1 from public.run_activities a where a.id = activity_id and a.user_id = auth.uid())
-  );
-
 drop policy if exists "run_activity_streams_delete_own" on public.run_activity_streams;
-create policy "run_activity_streams_delete_own" on public.run_activity_streams
-  for delete to authenticated
-  using (user_id = auth.uid());
-
-grant select, insert, delete on public.run_activity_streams to authenticated;
+revoke insert, update, delete on public.run_activity_streams from authenticated;
+grant select on public.run_activity_streams to authenticated;
 
 -- 4. Tombstones ───────────────────────────────────────────────────────────────
 create table if not exists public.run_activity_tombstones (
@@ -231,12 +214,11 @@ create policy "run_activity_tombstones_insert_own" on public.run_activity_tombst
   for insert to authenticated
   with check (user_id = auth.uid());
 
+-- Tombstones are only removed by save_run_activity(..., p_restore => true), so
+-- a delayed non-restore replay cannot be resurrected by deleting a tombstone.
 drop policy if exists "run_activity_tombstones_delete_own" on public.run_activity_tombstones;
-create policy "run_activity_tombstones_delete_own" on public.run_activity_tombstones
-  for delete to authenticated
-  using (user_id = auth.uid());
-
-grant select, insert, delete on public.run_activity_tombstones to authenticated;
+revoke delete on public.run_activity_tombstones from authenticated;
+grant select, insert on public.run_activity_tombstones to authenticated;
 
 -- 5. Keep the free_runs mirror consistent ─────────────────────────────────────
 -- Until the run detail page owns editing (M3), the existing free-run form can
@@ -286,6 +268,31 @@ create trigger free_runs_sync_linked_notes
   after update on public.free_runs
   for each row execute function public.free_runs_sync_linked_notes();
 
+-- Direct updates to run_activities (the RPC also mirrors explicitly) keep the
+-- free_runs run-list notes in step.
+create or replace function public.run_activities_sync_free_run_notes()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  if new.notes is distinct from old.notes then
+    update public.free_runs
+       set notes = new.notes,
+           updated_at = now()
+     where ref = new.id
+       and user_id = new.user_id
+       and notes is distinct from new.notes;
+  end if;
+  return null;
+end;
+$$;
+
+drop trigger if exists run_activities_sync_free_run_notes on public.run_activities;
+create trigger run_activities_sync_free_run_notes
+  after update of notes on public.run_activities
+  for each row execute function public.run_activities_sync_free_run_notes();
+
 create or replace function public.free_runs_delete_linked_activity()
 returns trigger
 language plpgsql
@@ -322,7 +329,7 @@ create or replace function public.save_run_activity(
 )
 returns jsonb
 language plpgsql
-security invoker
+security definer
 set search_path = public
 as $$
 declare
@@ -467,8 +474,9 @@ security invoker
 set search_path = public
 as $$
 declare
-  v_uid   uuid := auth.uid();
-  v_notes text := nullif(p_notes, '');
+  v_uid        uuid := auth.uid();
+  v_notes      text := nullif(p_notes, '');
+  v_updated_at timestamptz := coalesce(p_client_updated_at, now());
 begin
   if v_uid is null then
     raise exception 'Not signed in.' using errcode = '28000';
@@ -480,8 +488,8 @@ begin
      set title = coalesce(nullif(btrim(p_title), ''), 'Run'),
          notes = v_notes,
          rpe = p_rpe,
-         client_updated_at = p_client_updated_at
-   where id = p_id and user_id = v_uid and client_updated_at < p_client_updated_at;
+         client_updated_at = v_updated_at
+   where id = p_id and user_id = v_uid and client_updated_at <= v_updated_at;
   if found then
     update public.free_runs
        set notes = v_notes, updated_at = now()

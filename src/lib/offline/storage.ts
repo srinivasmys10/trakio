@@ -124,12 +124,27 @@ interface StoredRecord {
   value: unknown
 }
 
+function isIndexedDbUnavailable(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (error.message === 'IndexedDB unavailable') return true
+  const name = (error as { name?: string }).name
+  return name === 'SecurityError' || name === 'NotSupportedError'
+}
+
 class IndexedDbOfflineStorage implements OfflineStorage {
   private dbPromise: Promise<IDBDatabase> | null = null
   private readonly fallback: OfflineStorage
+  /** Mutations run in call order so a user-data wipe cannot race an earlier write. */
+  private mutations: Promise<unknown> = Promise.resolve()
 
   constructor(fallback: OfflineStorage) {
     this.fallback = fallback
+  }
+
+  private serializeMutation<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.mutations.then(operation, operation)
+    this.mutations = run.then(() => undefined, () => undefined)
+    return run
   }
 
   private open(): Promise<IDBDatabase> {
@@ -158,12 +173,25 @@ class IndexedDbOfflineStorage implements OfflineStorage {
     operation: (db: IDBDatabase) => Promise<T>,
     fallback: () => Promise<T>,
   ): Promise<T> {
+    let db: IDBDatabase
     try {
-      const db = await this.open()
-      return await operation(db)
-    } catch {
+      db = await this.open()
+    } catch (error) {
       this.dbPromise = null
-      return fallback()
+      // Only a truly unavailable IndexedDB (SSR, private mode restrictions) may
+      // use memory. Other open failures must surface instead of silently
+      // splitting data between IndexedDB and memory.
+      if (isIndexedDbUnavailable(error)) return fallback()
+      throw error
+    }
+    try {
+      return await operation(db)
+    } catch (error) {
+      const name = (error as { name?: string })?.name
+      if (name === 'InvalidStateError' || name === 'AbortError') this.dbPromise = null
+      // Operational failures (quota, blocked, closed DB) are real errors: never
+      // divert this write/read to memory, which would lose or split account data.
+      throw error
     }
   }
 
@@ -176,19 +204,19 @@ class IndexedDbOfflineStorage implements OfflineStorage {
   }
 
   put<T>(table: OfflineTable, key: string, value: T): Promise<void> {
-    return this.withDb(async (db) => {
+    return this.serializeMutation(() => this.withDb(async (db) => {
       const tx = db.transaction(STORE_NAME, 'readwrite')
       tx.objectStore(STORE_NAME).put({ key: fullKey(table, key), value } satisfies StoredRecord)
       await transactionDone(tx)
-    }, () => this.fallback.put(table, key, value))
+    }, () => this.fallback.put(table, key, value)))
   }
 
   delete(table: OfflineTable, key: string): Promise<void> {
-    return this.withDb(async (db) => {
+    return this.serializeMutation(() => this.withDb(async (db) => {
       const tx = db.transaction(STORE_NAME, 'readwrite')
       tx.objectStore(STORE_NAME).delete(fullKey(table, key))
       await transactionDone(tx)
-    }, () => this.fallback.delete(table, key))
+    }, () => this.fallback.delete(table, key)))
   }
 
   entries<T>(table: OfflineTable, prefix = ''): Promise<OfflineEntry<T>[]> {
@@ -219,7 +247,7 @@ class IndexedDbOfflineStorage implements OfflineStorage {
   }
 
   deletePrefix(table: OfflineTable, prefix = ''): Promise<void> {
-    return this.withDb(async (db) => {
+    return this.serializeMutation(() => this.withDb(async (db) => {
       const tx = db.transaction(STORE_NAME, 'readwrite')
       const store = tx.objectStore(STORE_NAME)
       const base = `${table}:${prefix}`
@@ -239,11 +267,11 @@ class IndexedDbOfflineStorage implements OfflineStorage {
         request.onerror = () => reject(request.error ?? new Error('IndexedDB cursor failed'))
       })
       await transactionDone(tx)
-    }, () => this.fallback.deletePrefix(table, prefix))
+    }, () => this.fallback.deletePrefix(table, prefix)))
   }
 
   clear(table?: OfflineTable): Promise<void> {
-    return this.withDb(async (db) => {
+    return this.serializeMutation(() => this.withDb(async (db) => {
       const tx = db.transaction(STORE_NAME, 'readwrite')
       const store = tx.objectStore(STORE_NAME)
       if (!table) {
@@ -252,11 +280,11 @@ class IndexedDbOfflineStorage implements OfflineStorage {
         store.delete(IDBKeyRange.bound(`${table}:`, `${table}:\uffff`))
       }
       await transactionDone(tx)
-    }, () => this.fallback.clear(table))
+    }, () => this.fallback.clear(table)))
   }
 
   clearUser(userId: string): Promise<void> {
-    return this.withDb(async (db) => {
+    return this.serializeMutation(() => this.withDb(async (db) => {
       const needle = `${userId}::`
       const tx = db.transaction(STORE_NAME, 'readwrite')
       const store = tx.objectStore(STORE_NAME)
@@ -276,7 +304,7 @@ class IndexedDbOfflineStorage implements OfflineStorage {
         request.onerror = () => reject(request.error ?? new Error('IndexedDB cursor failed'))
       })
       await transactionDone(tx)
-    }, () => this.fallback.clearUser(userId))
+    }, () => this.fallback.clearUser(userId)))
   }
 }
 

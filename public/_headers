@@ -1,0 +1,6 @@
+# Response headers for static hosts that read this file (Netlify, Cloudflare Pages).
+# Other hosts: set the same headers in their config (PLAN §3.5.5, M11).
+/*
+  Permissions-Policy: geolocation=(self), screen-wake-lock=(self), bluetooth=(self), camera=(self), microphone=(), payment=(), usb=()
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff

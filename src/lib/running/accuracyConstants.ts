@@ -44,6 +44,11 @@ export interface TrackEngineConfig {
   movingChordAccuracyFactor: number
   /** While stopped, displacement must exceed `factor × (anchor accuracy + fix accuracy)` to count. */
   stationaryAccuracyFactor: number
+  /**
+   * Count distance from the device's own cumulative distance on each fix
+   * (FIT/TCX imports) instead of from positions, when present.
+   */
+  useDeviceDistance: boolean
 
   // Splits
   splitDistanceM: number
@@ -103,6 +108,7 @@ export const DEFAULT_TRACK_CONFIG: TrackEngineConfig = {
   minStepM: 4,
   movingChordAccuracyFactor: 1.5,
   stationaryAccuracyFactor: 1.5,
+  useDeviceDistance: false,
 
   splitDistanceM: 1000,
   minPartialSplitM: 1,
@@ -132,6 +138,35 @@ export const DEFAULT_TRACK_CONFIG: TrackEngineConfig = {
 
   maxDistanceM: 200_000,
   maxDurationMs: 86_400_000,
+}
+
+/**
+ * Imported tracks (GPX/TCX/FIT, platform 'import') come from other watches
+ * and apps. `processTrack` applies these automatically for `platform:
+ * 'import'` traces, so a saved import re-processes to the same numbers:
+ * - the device's own cumulative distance is used where the file has it
+ *   (FIT records, TCX trackpoints), so imports match the watch;
+ * - only silences over 2 minutes count as lost signal (watches record a
+ *   point every 1–30 s with "smart recording");
+ * - without device distance, dense tracks (median interval ≤ 1.5 s, i.e.
+ *   phone recordings with raw jitter) keep the phone filters, while sparse
+ *   tracks (already filtered by the watch) add the straight-line distance
+ *   between points with no smoothing or jitter thresholds, which would
+ *   otherwise cut corners and under-count by ~5%.
+ * Jump rejection, auto-pause, splits and elevation are unchanged.
+ */
+export const IMPORT_TRACK_OVERRIDES: Partial<TrackEngineConfig> = {
+  gapMs: 120_000,
+  useDeviceDistance: true,
+}
+
+export const SPARSE_IMPORT_INTERVAL_MS = 1500
+
+export const SPARSE_IMPORT_OVERRIDES: Partial<TrackEngineConfig> = {
+  smoothingWindow: 1,
+  minStepM: 0,
+  movingChordAccuracyFactor: 0,
+  stationaryAccuracyFactor: 0,
 }
 
 /** Defaults with selected overrides (tests, tuning, user auto-pause choice). */

@@ -1,8 +1,70 @@
 # Plan: GPS Run Recording, Google Health Sync, File Export/Import, and Run Snapshots
 
-**Status:** Revision 2.5 (26 Dec 2026). M0 in progress (spike kit in [`spikes/`](spikes/README.md)). M1 engine, M2 data model/sync, M3 run detail and M4 web recorder landed with tests; `npm install`, database tests, lint, a browser run and outdoor field tests on a phone are pending. Progress is tracked against the milestones in [§5](#5-milestones).
+**Status:** Revision 3.2 (26 Dec 2026). M0 in progress (spike kit in [`spikes/`](spikes/README.md)). M1–M5 and M7–M13 code landed with tests (engine, data model/sync, run detail, web recorder, Android recorder, file export/import). Pending on a developer machine: `npm install`, database tests, lint, the first Gradle build of the native code, and outdoor tests on phones. Progress is tracked against the milestones in [§5](#5-milestones).
 
 **Priority platforms:** **Android (native)** and **web (browser/PWA)**. iOS recording uses the same engine and follows in Milestone M12.
+
+## Revision 3.2 (26 Dec 2026)
+
+- History PR badges added (M13 complete in code).
+- **Everything still open is outside what can be done without hardware:** compiling the Java/Kotlin (Gradle, JDK, Android SDK) and Swift (Xcode), the M0 spikes, all device and field tests (M3–M13), the database test run (needs WebAssembly/Postgres), the regression run, store forms and rollouts. They are listed in order, with commands and targets, in `trakio-your-steps.md` (Phases 1–12). Milestones stay ◐ until those results are recorded in §10.
+
+## Revision 3.1 (26 Dec 2026)
+
+All remaining milestones have code: **M9** Health Connect write, **M10** Health Connect import, **M11** release prep, **M12** iOS recorder, **M13** extras. None of the native code (Java, Kotlin, Swift) has been compiled yet, and nothing has run on a device; the TypeScript side is unit-tested.
+
+- **Health Connect: thin Kotlin, logic in TypeScript.** `TrakioHealthConnectPlugin.kt` only converts JSON ⇄ records; `lib/health/healthConnectMapping.ts` decides what to write and how to read (tested), `lib/health/healthSync.ts` owns the queue and import (tested with a fake plugin). Kotlin comes from AGP 9's built-in Kotlin support: `.kt` files compile with no `kotlin-android` plugin. Libraries: `connect-client` 1.1.0 (stable), coroutines 1.10.2.
+- **Write (M9):** opt-in, Trakio-recorded runs only (imports are never written back). One session (route, laps, pause segments, title, notes plus "Effort n/10"), distance per lap, speed and heart-rate series split into records of at most 1 000 samples or one hour, and elevation gained. Client record ids are `trakio:<uuid>:<kind>[:i]` with `clientRecordVersion` = the last edit time, so edits replace the earlier version. A run whose route isn't on the phone waits (`stream_needed`): writing a session without its route would delete the route Health Connect already has. Missing permission keeps the run pending (`permission`) and it is retried; deletes remove every client id written. Turning export on queues the last 30 days.
+- **Import (M10):** running and treadmill sessions from the last 30 days, excluding Trakio's own (package or `trakio:` client id). Metrics are read from the same app within the session only. Fine-grained distance records (≥ 3, median ≤ 5 min) become the device distance along the route, so imports match the watch, as with FIT/TCX in M7. Pause/rest segments become pauses. Without route access the run is imported without a map and the user is told. Dedupe: `source_uid = hc:<record id>` (also enforced on the server by the M7 migration) plus the soft check across sources; a match is skipped, never overwritten. Foreground only: app open (if enabled) and **Sync now** on the new **Google Health** screen (`/health`).
+- **M11:** `docs/store-and-privacy.md` (privacy policy sections, Play Data safety, foreground-service and Health Connect declarations, App Store labels and review notes), `docs/release-checklist.md`, the in-app **Recording runs** help page (`/help/recording`), `public/_headers` with `Permissions-Policy`, a service-worker test that map tiles never reach the cache, and a database test for Health Connect duplicates. Store submissions and the staged rollout are manual.
+- **M12 iOS:** `TrakioRunRecorderPlugin.swift` implements the same plugin interface as Android, so the JS recorder is shared. It uses When In Use location with the `location` background mode (blue indicator), asks for temporary full accuracy when precise location is off, and reads `CMAltimeter` pressure for elevation. Recording files are kept in Application Support with backup excluded. It's registered through `TrakioBridgeViewController`, with the Info.plist keys added. Known limit: CLLocation has no monotonic clock, so session time comes from fix timestamps; a manual clock change mid-run is the edge case.
+- **M13 extras:** best efforts (400 m to marathon, moving time, interpolated) with PR / 2nd / 3rd badges among runs opened on that device. A km/mi switch drives every shared formatter, and splits are re-cut per mile from the stream. Terrain elevation for runs without a barometer is display-only (saved measured values stay immutable): an Open-Meteo-compatible service, configurable, whose terms need checking. Bluetooth heart-rate straps use Web Bluetooth in Chrome and a native GATT client on Android (the WebView has no Web Bluetooth); readings go into the run's heart-rate channel. Strap readings aren't saved to a file, so a killed run keeps its GPS but loses the strap heart rate.
+
+## Revision 3.0 (26 Dec 2026)
+
+- **M8 run snapshots landed** (`src/features/running/snapshot/`): *Share image* on the run detail page opens a preview with an **Include map and route** switch (on, with a privacy note); Android shares through the share sheet (which includes saving), browsers use Web Share where it takes files, otherwise download. If the image can't be made, the run can be shared as text.
+- **Renderer is plain Canvas 2D with no DOM** (`renderSnapshot.ts`): measured layout → draw. Unit-tested with a recording fake canvas; checked visually in development with the app's own fonts (dark/light, map, route-only, no route, 600 m, 5 km, marathon, imported watch and treadmill runs).
+- **Contents:** title, date, source; map (or the route drawn from GPS with an honest "no map" label); every summary metric the detail page shows; pace bars per km (only with ≥ 2 full km; scaled to the run's own speed range, at least 10%, so a one-second difference doesn't look dramatic) with an average line; the full split table (1 column ≤ 14 splits, 2 columns ≤ 50, 3 beyond, with elevation/HR dropped at 3); elevation and heart-rate charts (plus pace when there are no bars); effort and notes; "Made with Trakio" and the map attribution in the footer (the map's HTML attribution control isn't part of the canvas).
+- **Memory limits:** pixel ratio up to 2, lowered so the canvas stays under 16 M pixels and 16 000 px per side (a 42 km run with long notes is ~4 400 × 1 080 logical at 1.75×). Canvases are released straight after encoding.
+- **Map capture** renders an off-screen MapLibre map at the final pixel ratio, waits for idle (12 s timeout), copies it, and falls back to the route diagram when offline, without WebGL, on style/tile errors, when the canvas would be tainted (no CORS) or when the copy is blank. Route layers are shared with the detail map (`routeLayers.ts`). Attribution is read from the style, else `VITE_MAP_ATTRIBUTION` / the OpenFreeMap default.
+- Switching the route off removes the route block entirely, not just the map tiles.
+
+## Revision 2.9 (26 Dec 2026)
+
+- **M6a tooling built** (`docs/m6-field-testing.md` §2): field-test mode with event log and *Share trace* (`/diagnostics`, opened by tapping "Before you start" seven times); barometer in the production service feeding saved runs' elevation; Location-switched-off detection (notification, Start blocked, warning during a run); background-restriction check with per-brand battery guidance; field fixture replay test; `npm run tune` sweep and single-trace report; trace anonymiser; screen-off batching experiment.
+- **Anonymise by shifting longitude, not by trimming.** Cutting 300 m off each end (Revision 2.8) would change every trace's distance and make reference distances useless, and a track run would vanish entirely. Shifting all longitudes by one offset keeps every great-circle distance exactly, so anonymised traces still test distance; wall times move to 2000. Trimming remains an option for bug-repro traces.
+- **Event log and barometer are recorded for every run** (a few KB, app-private, deleted with the session) so a run that fails in the field can be explained if field-test mode was on; they are only kept after the run in field-test mode.
+- **Manual pauses aren't in the native trace**, so field-test runs don't use manual pause.
+- Battery guidance wording is provisional (`verified: false`) until scenario R6 confirms each path on a phone.
+
+## Revision 2.8 (26 Dec 2026)
+
+- **M6 planned in detail** in [`docs/m6-field-testing.md`](docs/m6-field-testing.md): phases M6a–M6e, a five-slot device matrix, six reference routes, accuracy tests A1–A9, reliability scenarios R1–R14, battery tests B1–B3, tuning rules and result tables.
+- **Tooling comes first (M6a).** Reviewing the M5 code against §3.5 found gaps that would make field failures unexplainable: the production service keeps no raw trace after saving and logs no events (screen, Doze, battery, location toggle), doesn't read the **barometer** (§3.5.4; needed for the elevation target), doesn't notice **Location being switched off** mid-run, and doesn't check **background restriction** (Samsung/Xiaomi "Restricted" battery). These are M6a tasks, not M5 bugs to patch blind.
+- **Pass/fail uses the production engine's distance**, reproduced from a trace with `npm run tune -- --trace`; the M0 analyzer stays for coverage, accuracy, gaps and battery.
+- **Reference data through M7:** the reference watch's FIT is imported into a test account, so watch and phone runs compare in the app and in the tools.
+- **Privacy:** only traces trimmed 300 m from start and finish (with shifted dates) are committed as fixtures; routes start and finish in public places.
+- Estimate raised from 5–8 d to 8–11 d (tooling plus a five-phone matrix).
+
+## Revision 2.7 (26 Dec 2026)
+
+- **M7 file export and import landed** (see the M7 section in §5). Code lives in `src/lib/running/files/` (one folder for both directions, instead of `export/` and `import/`), the export dialog in `src/features/running/detail/ExportRunDialog.tsx`, import in `src/features/running/import/`, and file delivery in `src/lib/native/shareFile.ts` (reused by M8 snapshots).
+- **Own small XML reader instead of `DOMParser`.** It runs identically in browsers, the Android WebView and Node tests (no jsdom), never expands custom entities, and caps nesting. GPX/TCX writers build strings with strict escaping and finite-number checks.
+- **FIT via `fit-file-parser` (MIT), lazy-loaded.** Garmin's official `@garmin/fitsdk` was considered but its licence restricts redistribution and treats the SDK as confidential, which doesn't fit a public web bundle. The library is only loaded when a FIT file is picked.
+- **Imports keep the watch's distance.** Re-applying the phone jitter filters to watch tracks under-counted a real Garmin run by 8.6% (sparse "smart recording" points read as signal gaps, and thresholds cut corners). Imported traces (`platform: 'import'`) now use an import profile chosen from the data, so re-processing a saved import gives the same numbers: device cumulative distance where the file has it (FIT records, TCX trackpoints); gaps only after 2 minutes of silence; for GPX without distance, phone filters for dense tracks (median interval ≤ 1.5 s) and straight-line distance for sparse ones. Stream v1 gains an optional `gps.distance_m` column (backwards compatible). Phone recordings are unaffected (all engine tests unchanged).
+- **Moving time for imports follows Trakio's auto-pause** plus the file's own pauses (FIT timer stop/start, track breaks within a TCX lap, GPX segment breaks). Runs without a route use the file's distance and timer.
+- **Duplicates:** same file = SHA-256 of normalised content (`source_uid = file:<hex>`), blocked with "Open it"; same run from another source = start within 2 min and similar distance/time, warned with "Import anyway" (`findDuplicateRun`, reused by M10). New additive migration `20261228000000_run_activity_import_dedupe.sql` replaces `save_run_activity` so a second device importing the same file offline gets `status: 'duplicate'` instead of a unique-index error; the client drops its copy.
+- **Android picker is unfiltered.** Capacitor's file chooser maps `accept` extensions through Android's MIME table, which knows none of `.gpx/.tcx/.fit`; with a filter the picker would show nothing. Browsers get the filter.
+- **Shared files stay in the app cache until the next launch** (an email draft may read the attachment after the share sheet closes), then `cleanUpSharedFiles` empties `cache/exports`.
+
+## Revision 2.6 (26 Dec 2026)
+
+- M5 Android recorder added (see the M5 section in §5 and `docs/native.md`).
+- **Java, not Kotlin, for now.** The app module is Java-only and AGP 9 changes how Kotlin is set up; adding Kotlin is deferred to M9, where Health Connect needs it and the build can be verified. The recorder plugin and service are plain Java.
+- **One state machine.** The native service only collects and stores fixes; pauses, auto-pause, splits, live values and saving stay in `src/lib/running/recorder.ts`. Native fixes carry their own session time, so a late batch after the WebView slept is placed correctly; the JS clock re-syncs to the service on every poll.
+- **Warm-up runs the service in preview mode** (notification "Getting GPS ready"), so the GPS chip works before Start with one location code path.
+- **No sticky restart.** Android 14 doesn't allow a location foreground service to restart itself from the background, so after an OS kill the app offers recovery from the saved file and the lost time is a gap (§3.7 said "restart as needed").
+- Notification pause/resume actions are not added yet.
 
 ## Revision 2.5 (26 Dec 2026)
 
@@ -667,6 +729,8 @@ Create a local Capacitor plugin, e.g. `TrakioHealthConnect`, using AndroidX Heal
 
 ### 3.10 File export and import
 
+> Implemented in M7. Deviations from the text below (folder layout, XML reader, FIT library, import distance rules) are listed under Revision 2.7.
+
 Create pure formatters under `src/lib/running/export/` taking an `ActivityExportData` object; they must be testable in Node.
 
 #### TCX (primary)
@@ -704,6 +768,8 @@ Create pure formatters under `src/lib/running/export/` taking an `ActivityExport
 - Limits: reject files over 25 MB or 200 km / 24 h (matching `free_runs` constraints) with a clear message.
 
 ### 3.11 Snapshot renderer
+
+> Implemented in M8; decisions in Revision 3.0.
 
 Use a pure `SnapshotModel` and a lazy-loaded renderer so the main planner bundle stays small.
 
@@ -777,15 +843,15 @@ Estimates are focused developer time for one experienced developer familiar with
 | M2 | Data model, local storage and sync | Shared | 5–7 d | M1 | ◐ Code, type-check and unit tests done; DB tests, `test:restore` and a live Supabase check pending |
 | M3 | Run detail page and history integration | Web, Android | 4–6 d | M2 | ◐ Code, type-check, unit and render tests done; `npm install`, build and browser checks pending |
 | M4 | Web recorder (screen-on) | Web | 4–6 d | M1–M3 | ◐ Code, type-check, unit and render tests done; build and field test pending |
-| M5 | Android native recorder | Android | 8–12 d | M1–M3 | ☐ Not started |
-| M6 | Android hardening and field accuracy validation | Android | 5–8 d | M5 | ☐ Not started |
-| M7 | File export and import | Web, Android | 5–7 d | M2, M3 | ☐ Not started |
-| M8 | Run snapshot sharing | Web, Android | 5–8 d | M3 | ☐ Not started |
-| M9 | Health Connect write | Android | 5–8 d (incl. moved spike) | M5 | ☐ Not started |
-| M10 | Health Connect import | Android | 6–10 d | M9 | ☐ Not started |
-| M11 | QA, compliance and release prep | Web, Android | 5–8 d (overlaps) | M0–M7 (R1); M8–M10 (R2) | ☐ Not started |
-| M12 | iOS native recorder | iOS | 8–12 d | M5, M6 | ☐ Not started |
-| M13 | Optional Strava-parity extras | Varies | Per item | R1 | ☐ Not started |
+| M5 | Android native recorder | Android | 8–12 d | M1–M3 | ◐ Code, TS type-check and tests done; first Gradle build and device runs pending |
+| M6 | Android hardening and field accuracy validation | Android | 8–11 d | M5 | ◐ M6a tooling built; field sessions not started |
+| M7 | File export and import | Web, Android | 5–7 d | M2, M3 | ◐ Code + tests done; external-tool and device checks pending |
+| M8 | Run snapshot sharing | Web, Android | 5–8 d | M3 | ◐ Code + tests done; device checks pending |
+| M9 | Health Connect write | Android | 5–8 d (incl. moved spike) | M5 | ◐ Code + tests done; Gradle build and device tests pending |
+| M10 | Health Connect import | Android | 6–10 d | M9 | ◐ Code + tests done; real watch app test pending |
+| M11 | QA, compliance and release prep | Web, Android | 5–8 d (overlaps) | M0–M7 (R1); M8–M10 (R2) | ◐ Docs, headers and tests done; regression run and store submissions pending |
+| M12 | iOS native recorder | iOS | 8–12 d | M5, M6 | ◐ Swift plugin done; Xcode build and iPhone tests pending |
+| M13 | Optional Strava-parity extras | Varies | Per item | R1 | ◐ All four extras built; device tests pending |
 
 Update the Status column as work lands (☐ Not started → ◐ In progress → ☑ Done).
 
@@ -903,104 +969,108 @@ Goal: accurate recording in a mobile browser while the screen is on.
 
 Goal: screen-locked recording on Android that matches dedicated running apps.
 
-- [ ] Enable Kotlin in the app module; add `play-services-location`.
-- [ ] `TrakioRunRecorder` Capacitor plugin + `RunRecorderService` (foreground, type `location`) per §3.7/§3.5.4: fused provider, platform GPS fallback, mock rejection, monotonic timestamps, MSL altitude, barometer, durable append-only batches, atomic metadata, state machine (`idle → starting → recording ⇄ paused → finalizing`, `recoverable`).
-- [ ] Manifest: location, foreground-service, foreground-service-location and notification permissions; service declaration; keep backup rules.
-- [ ] Ongoing notification with elapsed time; tap opens `/record`.
-- [ ] Permission flows: precise vs approximate handling, notification permission, settings deep links; no background-location request.
-- [ ] Typed TS wrapper `src/lib/native/runRecorder.ts`, platform-gated; JS catches up from native state on resume.
-- [ ] Launch/resume check for recoverable sessions; Android back on `/record` minimises without stopping.
-- [ ] Kotlin unit tests for batch writer/recovery and state machine.
+**Code:** `android/app/src/main/java/com/trakio/app/run/` (`RunRecorderPlugin.java`, `RunRecorderService.java`, `RecordingFiles.java`, `Fix.java`, `RecorderState.java`), `MainActivity.java` (plugin registration), `AndroidManifest.xml` (permissions, service), `app/build.gradle` + `variables.gradle` (`play-services-location 21.3.0`); `src/lib/native/runRecorder.ts` (wrapper, app-start check), `src/features/running/record/androidDeps.ts` (adapter, recovery merge); recorder, store, page and view changes for batched source-timed fixes, lifecycle hooks, Android permissions, notification and battery guidance.
 
-**Exit:** a 30-min run with the screen locked on a physical Android 14+ phone records ≥ 95% of seconds, saves once, and appears in history/detail; killing the process mid-run recovers without loss or duplication.
+- [x] Location foreground service (type `location`): fused provider 1 s / 0 m / high accuracy, platform GPS fallback without Play services, mock flag, `elapsedRealtimeNanos` timing, sea-level altitude on API 34+, vertical accuracy, ongoing notification with timer (tap opens the app).
+- [x] Durable, append-only session file in app-private storage (flush every 5 fixes) plus in-memory copy; atomic session marker; torn last line tolerated.
+- [x] Manifest: fine + coarse location, foreground service + foreground service location, post notifications; service declared; backup rules unchanged. **No `ACCESS_BACKGROUND_LOCATION`.**
+- [x] Permission flow: precise vs approximate handling with settings link, notification request on Start, battery-optimisation guide.
+- [x] Typed TS wrapper, platform-gated; JS polls and catches up on resume, re-syncing its clock; shared recorder state machine unchanged in behaviour for web.
+- [x] App-start check shows "Recording · Return" when the service is still recording; `/record` reattaches silently; after an OS kill it offers recovery with the service's fixes.
+- [x] Tests: Android adapter with a fake plugin (6: preview polling, full screen-locked recording with clock sync and no duplicates, finish/clear, failure and sign-out, recovery find and merge), recorder native-source tests (3). Render check of the Android screens. Real-compiler type-check of the TypeScript (real Capacitor 9 types): 0 errors. Java written against Capacitor 9.2.1's real plugin API; brace/paren balance checked.
+- [ ] **First Gradle build of the Java code** (`npm run android:sync`, then `./gradlew assembleDebug`). No JDK or Android SDK in the build sandbox, so it has not been compiled.
+- [ ] Device checklist in `docs/native.md` on a physical Android 14+ phone (30-min screen-locked run, swipe-away, force-stop recovery, approximate location).
+- [ ] Kotlin unit tests for the file writer/recovery (deferred with Kotlin to M9; the recovery logic is covered on the JS side).
 
-### M6 — Android hardening and field accuracy validation (5–8 days)
+**Exit:** a 30-min run with the screen locked on a physical Android 14+ phone records ≥ 95% of seconds, saves once, and appears in history/detail; killing the process mid-run recovers without loss or duplication. Logic verified with a simulated service; compile and device runs pending.
 
-Goal: prove accuracy and reliability across real devices and conditions.
+### M6 — Android hardening and field accuracy validation (8–11 days)
 
-- [ ] Device matrix: Pixel (Android 14+), Samsung, one budget/older device (API 26–30), one without Play services if available.
-- [ ] Doze, battery saver, OEM killers, `onTaskRemoved`, process death, reboot during a run, phone call during a run, airplane mode/GPS toggled off.
-- [ ] Tune auto-pause and jitter thresholds against real traffic-light/stationary recordings; add the recordings as fixtures.
-- [ ] Measure all §3.5.6 targets on reference routes against the reference device; record results in this file.
-- [ ] Battery measurement for 60-min runs (screen off); fix regressions.
-- [ ] Battery-optimisation guide UX.
+Goal: prove accuracy and reliability across real devices and conditions. Full protocol, device matrix, routes, scenarios and result tables: [`docs/m6-field-testing.md`](docs/m6-field-testing.md).
 
-**Exit:** all Android §3.5.6 targets met on at least two devices; no lost or duplicated runs across the reliability checklist.
+- [x] **M6a tooling (2–3 d, first):** field-test mode with event log and *Share trace*; barometer in the production service (§3.5.4); Location-switched-off warning; background-restriction check with per-brand guidance; field fixture replay tests (`__fixtures__/field/` + `fieldTraces.test.ts`); `npm run tune` sweep and single-trace report; anonymiser; screen-off batching flag. **Pending:** Gradle build of the Java changes and a one-run check on a phone (event log, *Share trace*, barometer elevation, Location off).
+- [ ] **M6b baseline (2 d):** routes A–F (track, measured road, stationary, hilly, urban/trees, stop-start) and reliability scenarios R1–R14 on the primary phone (P1, Pixel), with a reference watch.
+- [ ] **M6c device matrix (2–3 d):** P2 Samsung, P3 aggressive OEM (Xiaomi/OnePlus), P4 API 26–30 budget phone, P5 no Play services.
+- [ ] **M6d tune and fix (1–2 d):** threshold changes only when no route class gets worse (> 0.3 pp) across all field fixtures; each change bumps `TRACK_ENGINE_VERSION`; fix reliability failures and re-run them.
+- [ ] **M6e sign-off (½ d):** results in §10, ≥ 10 trimmed field fixtures committed, OEM battery guidance written from observed R6 results, battery target confirmed (proposed ≤ 6 %/h on P1, ≤ 10 %/h elsewhere, screen off) and the batching decision (B2) recorded.
+
+**Exit:** all Android §3.5.6 targets met on P1 and P2 (each of 3 runs per route within target); R1–R14 pass on P1 and the core set on P2; no lost or duplicated runs on any device; field fixtures replay green in CI.
 
 ### M7 — File export and import (5–7 days)
 
 Goal: get runs out of and into Trakio in standard formats.
 
-- [ ] Install `@capacitor/share` and `@capacitor/filesystem`; `npm run native:sync`.
-- [ ] TCX and GPX formatters (§3.10) with fixture snapshot tests and XML well-formedness checks; gap-aware GPX segments.
-- [ ] Export sheet on detail page; native share/save; web download; temp-file cleanup.
-- [ ] GPX/TCX/FIT import parsers, dedupe, validation limits, import result summary; FIT via lazy-loaded decoder.
-- [ ] Validate exports by importing into at least two independent tools (e.g. Strava and Garmin Connect or GPX validators); validate imports with files from at least two watch brands.
+- [x] Add `@capacitor/share` and `@capacitor/filesystem` (and `fit-file-parser`) to `package.json`. **Pending:** `npm install` and `npm run android:sync` on a developer machine.
+- [x] TCX and GPX formatters (§3.10) with well-formedness and structure tests; gap-aware GPX segments; TCX laps = Trakio splits; time-only TCX trackpoints keep heart rate for runs without a route. Sample exports checked for schema element order and required fields.
+- [x] Export dialog on the detail page (TCX/GPX with reasons when unavailable, route privacy note); Android share sheet via Filesystem + Share; browser download or Web Share; cache cleanup on next launch.
+- [x] GPX/TCX/FIT import (`.gz` too), content-based format detection, 25 MB / 200 km / 24 h limits, non-running and route-only files rejected with clear messages, multi-activity note, preview with title edit, duplicate detection (same file blocked, similar run warned), saved through the M2 pipeline as `source = 'file_import'`.
+- [x] Real-device files: a Garmin GPS + HR run imports at exactly the watch's 4 835 m; a Garmin foot-pod run without GPS keeps 10 249 m, timer time, HR and cadence; a Garmin cycling file is rejected (fixtures in `src/lib/running/files/__fixtures__/`).
+- [ ] Validate exports by importing into at least two independent tools (Strava and Garmin Connect); validate imports with files from at least two watch brands (Garmin covered by fixtures; add a Coros/Suunto/Polar/Apple Watch export).
+- [ ] Try on Android: Import file (Downloads/Drive), Export → Drive/Gmail/Strava.
 
-**Exit:** export → re-import round-trip preserves route, laps and available metrics within rounding; imported runs show in history/detail/stats.
+**Exit:** export → re-import round-trip preserves route, laps and available metrics within rounding (tests: TCX distance ±2 m, split ends ±2 s, HR ±1 bpm; GPX distance within 3%); imported runs show in history/detail/stats. Code-level exit met; external-tool checks pending.
 
 ### M8 — Run snapshot sharing (5–8 days)
 
 Goal: a legible full-detail PNG of any run, generated on the device.
 
-- [ ] Snapshot model and Canvas renderer per §3.11; map capture with route-only fallback; local fonts; multi-column layout for long runs.
-- [ ] Preview dialog with Include map toggle and privacy note; native back/focus handling.
-- [ ] Share via Capacitor Share on Android, Web Share where available, download otherwise.
-- [ ] Layout tests and visual checks (light/dark, no route, 1 km, 42 km, long notes, low-memory device).
+- [x] Snapshot model and Canvas renderer per §3.11; map capture with route-only fallback; local fonts (waits for the self-hosted DM Sans / Oswald / DM Mono, 2.5 s timeout); 1–3 column split list for long runs.
+- [x] Preview dialog with Include map and route toggle and privacy note; native back/Escape and focus restoration (shared `DetailDialog`).
+- [x] Share via Capacitor Share on Android, Web Share where available, download otherwise; text share when the image fails.
+- [x] Layout tests (fake canvas: every coordinate finite and inside the image, light/dark, no route, 600 m, 3 km, marathon, long title and notes, pixel-ratio limits) and visual checks in development.
+- [ ] On devices: map capture with OpenFreeMap tiles in Chrome Android, the Android WebView and Safari (M0 S4 covers the CORS question); share to WhatsApp/Instagram/Gmail; a low-memory phone with a marathon; light/dark.
 
-**Exit:** any saved run produces a complete, legible PNG offline on Android and mobile/desktop browsers; failures degrade to route-only or text share.
+**Exit:** any saved run produces a complete, legible PNG offline on Android and mobile/desktop browsers; failures degrade to route-only or text share. Code-level exit met; device checks pending.
 
 ### M9 — Health Connect write (4–7 days)
 
 Goal: Trakio-recorded runs appear in Google Health / Health Connect.
 
-- [ ] Spike (moved from M0): Health Connect availability/SDK status, permission flow and route-consent flow on an Android 14+ device or emulator; record findings in §10.
-- [ ] `TrakioHealthConnect` Kotlin plugin, availability check, granular permissions, manifest declarations, Play Health Connect declaration and privacy copy.
-- [ ] Activity → `ExerciseSessionRecord` + route + distance/speed/HR/elevation mapper, client record IDs, update/delete, pending-retry markers.
-- [ ] Opt-in setting and per-run sync status on detail page.
-- [ ] Unit tests for mapping/batching; device tests for grant/deny/revoke/update/delete.
+- [ ] Spike on an Android 14+ device or emulator: availability, permission and route flows; record findings in §10. **Needs a device (your Phase 9).**
+- [x] `TrakioHealthConnect` Kotlin plugin (built-in Kotlin, AGP 9), availability check, granular permissions, manifest declarations, rationale / permission-usage activity; Play declaration and privacy text drafted in `docs/store-and-privacy.md`.
+- [x] Activity → session + route + laps + pauses, distance per lap, speed/HR series (chunked), elevation gained; client record ids and versions; update and delete; pending-retry states (`permission`, `stream_needed`, `error`).
+- [x] Opt-in setting (Google Health screen) and per-run status line on the detail page.
+- [x] Unit tests for mapping, chunking and the queue (fake plugin). **Pending:** Gradle build; device tests for grant/deny/revoke/update/delete.
 
-**Exit:** opted-in Android users see recorded runs with routes in Health Connect; edits/deletes resync without duplicates; denial never affects normal use.
+**Exit:** opted-in Android users see recorded runs with routes in Health Connect; edits/deletes resync without duplicates; denial never affects normal use. Code-level exit met; device checks pending.
 
 ### M10 — Health Connect import (6–10 days)
 
 Goal: runs recorded by other apps and watches appear in Trakio.
 
-- [ ] Session querying, origin filtering (exclude Trakio), route-consent flow, mapping, fingerprint dedupe, sync window and last-sync state.
-- [ ] Sync settings screen: connect, permission status, Sync now, optional import on app open; import result summary.
-- [ ] Reuse the M1 engine and M2 pipeline; handle no-route and partial-metric sessions.
-- [ ] Test with synthetic records and at least one real watch app that writes routes.
+- [x] Session querying (30 days), origin filtering (exclude Trakio), route access via the read-routes permission, mapping, `hc:<id>` + soft dedupe, last-import state.
+- [x] Google Health screen: connect, permission status, Sync now, optional import on app open, import summary.
+- [x] Reuses the M1 engine (import profile, device distance) and the M2/M7 save pipeline; no-route and partial-metric sessions handled.
+- [ ] Test with a real watch app that writes routes (e.g. Garmin Connect, Fitbit, Samsung Health) on a device.
 
-**Exit:** imported runs appear in history/detail with available route/metrics, can be exported/snapshotted, and never loop back into Health Connect.
+**Exit:** imported runs appear in history/detail with available route/metrics, can be exported/snapshotted, and never loop back into Health Connect. Code-level exit met; device checks pending.
 
 ### M11 — QA, compliance and release prep (5–8 days, overlapping)
 
-- [ ] Full regression: planner, running plans/stats/XP, modes, offline queue, native back/safe areas, service worker gating.
-- [ ] RLS/security review with cross-user tests.
-- [ ] Privacy policy and Play Data safety updates (precise location, health data); Play foreground-service (location) declaration; Health Connect declaration (R2).
-- [ ] Web: confirm HTTPS, add `Permissions-Policy` if headers are introduced, confirm the service worker does not cache map tiles in the shell cache.
-- [ ] Docs: `README.md`, `docs/native.md`, a user-facing "Recording runs" help page (web vs Android differences, precise location, battery settings).
-- [ ] Play internal testing track → closed testing → production rollout.
+- [ ] Full regression per `docs/release-checklist.md` §2 (web, Android, iOS).
+- [x] RLS/security review checklist; cross-user and duplicate-import database tests (run with `npm run test:db`).
+- [x] Privacy policy sections, Play Data safety, foreground-service and Health Connect declarations, App Store labels and review notes drafted (`docs/store-and-privacy.md`). **Pending:** publish and submit.
+- [x] Web: `public/_headers` with `Permissions-Policy`; service-worker test that tiles are never cached.
+- [x] Docs: README, `docs/native.md`, in-app **Recording runs** help page.
+- [ ] Play internal → closed → staged production rollout; TestFlight → phased release.
 
 **Exit:** §9 acceptance criteria for the release are all checked.
 
 ### M12 — iOS native recorder (8–12 days)
 
-- [ ] Swift `CLLocationManager` plugin per §3.7 iOS details; *When In Use* + background mode; temporary full accuracy; `CMAltimeter`.
-- [ ] Info.plist strings and background mode; backup exclusion of recording files.
-- [ ] Termination/force-quit recovery; device tests on a physical iPhone; reuse M6's accuracy method.
-- [ ] App Store privacy labels and location review notes.
+- [x] Swift `CLLocationManager` plugin with the Android plugin's interface; When In Use + `location` background mode; temporary full accuracy; `CMAltimeter`.
+- [x] Info.plist strings and background mode; recording files in Application Support excluded from backup; Xcode project updated.
+- [x] Termination/force-quit recovery through the shared JS recovery path (session files + `recoverable`). **Pending:** Xcode build; device tests on a physical iPhone with the M6 method.
+- [x] App Store privacy labels and location review notes drafted.
 
-**Exit:** iOS meets the Android §3.5.6 distance targets on reference routes; screen-locked runs record reliably.
+**Exit:** iOS meets the Android §3.5.6 distance targets on reference routes; screen-locked runs record reliably. Device checks pending.
 
 ### M13 — Optional Strava-parity extras (after R1)
 
-Each item is independent and can be picked up separately:
-
-- [ ] **Best efforts / PRs** — fastest 400 m, 1 km, 1 mile, 5 km, 10 km, half and full marathon from saved streams; PR badges on detail and history (3–5 d).
-- [ ] **BLE heart-rate strap** during recording — Android native and Chrome Web Bluetooth (5–8 d).
-- [ ] **Elevation correction** from a free terrain-data source for runs without a barometer (3–5 d).
-- [ ] **Imperial units** through shared formatters, mile splits (2–4 d).
+- [x] **Best efforts / PRs** — 400 m to marathon from the stream (moving time), PR/2nd/3rd among runs seen on the device, on the detail page; PR badges in the run history list.
+- [x] **BLE heart-rate strap** — Web Bluetooth in Chrome; native GATT client on Android (Nearby devices permission). Device tests pending.
+- [x] **Elevation correction** — terrain lookup for runs without a barometer, display-only; check the service's terms.
+- [x] **Imperial units** — km/mi switch for all shared formatters, mile splits on the detail page and images. Charts' distance axis stays in km.
 
 ---
 
@@ -1196,7 +1266,7 @@ Still open (defaults chosen above):
 
 ### Spike and validation results
 
-_Record M0 spike measurements and M4/M6 accuracy measurements here. `node spikes/analyze/analyze-trace.mjs <trace> --reference-km <km> --row` prints a ready-made row._
+_Record M0 spike measurements and M4/M6 accuracy measurements here. `node spikes/analyze/analyze-trace.mjs <trace> --reference-km <km> --row` prints a ready-made row. M6 also uses the accuracy, reliability and battery tables in [`docs/m6-field-testing.md` §9](docs/m6-field-testing.md#9-results-tables-copy-into-plan-10-as-they-fill); copy them here as they fill._
 
 | Date | Device / browser | Route / label | Reference distance | Trakio distance | Error | Notes |
 |---|---|---|---|---|---|---|

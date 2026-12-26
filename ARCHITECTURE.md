@@ -184,7 +184,7 @@ bottom navigation update from the registry.
 | `/workout/*` | `WorkoutPlanner` | `?tab=overview\|plan\|library`, `?week=YYYY-MM-DD`, `?exercise=<id>` |
 | `/running/*` | `RunningPage` | `?tab=week\|overview\|runs\|plans`, `?week=<1…N>` |
 | `/marathon/*` | redirect | to `/running` |
-| `/record` | `RecordPage` (lazy) | none; records a run in the browser (screen on). The recorder itself lives in `features/running/record/recorderStore.ts`, so leaving the page keeps recording; `RecordingPill` leads back |
+| `/record` | `RecordPage` (lazy) | none; records a run: in the Android app through the native location foreground service (screen may lock, `docs/native.md`), in a browser with the screen on. The recorder itself lives in `features/running/record/recorderStore.ts`, so leaving the page keeps recording; `RecordingPill` leads back |
 | `/runs/:activityId` | `RunDetailPage` (lazy) | none; a focused page outside the standard shell and the mode routes, so a recorded run opened from any mode stays on it. Back returns to the previous page, or to `/running?tab=runs` when opened directly |
 | `*` | `WorkoutPlanner` | catch-all |
 

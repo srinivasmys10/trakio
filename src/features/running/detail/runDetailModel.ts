@@ -1,4 +1,5 @@
 import { haversineM } from '../../../lib/running/geo'
+import { FEET_PER_METER, getUnits, METERS_PER_MILE } from '../../../lib/units'
 import { distanceAtTime, mergeIntervals, overlapMs } from '../../../lib/running/trackProcessing'
 import type { ActivitySource, ActivityStreamV1 } from '../../../lib/running/streamCodec'
 import type { RecordingPlatform, RunActivity } from '../../../lib/running/activityRecord'
@@ -24,27 +25,34 @@ export function formatClock(totalSeconds: number): string {
 /** "5:02 /km", or "—" when there is no pace. */
 export function formatPacePerKm(secondsPerKm: number | null): string {
   if (secondsPerKm === null || !Number.isFinite(secondsPerKm) || secondsPerKm <= 0) return '—'
-  const s = Math.round(secondsPerKm)
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} /km`
+  // Imperial: per mile (the argument is always per km).
+  const imperial = getUnits() === 'imperial'
+  const s = Math.round(imperial ? secondsPerKm * (METERS_PER_MILE / 1000) : secondsPerKm)
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} ${imperial ? '/mi' : '/km'}`
 }
 
 /** "5.01 km" (two decimals; one under 10 m resolution never matters for a run). */
 export function formatDistanceKm(metres: number): string {
+  if (getUnits() === 'imperial') return `${(Math.max(0, metres) / METERS_PER_MILE).toFixed(2)} mi`
   return `${(Math.max(0, metres) / 1000).toFixed(2)} km`
 }
 
 /** Split distance: "1 km" for a full split, "0.48 km" for a partial one. */
 export function formatSplitDistance(metres: number, isPartial: boolean): string {
-  return isPartial ? `${(metres / 1000).toFixed(2)} km` : `${Math.round(metres / 1000)} km`
+  const safe = Number.isFinite(metres) ? Math.max(0, metres) : 0
+  if (getUnits() === 'imperial') return isPartial ? `${(safe / METERS_PER_MILE).toFixed(2)} mi` : `${Math.round(safe / METERS_PER_MILE)} mi`
+  return isPartial ? `${(safe / 1000).toFixed(2)} km` : `${Math.round(safe / 1000)} km`
 }
 
 export function formatMetres(metres: number): string {
+  if (getUnits() === 'imperial') return `${Math.round(metres * FEET_PER_METER)} ft`
   return `${Math.round(metres)} m`
 }
 
 export function formatSignedMetres(metres: number): string {
-  const r = Math.round(metres)
-  return r > 0 ? `+${r} m` : r < 0 ? `−${Math.abs(r)} m` : '0 m'
+  const unit = getUnits() === 'imperial' ? 'ft' : 'm'
+  const r = Math.round(unit === 'ft' ? metres * FEET_PER_METER : metres)
+  return r > 0 ? `+${r} ${unit}` : r < 0 ? `−${Math.abs(r)} ${unit}` : `0 ${unit}`
 }
 
 /** "Sat 27 Dec 2026 · 6:30 am", in the timezone the run was recorded in. */
@@ -102,7 +110,7 @@ export function summaryMetrics(a: RunActivity): MetricItem[] {
   const avgPace = a.distanceM > 0 && a.movingS > 0 ? a.movingS / (a.distanceM / 1000) : null
   if (avgPace !== null) out.push({ id: 'pace', label: 'Average pace', value: formatPacePerKm(avgPace) })
   const best = bestFullSplit(a.splits)
-  if (best) out.push({ id: 'best', label: 'Fastest km', value: formatPacePerKm(best.paceSPerKm) })
+  if (best) out.push({ id: 'best', label: getUnits() === 'imperial' ? 'Fastest mile' : 'Fastest km', value: formatPacePerKm(best.paceSPerKm) })
   if (a.elevationGainM !== null) out.push({ id: 'gain', label: 'Elevation gain', value: formatMetres(a.elevationGainM) })
   if (a.elevationLossM !== null) out.push({ id: 'loss', label: 'Elevation loss', value: formatMetres(a.elevationLossM) })
   if (a.avgHeartRateBpm !== null) out.push({ id: 'hr', label: 'Average heart rate', value: `${Math.round(a.avgHeartRateBpm)} bpm` })
@@ -158,12 +166,23 @@ export interface SplitTable {
 }
 
 export function splitTable(splits: readonly TrackSplit[]): SplitTable {
-  const full = splits.filter(s => !s.isPartial && s.paceSPerKm !== null)
-  const paces = full.map(s => s.paceSPerKm ?? 0)
-  const fastest = paces.length ? Math.min(...paces) : null
-  const slowest = paces.length ? Math.max(...paces) : null
-  const speeds = splits.map(s => (s.paceSPerKm ? 1 / s.paceSPerKm : 0))
-  const maxSpeed = Math.max(0, ...speeds)
+  const validPace = (s: TrackSplit) => s.paceSPerKm !== null && Number.isFinite(s.paceSPerKm) && s.paceSPerKm > 0
+  const full = splits.filter(s => !s.isPartial && validPace(s))
+  let fastest: number | null = null
+  let slowest: number | null = null
+  for (const s of full) {
+    const pace = s.paceSPerKm
+    if (pace === null) continue
+    if (fastest === null || pace < fastest) fastest = pace
+    if (slowest === null || pace > slowest) slowest = pace
+  }
+  const speeds: number[] = []
+  let maxSpeed = 0
+  for (const s of splits) {
+    const speed = validPace(s) && s.paceSPerKm ? 1 / s.paceSPerKm : 0
+    speeds.push(speed)
+    if (speed > maxSpeed) maxSpeed = speed
+  }
   const rows = splits.map((s, i): SplitRow => ({
     index: s.index,
     label: s.isPartial ? `${s.index} (part)` : String(s.index),
@@ -200,6 +219,8 @@ export interface RouteGeometry {
   finish: { x: number; y: number }
   /** [lon, lat] lines per segment, for the map. */
   lines: [number, number][][]
+  /** The same segments projected into the viewBox, for canvas drawing (snapshots). */
+  projected: { x: number; y: number }[][]
 }
 
 interface LatLon {
@@ -210,10 +231,13 @@ interface LatLon {
 
 /** Keeps at most `max` points per line, always including both ends. */
 function decimate<T>(points: readonly T[], max: number): T[] {
-  if (points.length <= max) return [...points]
-  const step = (points.length - 1) / (max - 1)
+  const limit = Number.isFinite(max) ? Math.floor(max) : max === Infinity ? points.length : 0
+  if (points.length === 0 || limit <= 0) return []
+  if (points.length <= limit) return [...points]
+  if (limit === 1) return [points[0]]
+  const step = (points.length - 1) / (limit - 1)
   const out: T[] = []
-  for (let i = 0; i < max; i++) out.push(points[Math.round(i * step)])
+  for (let i = 0; i < limit; i++) out.push(points[Math.round(i * step)])
   return out
 }
 
@@ -228,10 +252,16 @@ export function routeGeometry(points: readonly LatLon[], width = 600, padding = 
   const kx = Math.cos((lat0 * Math.PI) / 180)
   const xs = points.map(p => p.lon * kx)
   const ys = points.map(p => -p.lat)
-  const minX = Math.min(...xs)
-  const maxX = Math.max(...xs)
-  const minY = Math.min(...ys)
-  const maxY = Math.max(...ys)
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (let i = 0; i < xs.length; i++) {
+    if (xs[i] < minX) minX = xs[i]
+    if (xs[i] > maxX) maxX = xs[i]
+    if (ys[i] < minY) minY = ys[i]
+    if (ys[i] > maxY) maxY = ys[i]
+  }
   const spanX = Math.max(maxX - minX, 1e-9)
   const spanY = Math.max(maxY - minY, 1e-9)
   const inner = width - 2 * padding
@@ -252,14 +282,17 @@ export function routeGeometry(points: readonly LatLon[], width = 600, padding = 
   }
   const paths: string[] = []
   const lines: [number, number][][] = []
+  const projected: { x: number; y: number }[][] = []
   for (const seg of segments) {
     const kept = decimate(seg, maxPointsPerSegment)
     if (kept.length >= 2) {
-      paths.push(kept.map((idx, j) => { const p = project(idx); return `${j === 0 ? 'M' : 'L'}${p.x} ${p.y}` }).join(' '))
+      const pts = kept.map(project)
+      paths.push(pts.map((p, j) => `${j === 0 ? 'M' : 'L'}${p.x} ${p.y}`).join(' '))
+      projected.push(pts)
+      lines.push(kept.map(idx => [points[idx].lon, points[idx].lat]))
     }
-    lines.push(kept.map(idx => [points[idx].lon, points[idx].lat]))
   }
-  return { width, height, paths, start: project(0), finish: project(points.length - 1), lines }
+  return { width, height, paths, start: project(0), finish: project(points.length - 1), lines, projected }
 }
 
 // ─── Chart series ─────────────────────────────────────────────────────────────
@@ -293,17 +326,26 @@ function mean(values: readonly number[]): number {
 
 function finish(id: ChartSeries['id'], label: string, unit: string, invert: boolean, parts: SeriesPoint[][], format: (y: number) => string, describe: (min: number, max: number) => string): ChartSeries | null {
   const kept = parts.filter(p => p.length >= 2)
-  const ys = kept.flat().map(p => p.y)
-  if (ys.length < 2) return null
-  const min = Math.min(...ys)
-  const max = Math.max(...ys)
+  let count = 0
+  let min = Infinity
+  let max = -Infinity
+  for (const part of kept) {
+    for (const p of part) {
+      count++
+      if (p.y < min) min = p.y
+      if (p.y > max) max = p.y
+    }
+  }
+  if (count < 2) return null
   return { id, label, unit, invert, parts: kept, min, max, format, summary: describe(min, max) }
 }
 
 /** Averages points into roughly `MAX_CHART_POINTS` distance buckets across the run. */
 function bucket(parts: SeriesPoint[][], totalKm: number): SeriesPoint[][] {
   const width = totalKm / MAX_CHART_POINTS
-  if (!(width > 0)) return parts
+  if (!(width > 0) || !Number.isFinite(width)) {
+    return parts.map(part => decimate(part, MAX_CHART_POINTS))
+  }
   return parts.map((part) => {
     const out: SeriesPoint[] = []
     let key = -1
@@ -316,7 +358,7 @@ function bucket(parts: SeriesPoint[][], totalKm: number): SeriesPoint[][] {
       xs.push(p.x); ys.push(p.y)
     }
     flush()
-    return out
+    return out.length > MAX_CHART_POINTS ? decimate(out, MAX_CHART_POINTS) : out
   })
 }
 
@@ -414,6 +456,8 @@ export function chartSeries(processed: ProcessedTrack, stream: ActivityStreamV1)
 
 export interface ChartGeometry {
   paths: string[]
+  /** The same parts as points in the 100×100 box (canvas drawing). */
+  lines: { x: number; y: number }[][]
   /** Y-axis labels, top to bottom. */
   yLabels: string[]
   /** X-axis labels (km), left to right. */
@@ -425,19 +469,23 @@ export function chartGeometry(series: ChartSeries, totalKm: number): ChartGeomet
   const pad = (series.max - series.min) * 0.08 || 1
   const lo = series.min - pad
   const hi = series.max + pad
-  const xMax = Math.max(totalKm, ...series.parts.flat().map(p => p.x), 0.001)
+  let xMax = Math.max(Number.isFinite(totalKm) ? totalKm : 0, 0.001)
+  for (const part of series.parts) {
+    for (const p of part) if (p.x > xMax) xMax = p.x
+  }
   const y = (v: number) => {
     const t = (v - lo) / (hi - lo)
     return Math.round((series.invert ? t : 1 - t) * 1000) / 10
   }
   const x = (v: number) => Math.round((v / xMax) * 1000) / 10
-  const paths = series.parts.map(part => part.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(p.x)} ${y(p.y)}`).join(' '))
+  const lines = series.parts.map(part => part.map(p => ({ x: x(p.x), y: y(p.y) })))
+  const paths = lines.map(line => line.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x} ${p.y}`).join(' '))
   const top = series.invert ? lo : hi
   const bottom = series.invert ? hi : lo
   const step = xMax <= 3 ? 0.5 : xMax <= 10 ? 1 : xMax <= 25 ? 5 : 10
   const xLabels: string[] = []
   for (let k = 0; k <= xMax + 1e-9; k += step) xLabels.push(`${Math.round(k * 10) / 10}`)
-  return { paths, yLabels: [series.format(top), series.format((top + bottom) / 2), series.format(bottom)], xLabels }
+  return { paths, lines, yLabels: [series.format(top), series.format((top + bottom) / 2), series.format(bottom)], xLabels }
 }
 
 /** A few evenly spaced rows of a series, for the accessible data table. */

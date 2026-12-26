@@ -6,6 +6,9 @@ def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
 def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+def healthConnectVersion = rootProject.ext.has('healthConnectVersion') ? rootProject.ext.healthConnectVersion : '1.1.0'
+def coroutinesVersion = rootProject.ext.has('coroutinesVersion') ? rootProject.ext.coroutinesVersion : '1.10.2'
+def playServicesLocationVersion = rootProject.ext.has('playServicesLocationVersion') ? rootProject.ext.playServicesLocationVersion : '21.3.0'
 
 android {
     namespace = "com.trakio.app"
@@ -36,6 +39,11 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    // Run recorder (M5): fused location; the service falls back to the platform GPS provider without Play services.
+    implementation "com.google.android.gms:play-services-location:$playServicesLocationVersion"
+    // Health Connect (M9/M10). Kotlin is built into AGP 9: .kt files compile without the kotlin-android plugin.
+    implementation "androidx.health.connect:connect-client:$healthConnectVersion"
+    implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:$coroutinesVersion"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

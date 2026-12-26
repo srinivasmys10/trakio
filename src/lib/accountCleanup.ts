@@ -14,8 +14,8 @@ export async function clearAccountLocalState(offlineUserId: string | null): Prom
   // Stop a live recorder first so it cannot write the old account's run back
   // after the offline store is cleared.
   try {
-    const { disposeActiveRecorder } = await import('../features/running/record/recorderStore')
-    disposeActiveRecorder()
+    const { disposeActiveRecorderAndFlush } = await import('../features/running/record/recorderStore')
+    await disposeActiveRecorderAndFlush()
   } catch {
     /* recorder never loaded */
   }

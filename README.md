@@ -69,15 +69,31 @@ authentication and Postgres data.
   saved default mode per account.
 - Run logs everywhere: free runs and plan sessions with distance, duration,
   notes and average pace. Deleting a run offers Undo.
-- Record a run in the browser (`/record`, phones, screen on): GPS status,
-  live distance/time/pace/splits and route, pause and auto-pause, screen kept
-  awake, screen-off time shown as a gap (never guessed), recovery after a
-  reload or crash. Desktop browsers can view runs but not record.
+- Record a run (`/record`): GPS status, live distance/time/pace/splits and
+  route, pause and auto-pause, recovery after a crash. In the Android app the
+  screen can lock (native location foreground service, see `docs/native.md`);
+  in a phone browser the screen stays on and screen-off time is shown as a gap,
+  never guessed. Desktop browsers can view runs but not record.
 - Recorded run detail (`/runs/:id`): route (drawn offline, with a MapLibre map
   when online), summary, kilometre splits, pace/elevation/heart-rate charts,
   notes and effort, editable title/notes/effort, delete with Undo. Linked from
   the run history in the standard app and every mode. Map style is set with
   `VITE_MAP_STYLE_URL` (see `.env.example`).
+- Export a run as **TCX or GPX** (route, laps, heart rate, cadence) for Strava,
+  Garmin Connect and others, and **import GPX, TCX or FIT** files (also `.gz`)
+  from other apps and watches, with a preview and duplicate check. Files are
+  made and read on the device; nothing is uploaded except the saved run.
+- **Google Health** (Android, optional): save runs recorded with Trakio to
+  Health Connect (with route, heart rate and elevation; edits and deletes sync)
+  and bring in runs from watches and other apps from the last 30 days.
+- iPhone app records with the screen locked (When In Use location with the
+  background location mode), sharing the same recorder as Android.
+- Best efforts (400 m to marathon) with personal-record badges, a km/mi
+  switch with mile splits, terrain elevation for phones without a barometer,
+  and Bluetooth heart-rate straps (Chrome and the Android app).
+- Share any run as an image (run detail → **Share image**): summary, map or
+  route, pace per km, every split, elevation/heart-rate charts and notes,
+  drawn on the device in light or dark. The map and route can be left out.
 - Six-month activity heatmap with streaks, recent sessions and per-day
   tooltips.
 - Prebuilt running plans, started this week, next week or on a date you
@@ -443,6 +459,12 @@ fresh database and verifies the rows restore identically into another one
 through PostgREST with two real Auth users against a running local Supabase
 stack.
 
+GPS field traces: `npm test` also replays every anonymised real recording in
+`src/lib/running/__fixtures__/field/` and fails if one misses its accuracy
+target. `npm run tune` sweeps engine thresholds over those traces, and
+`TRACE=run.jsonl REF_KM=4 npm run tune` reports one trace (see
+`docs/m6-field-testing.md`).
+
 There are no browser end-to-end tests; use the manual checklist below for UI
 and auth verification.
 
@@ -550,6 +572,10 @@ Run this once against the target Supabase project and deployment:
   status pill.
 
 ---
+
+## Release
+
+See `docs/release-checklist.md` and `docs/store-and-privacy.md`.
 
 ## Further reading
 

@@ -41,10 +41,10 @@ export function positionToFix(position: GeolocationPosition): LocationFix {
 }
 
 export const browserLocation: LocationSource = {
-  start: (onFix, onError) => {
+  start: (onFixes, onError) => {
     const errorKind = (code: number): LocationErrorKind => (code === 1 ? 'denied' : code === 3 ? 'timeout' : 'unavailable')
     const id = navigator.geolocation.watchPosition(
-      position => onFix(positionToFix(position)),
+      position => onFixes([positionToFix(position)]),
       error => onError(errorKind(error.code)),
       { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 },
     )

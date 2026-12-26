@@ -14,6 +14,9 @@ import { ToastProvider } from './components/Toast'
 import OfflineStatusBar from './components/OfflineStatusBar'
 import RecordingPill from './components/RecordingPill'
 import { hasSavedRecording } from './lib/offline/recordingStore'
+import { syncNativeRecordingStatus } from './lib/native/runRecorder'
+import { cleanUpSharedFiles } from './lib/native/shareFile'
+import { startHealthSync } from './lib/native/healthConnect'
 import { modeTargetForPath } from './modes/registry'
 import { usePreferredMode } from './modes/preferredMode'
 import type { NavItem, Theme } from './types'
@@ -28,6 +31,11 @@ const Running = lazy(() => import('./pages/Running'))
 // shell and the mode routes, so a run opened from any mode stays on it.
 const RunDetail = lazy(() => import('./features/running/detail/RunDetailPage'))
 const RecordRun = lazy(() => import('./features/running/record/RecordPage'))
+// M6 field-test diagnostics (Android; hidden entry from the record screen).
+const Diagnostics = lazy(() => import('./features/diagnostics/DiagnosticsPage'))
+// M9/M10 Google Health (Health Connect) settings, Android.
+const HealthSettings = lazy(() => import('./features/health/HealthSettingsPage'))
+const RecordingHelp = lazy(() => import('./features/help/RecordingHelpPage'))
 
 /** Signing out wipes this device's data for the account, including a run still being recorded: ask first. */
 async function signOutChecked(userId: string): Promise<void> {
@@ -254,6 +262,11 @@ function ModeRoute({ children }: { children: React.ReactNode }) {
 }
 
 function TrainingApp({ user }: { user: AuthUserShape }) {
+  // Android: the service may still be recording from before the app was closed.
+  useEffect(() => { void syncNativeRecordingStatus() }, [])
+  useEffect(() => { void cleanUpSharedFiles() }, [])
+  // Android: send runs waiting for Health Connect and, if enabled, import new ones.
+  useEffect(() => { startHealthSync() }, [])
   return (
     <ToastProvider>
       <Routes>
@@ -276,6 +289,9 @@ function TrainingApp({ user }: { user: AuthUserShape }) {
         <Route path="/longgame/*"  element={<ModeRoute><LongGameMode /></ModeRoute>} />
         <Route path="/runs/:activityId" element={<ErrorBoundary><Suspense fallback={<PageFallback />}><RunDetail /></Suspense></ErrorBoundary>} />
         <Route path="/record" element={<ErrorBoundary><Suspense fallback={<PageFallback />}><RecordRun /></Suspense></ErrorBoundary>} />
+        <Route path="/help/recording" element={<ErrorBoundary><Suspense fallback={<PageFallback />}><RecordingHelp /></Suspense></ErrorBoundary>} />
+        <Route path="/health" element={<ErrorBoundary><Suspense fallback={<PageFallback />}><HealthSettings /></Suspense></ErrorBoundary>} />
+        <Route path="/diagnostics" element={<ErrorBoundary><Suspense fallback={<PageFallback />}><Diagnostics /></Suspense></ErrorBoundary>} />
         <Route path="*"            element={<StandardApp user={user} />} />
       </Routes>
       <OfflineStatusBar />

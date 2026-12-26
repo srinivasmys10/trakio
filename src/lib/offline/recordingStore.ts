@@ -1,4 +1,4 @@
-import type { KnownInterruption, ManualPause, RawFix } from '../running/trackTypes'
+import type { KnownInterruption, ManualPause, RawFix, TimedValue } from '../running/trackTypes'
 import { getOfflineStorage, userScopedKey } from './storage'
 
 // ─── In-progress recording, persisted as it happens ──────────────────────────
@@ -32,6 +32,8 @@ export interface RecordingMeta {
 export interface SavedRecording {
   meta: RecordingMeta
   fixes: RawFix[]
+  /** Heart-rate samples captured by a strap during the session. */
+  heartRate?: TimedValue[]
   /** Next free chunk index (a chunk can land just before a crash stops the metadata save). */
   nextChunk?: number
 }
@@ -39,6 +41,9 @@ export interface SavedRecording {
 const META = (userId: string) => userScopedKey(userId, 'active')
 const CHUNK_PREFIX = (userId: string, id: string) => userScopedKey(userId, `chunk:${id}:`)
 const CHUNK = (userId: string, id: string, n: number) => `${CHUNK_PREFIX(userId, id)}${String(n).padStart(6, '0')}`
+const HR_KEY = (userId: string, id: string) => userScopedKey(userId, `hr:${id}`)
+const ALL_CHUNKS_PREFIX = (userId: string) => userScopedKey(userId, 'chunk:')
+const ALL_HR_PREFIX = (userId: string) => userScopedKey(userId, 'hr:')
 
 export async function saveRecordingMeta(meta: RecordingMeta): Promise<void> {
   await getOfflineStorage().put('recordings', META(meta.ownerId), meta)
@@ -46,6 +51,10 @@ export async function saveRecordingMeta(meta: RecordingMeta): Promise<void> {
 
 export async function appendRecordingChunk(userId: string, sessionId: string, index: number, fixes: readonly RawFix[]): Promise<void> {
   await getOfflineStorage().put('recordings', CHUNK(userId, sessionId, index), [...fixes])
+}
+
+export async function saveRecordingHeartRate(userId: string, sessionId: string, samples: readonly TimedValue[]): Promise<void> {
+  await getOfflineStorage().put('recordings', HR_KEY(userId, sessionId), samples.map(s => ({ ...s })))
 }
 
 /** The account's unfinished recording, with every persisted fix in order, or null. */
@@ -66,7 +75,13 @@ export async function loadSavedRecording(userId: string): Promise<SavedRecording
     if (Number.isFinite(n)) nextChunk = Math.max(nextChunk, n + 1)
   }
   fixes.sort((a, b) => a.tMs - b.tMs)
-  return { meta, fixes, nextChunk }
+  const rawHeartRate = await storage.get<TimedValue[]>('recordings', HR_KEY(userId, meta.id))
+  const heartRate = Array.isArray(rawHeartRate)
+    ? rawHeartRate.filter(s => s && typeof s.tMs === 'number' && Number.isFinite(s.tMs) && typeof s.value === 'number' && Number.isFinite(s.value))
+        .map(s => ({ tMs: s.tMs, value: s.value }))
+        .sort((a, b) => a.tMs - b.tMs)
+    : []
+  return { meta, fixes, ...(heartRate.length ? { heartRate } : {}), nextChunk }
 }
 
 export async function hasSavedRecording(userId: string): Promise<boolean> {
@@ -76,6 +91,12 @@ export async function hasSavedRecording(userId: string): Promise<boolean> {
 export async function clearSavedRecording(userId: string): Promise<void> {
   const storage = getOfflineStorage()
   const meta = await storage.get<RecordingMeta>('recordings', META(userId))
-  if (meta) await storage.deletePrefix('recordings', CHUNK_PREFIX(userId, meta.id))
+  if (meta) {
+    await storage.deletePrefix('recordings', CHUNK_PREFIX(userId, meta.id))
+    await storage.delete('recordings', HR_KEY(userId, meta.id))
+  }
+  // Also remove orphaned chunks from a previous session whose metadata was lost.
+  await storage.deletePrefix('recordings', ALL_CHUNKS_PREFIX(userId))
+  await storage.deletePrefix('recordings', ALL_HR_PREFIX(userId))
   await storage.delete('recordings', META(userId))
 }

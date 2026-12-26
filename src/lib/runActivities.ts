@@ -51,6 +51,8 @@ export interface RunActivitySummary {
   movingS: number
   source: ActivitySource
   hasRoute: boolean
+  /** Imports only: the file hash / provider record id, for duplicate checks. */
+  sourceUid?: string
 }
 
 export interface RunActivityBackup {
@@ -72,7 +74,7 @@ export interface SaveRunActivityInput {
 
 export const RUN_ACTIVITY_INDEX_KEY = 'runActivities:index'
 const INDEX_LIMIT = 1000
-const SUMMARY_COLUMNS = 'id, title, started_at, local_date, distance_m, moving_s, source, has_route'
+const SUMMARY_COLUMNS = 'id, title, started_at, local_date, distance_m, moving_s, source, has_route, source_uid'
 
 function toSummary(activity: RunActivity): RunActivitySummary {
   return {
@@ -84,24 +86,46 @@ function toSummary(activity: RunActivity): RunActivitySummary {
     movingS: activity.movingS,
     source: activity.source,
     hasRoute: activity.hasRoute,
+    ...(activity.sourceUid ? { sourceUid: activity.sourceUid } : {}),
   }
 }
 
 function summaryFromRow(row: Record<string, unknown>): RunActivitySummary | null {
   const { id, title, started_at: startedAt, local_date: localDate, distance_m: distanceM, moving_s: movingS, source } = row
   if (typeof id !== 'string' || typeof startedAt !== 'string' || typeof localDate !== 'string') return null
-  if (typeof distanceM !== 'number' || typeof movingS !== 'number') return null
+  if (typeof distanceM !== 'number' || !Number.isFinite(distanceM) || typeof movingS !== 'number' || !Number.isFinite(movingS)) return null
   if (source !== 'phone' && source !== 'health_connect' && source !== 'file_import') return null
+  const startedMs = Date.parse(startedAt)
+  if (!Number.isFinite(startedMs)) return null
+  const datePart = localDate.slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return null
+  const parsedDate = new Date(`${datePart}T00:00:00Z`)
+  if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== datePart) return null
   return {
     id,
     title: typeof title === 'string' && title ? title : 'Run',
-    startedAt: new Date(startedAt).toISOString(),
-    localDate: localDate.slice(0, 10),
+    startedAt: new Date(startedMs).toISOString(),
+    localDate: datePart,
     distanceM,
     movingS,
     source,
     hasRoute: row.has_route === true,
+    ...(typeof row.source_uid === 'string' && row.source_uid ? { sourceUid: row.source_uid } : {}),
   }
+}
+
+/** Per-user serialization for run mutations so concurrent saves/edits can't race storage or temp ids. */
+const runLocks = new Map<string, Promise<unknown>>()
+
+function withRunLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const previous = runLocks.get(userId) ?? Promise.resolve()
+  const result = previous.then(fn, fn)
+  const tail = result.then(() => undefined, () => undefined)
+  runLocks.set(userId, tail)
+  void tail.then(() => {
+    if (runLocks.get(userId) === tail) runLocks.delete(userId)
+  })
+  return result
 }
 
 /** An edit timestamp strictly after the previous one, even if the device clock went backwards. */
@@ -145,16 +169,18 @@ export async function saveRunActivity(input: SaveRunActivityInput): Promise<RunA
   if (problem) throw appError('validation', problem)
   const userId = await getAuthUserId()
 
-  const existing = await getLocalRunActivity(userId, activity.id)
-  if (existing) return existing.activity
+  return withRunLock(userId, async () => {
+    const existing = await getLocalRunActivity(userId, activity.id)
+    if (existing) return existing.activity
 
-  // Local first: stream, then activity, then the queued upload.
-  if (input.stream) {
-    await storeStream(userId, activity.id, await encodeActivityStream(input.stream), false)
-  }
-  await storeAndQueue(userId, activity, false)
-  await evictRunStreams(userId, undefined, activity.id)
-  return activity
+    // Local first: stream, then activity, then the queued upload.
+    if (input.stream) {
+      await storeStream(userId, activity.id, await encodeActivityStream(input.stream), false)
+    }
+    await storeAndQueue(userId, activity, false)
+    await evictRunStreams(userId, undefined, activity.id)
+    return activity
+  })
 }
 
 async function fetchRemoteActivity(userId: string, activityId: string): Promise<RunActivity | null> {
@@ -231,7 +257,14 @@ export async function loadRunActivityStream(activityId: string): Promise<RunStre
     return decodeLocal(local)
   }
   const record = await getLocalRunActivity(userId, activityId)
-  if (record && record.syncState === 'pending') return { status: 'none' }
+  if (record && record.syncState === 'pending') {
+    // A pending run with route/sensor data should have had its stream stored
+    // before the activity; if it is gone the local data is incomplete rather
+    // than genuinely streamless.
+    const expectsStream = record.activity.hasRoute || record.activity.avgHeartRateBpm !== null
+      || record.activity.maxHeartRateBpm !== null || record.activity.avgCadenceSpm !== null
+    return expectsStream ? { status: 'unavailable', reason: 'corrupt' } : { status: 'none' }
+  }
   if (isBrowserOffline()) return { status: 'unavailable', reason: 'offline' }
   let row: Record<string, unknown> | null
   try {
@@ -342,29 +375,31 @@ export function richRunIds(index: readonly RunActivitySummary[]): Set<string> {
  */
 export async function updateRunActivityDetails(activityId: string, input: Partial<RunActivityDetails>): Promise<RunActivity> {
   const userId = await getAuthUserId()
-  const current = await loadRunActivity(activityId)
-  if (!current) throw appError('not-found', 'That run was not found.')
-  const details = normaliseDetails({
-    title: input.title !== undefined ? input.title : current.title,
-    notes: input.notes !== undefined ? input.notes : current.notes,
-    rpe: input.rpe !== undefined ? input.rpe : current.rpe,
+  return withRunLock(userId, async () => {
+    const current = await loadRunActivity(activityId)
+    if (!current) throw appError('not-found', 'That run was not found.')
+    const details = normaliseDetails({
+      title: input.title !== undefined ? input.title : current.title,
+      notes: input.notes !== undefined ? input.notes : current.notes,
+      rpe: input.rpe !== undefined ? input.rpe : current.rpe,
+    })
+    const problem = validateDetails(details)
+    if (problem) throw appError('validation', problem)
+    const record = await getLocalRunActivity(userId, activityId)
+    const updated: RunActivity = { ...current, ...details, clientUpdatedAt: nextEditTime(current.clientUpdatedAt) }
+    await putLocalRunActivity(userId, {
+      ...record,
+      activity: updated,
+      syncState: record?.syncState ?? 'pending',
+      savedAt: record?.savedAt ?? Date.now(),
+    })
+    await patchCachedFreeRunNotes(userId, activityId, updated.notes)
+    const payload: RunActivityUpdatePayload = {
+      activityId, title: updated.title, notes: updated.notes, rpe: updated.rpe, clientUpdatedAt: updated.clientUpdatedAt,
+    }
+    await enqueueMutation(userId, MUTATION_TYPES.runActivityUpdate, payload)
+    return updated
   })
-  const problem = validateDetails(details)
-  if (problem) throw appError('validation', problem)
-  const record = await getLocalRunActivity(userId, activityId)
-  const updated: RunActivity = { ...current, ...details, clientUpdatedAt: nextEditTime(current.clientUpdatedAt) }
-  await putLocalRunActivity(userId, {
-    ...record,
-    activity: updated,
-    syncState: record?.syncState ?? 'synced',
-    savedAt: record?.savedAt ?? Date.now(),
-  })
-  await patchCachedFreeRunNotes(userId, activityId, updated.notes)
-  const payload: RunActivityUpdatePayload = {
-    activityId, title: updated.title, notes: updated.notes, rpe: updated.rpe, clientUpdatedAt: updated.clientUpdatedAt,
-  }
-  await enqueueMutation(userId, MUTATION_TYPES.runActivityUpdate, payload)
-  return updated
 }
 
 /**
@@ -373,37 +408,41 @@ export async function updateRunActivityDetails(activityId: string, input: Partia
  */
 export async function deleteRunActivity(activityId: string): Promise<RunActivityBackup | null> {
   const userId = await getAuthUserId()
-  const activity = await loadRunActivity(activityId)
-  let stream: EncodedStream | null = null
-  if (activity) {
-    // Keep the route for Undo; download it first if this device never had it.
-    let cached = await getLocalRunStream(userId, activityId)
-    if (!cached) {
-      await loadRunActivityStream(activityId).catch(() => null)
-      cached = await getLocalRunStream(userId, activityId)
-    }
-    if (cached) {
-      stream = {
-        encoding: cached.encoding, data: cached.data, sampleCount: cached.sampleCount,
-        byteSize: cached.byteSize, sha256: cached.sha256,
+  return withRunLock(userId, async () => {
+    const activity = await loadRunActivity(activityId)
+    let stream: EncodedStream | null = null
+    if (activity) {
+      // Keep the route for Undo in memory only; the stored copy is deleted below.
+      let cached = await getLocalRunStream(userId, activityId)
+      if (!cached) {
+        await loadRunActivityStream(activityId).catch(() => null)
+        cached = await getLocalRunStream(userId, activityId)
+      }
+      if (cached) {
+        stream = {
+          encoding: cached.encoding, data: cached.data, sampleCount: cached.sampleCount,
+          byteSize: cached.byteSize, sha256: cached.sha256,
+        }
       }
     }
-  }
-  await markLocalRunDeleted(userId, activityId)
-  await deleteLocalRunActivity(userId, activityId)
-  await removeCachedFreeRunByRef(userId, activityId)
-  const payload: RunActivityDeletePayload = { activityId }
-  await enqueueMutation(userId, MUTATION_TYPES.runActivityDelete, payload)
-  return activity ? { activity, stream } : null
+    await markLocalRunDeleted(userId, activityId)
+    await deleteLocalRunActivity(userId, activityId)
+    await removeCachedFreeRunByRef(userId, activityId)
+    const payload: RunActivityDeletePayload = { activityId }
+    await enqueueMutation(userId, MUTATION_TYPES.runActivityDelete, payload)
+    return activity ? { activity, stream } : null
+  })
 }
 
 /** Undo for `deleteRunActivity`: saves the run again (clearing the server tombstone). */
 export async function restoreRunActivity(backup: RunActivityBackup): Promise<RunActivity> {
   const userId = await getAuthUserId()
-  const activity: RunActivity = { ...backup.activity, clientUpdatedAt: nextEditTime(backup.activity.clientUpdatedAt) }
-  if (backup.stream) await storeStream(userId, activity.id, backup.stream, false)
-  await storeAndQueue(userId, activity, true)
-  return activity
+  return withRunLock(userId, async () => {
+    const activity: RunActivity = { ...backup.activity, clientUpdatedAt: nextEditTime(backup.activity.clientUpdatedAt) }
+    if (backup.stream) await storeStream(userId, activity.id, backup.stream, false)
+    await storeAndQueue(userId, activity, true)
+    return activity
+  })
 }
 
 export type RunActivityView =

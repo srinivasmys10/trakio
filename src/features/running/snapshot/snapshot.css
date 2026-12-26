@@ -1,0 +1,8 @@
+.snap-toggle { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.snap-toggle input { width: 20px; height: 20px; accent-color: var(--green); }
+.snap-preview {
+  max-height: min(56dvh, 560px); overflow-y: auto; border-radius: 16px; background: var(--bg-input);
+  display: grid; place-items: start center; min-height: 160px;
+}
+.snap-preview img { display: block; width: 100%; height: auto; }
+.snap-preview p { align-self: center; padding: 24px; }

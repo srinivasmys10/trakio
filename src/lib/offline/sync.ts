@@ -92,7 +92,7 @@ export async function withSyncLock<T>(
 
   const now = env.now ?? Date.now
   const owner = env.owner ?? `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-  const leaseMs = env.leaseMs ?? 30_000
+  const leaseMs = env.leaseMs ?? 15_000
   const readLock = (): { owner?: string; expires?: number } | null => {
     try {
       const raw = storage.getItem(SYNC_LOCK_KEY)
@@ -101,6 +101,13 @@ export async function withSyncLock<T>(
       return parsed && typeof parsed === 'object' ? parsed : null
     } catch {
       return null
+    }
+  }
+  const writeLock = (expires: number): void => {
+    try {
+      storage.setItem(SYNC_LOCK_KEY, JSON.stringify({ owner, expires }))
+    } catch {
+      /* a failed renewal cannot unlock; release still checks ownership */
     }
   }
   const existing = readLock()
@@ -121,9 +128,20 @@ export async function withSyncLock<T>(
   // Verify we won a near-simultaneous race.
   const confirmed = readLock()
   if (confirmed && confirmed.owner !== owner) return { acquired: false }
+  // Keep a long sync's lease alive so another tab cannot take over midway.
+  const heartbeatMs = Math.max(1000, Math.floor(leaseMs / 3))
+  const heartbeat = setInterval(() => {
+    const current = readLock()
+    if (current && current.owner !== owner) {
+      clearInterval(heartbeat)
+      return
+    }
+    writeLock(now() + leaseMs)
+  }, heartbeatMs)
   try {
     return { acquired: true, value: await fn() }
   } finally {
+    clearInterval(heartbeat)
     const current = readLock()
     if (current && current.owner === owner) {
       try { storage.removeItem(SYNC_LOCK_KEY) } catch { /* ignore */ }
@@ -164,6 +182,8 @@ let statusGeneration = 0
 let scheduledSync: ReturnType<typeof setTimeout> | null = null
 let stopListeners: (() => void) | null = null
 let syncedListenersAttached = false
+const syncChains = new Map<string, Promise<unknown>>()
+const dataEpochs = new Map<string, number>()
 
 let snapshot: OfflineStatusSnapshot = {
   userId: null,
@@ -212,7 +232,13 @@ export async function refreshOfflineStatus(userIdOverride?: string | null): Prom
         error: record.error,
       }))
     } catch {
-      /* status is best-effort */
+      // Keep the last known counts for this user instead of flashing 0 pending
+      // on a transient storage read failure.
+      if (snapshot.userId === userId) {
+        pending = snapshot.pending
+        failed = snapshot.failed
+        drafts = snapshot.drafts
+      }
     }
   }
   if (generation !== statusGeneration) return
@@ -267,108 +293,139 @@ function isNetworkSyncError(error: unknown): boolean {
   return isBrowserOffline() || isConnectivityError(error) || isRetryableError(error, { idempotent: true })
 }
 
-export async function syncNow(options: { userId?: string; forceFailed?: boolean } = {}): Promise<SyncResult> {
+export function syncNow(options: { userId?: string; forceFailed?: boolean } = {}): Promise<SyncResult> {
+  const userId = options.userId ?? activeUser
+  // Serialize replay per user inside this tab as well as across tabs: a second
+  // trigger while one pass is running queues a fresh pass after it.
+  const previous = userId ? syncChains.get(userId) ?? Promise.resolve() : Promise.resolve()
+  const run = previous.then(() => syncNowInner(options), () => syncNowInner(options))
+  if (userId) {
+    const tail = run.then(() => undefined, () => undefined)
+    syncChains.set(userId, tail)
+    void tail.then(() => {
+      if (syncChains.get(userId) === tail) syncChains.delete(userId)
+    })
+  }
+  return run
+}
+
+async function syncNowInner(options: { userId?: string; forceFailed?: boolean } = {}): Promise<SyncResult> {
   const userId = options.userId ?? activeUser
   const empty: SyncResult = { processed: 0, failed: 0, pending: 0 }
   if (!userId || isBrowserOffline()) return { ...empty, skipped: true }
+  const epoch = dataEpochs.get(userId) ?? 0
+  const cleared = () => (dataEpochs.get(userId) ?? 0) !== epoch
 
-  const lockResult = await withSyncLock(async (): Promise<SyncResult> => {
-    syncing = true
-    publishSnapshot({ syncing: true, online: !isBrowserOffline(), userId, lastError })
-    let processed = 0
-    let failed = 0
-    let pending = 0
-    let runError: string | null = null
-    try {
-      if (options.forceFailed) await retryFailedMutations(userId)
-      const mutations = await listMutations(userId)
-      for (let index = 0; index < mutations.length; index++) {
-        const mutation = mutations[index]
-        if (mutation.status !== 'pending') continue
-        if (isBrowserOffline()) {
-          pending += 1
-          continue
-        }
-        try {
-          await replayMutation(userId, mutation)
-          await removeMutation(userId, mutation.id)
-          processed += 1
-        } catch (error) {
-          if (error instanceof UnresolvedTempIdError) {
-            const remaining = mutations.slice(index + 1)
-            const draftStillExists = error.entity === 'exercise'
-              ? (await readLibraryDraft(userId, error.localId)) !== null
-              : true
-            if (draftStillExists && !isPermanentUnresolved(mutation, error, remaining)) {
-              await updateMutation({
-                ...mutation,
-                status: 'pending',
-                lastError: error.entity === 'exercise'
-                  ? 'Waiting for the library draft to be published.'
-                  : 'Waiting for an earlier change to sync.',
-              })
-              pending += 1
-              continue
-            }
-            const message = error.entity === 'exercise'
-              ? 'The draft exercise was removed before this change synced.'
-              : 'An earlier change this depends on did not sync.'
-            runError = message
-            await updateMutation({
-              ...mutation,
-              status: 'failed',
-              attempts: mutation.attempts + 1,
-              lastError: message,
-            })
-            failed += 1
+  let lockResult: { acquired: boolean; value?: SyncResult }
+  try {
+    lockResult = await withSyncLock(async (): Promise<SyncResult> => {
+      syncing = true
+      publishSnapshot({ syncing: true, online: !isBrowserOffline(), userId, lastError })
+      let processed = 0
+      let failed = 0
+      let pending = 0
+      let runError: string | null = null
+      try {
+        if (options.forceFailed) await retryFailedMutations(userId)
+        const mutations = await listMutations(userId)
+        for (let index = 0; index < mutations.length; index++) {
+          if (cleared()) break
+          const mutation = mutations[index]
+          if (mutation.status !== 'pending') continue
+          if (isBrowserOffline()) {
+            pending += 1
             continue
           }
+          try {
+            await replayMutation(userId, mutation)
+            if (cleared()) break
+            await removeMutation(userId, mutation.id)
+            processed += 1
+          } catch (error) {
+            if (cleared()) break
+            if (error instanceof UnresolvedTempIdError) {
+              const remaining = mutations.slice(index + 1)
+              const draftStillExists = error.entity === 'exercise'
+                ? (await readLibraryDraft(userId, error.localId)) !== null
+                : true
+              if (draftStillExists && !isPermanentUnresolved(mutation, error, remaining)) {
+                await updateMutation({
+                  ...mutation,
+                  status: 'pending',
+                  lastError: error.entity === 'exercise'
+                    ? 'Waiting for the library draft to be published.'
+                    : 'Waiting for an earlier change to sync.',
+                })
+                pending += 1
+                continue
+              }
+              const message = error.entity === 'exercise'
+                ? 'The draft exercise was removed before this change synced.'
+                : 'An earlier change this depends on did not sync.'
+              runError = message
+              await updateMutation({
+                ...mutation,
+                status: 'failed',
+                attempts: mutation.attempts + 1,
+                lastError: message,
+              })
+              failed += 1
+              continue
+            }
 
-          if (isNetworkSyncError(error)) {
-            const message = toErrorMessage(error, 'Could not sync changes yet. Will retry when online.')
+            if (isNetworkSyncError(error)) {
+              const message = toErrorMessage(error, 'Could not sync changes yet. Will retry when online.')
+              runError = message
+              await updateMutation({
+                ...mutation,
+                attempts: mutation.attempts + 1,
+                lastError: message,
+                status: 'pending',
+              })
+              pending += 1
+              // Remaining mutations wait for the next trigger; stop hammering an
+              // unreachable network.
+              pending += mutations.slice(index + 1).filter(m => m.status === 'pending').length
+              break
+            }
+
+            const message = toErrorMessage(error, 'This change could not be synced.')
             runError = message
             await updateMutation({
               ...mutation,
               attempts: mutation.attempts + 1,
               lastError: message,
-              status: 'pending',
+              status: 'failed',
             })
-            pending += 1
-            // Remaining mutations wait for the next trigger; stop hammering an
-            // unreachable network.
-            pending += mutations.slice(index + 1).filter(m => m.status === 'pending').length
-            break
+            failed += 1
           }
-
-          const message = toErrorMessage(error, 'This change could not be synced.')
-          runError = message
-          await updateMutation({
-            ...mutation,
-            attempts: mutation.attempts + 1,
-            lastError: message,
-            status: 'failed',
-          })
-          failed += 1
         }
+      } catch (error) {
+        runError = toErrorMessage(error, 'Could not sync changes yet.')
+      } finally {
+        syncing = false
       }
-    } catch (error) {
-      runError = toErrorMessage(error, 'Could not sync changes yet.')
-    } finally {
-      syncing = false
-    }
-    lastError = runError
-    if (processed > 0) lastSyncedAt = Date.now()
-    publishSnapshot({
-      syncing: false,
-      online: !isBrowserOffline(),
-      pending,
-      failed,
-      lastError,
-      lastSyncedAt,
+      lastError = runError
+      if (processed > 0) lastSyncedAt = Date.now()
+      publishSnapshot({
+        syncing: false,
+        online: !isBrowserOffline(),
+        pending,
+        failed,
+        lastError,
+        lastSyncedAt,
+      })
+      if (processed > 0) emitOfflineSynced(userId)
+      return { processed, failed, pending }
     })
-    if (processed > 0) emitOfflineSynced(userId)
-    return { processed, failed, pending }
-  })
+  } catch (error) {
+    // A lock implementation failure must never leave the UI stuck syncing.
+    syncing = false
+    lastError = toErrorMessage(error, 'Could not sync changes yet.')
+    publishSnapshot({ syncing: false, online: !isBrowserOffline(), lastError })
+    await refreshOfflineStatus(userId).catch(() => undefined)
+    return { ...empty, pending: getOfflineStatusSnapshot().pending }
+  }
 
   if (!lockResult.acquired) return { ...empty, lockBusy: true }
   const result = lockResult.value ?? empty
@@ -420,6 +477,9 @@ export function setActiveOfflineUser(userId: string | null): void {
 
 /** Removes every cached snapshot, draft, temp mapping and queued change for a user. */
 export async function clearOfflineUserData(userId: string): Promise<void> {
+  // Invalidate any in-flight/queued replay, detach the active user and wait for
+  // the sync chain to stop before wiping, so it cannot recreate old records.
+  dataEpochs.set(userId, (dataEpochs.get(userId) ?? 0) + 1)
   if (activeUser === userId) {
     activeUser = null
     if (scheduledSync) {
@@ -438,6 +498,12 @@ export async function clearOfflineUserData(userId: string): Promise<void> {
       lastError: null,
       lastSyncedAt: null,
     })
+  }
+  for (;;) {
+    const chain = syncChains.get(userId)
+    if (!chain) break
+    await chain.catch(() => undefined)
+    if (syncChains.get(userId) === chain) break
   }
   try {
     await getOfflineStorage().clearUser(userId)
@@ -507,6 +573,8 @@ export function stopOfflineSyncForTests(): void {
   lastError = null
   lastSyncedAt = null
   statusGeneration += 1
+  syncChains.clear()
+  dataEpochs.clear()
   resetSyncLockForTests()
   snapshot = {
     userId: null,

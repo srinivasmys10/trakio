@@ -22,6 +22,19 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Trakio uses your precise location while you record a run, to measure distance, pace and your route. It’s never used when you’re not recording.</string>
+	<key>NSLocationTemporaryUsageDescriptionDictionary</key>
+	<dict>
+		<key>RunRecording</key>
+		<string>Precise location is needed to measure your run accurately. Approximate location can be kilometres out.</string>
+	</dict>
+	<key>NSMotionUsageDescription</key>
+	<string>Trakio uses the barometer to measure the elevation of your runs.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Trakio uses the camera to scan a printed workout list on this device.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

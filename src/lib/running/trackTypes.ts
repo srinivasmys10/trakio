@@ -24,6 +24,8 @@ export interface RawFix {
   vAccM?: number
   /** Android mock-location flag. */
   mock?: boolean
+  /** The recording device's own cumulative distance at this fix (FIT/TCX imports). */
+  deviceDistanceM?: number
 }
 
 export interface TimedValue {
@@ -107,6 +109,7 @@ export interface TrackPoint {
   speedMps?: number
   altMslM?: number
   altEllipsoidM?: number
+  deviceDistanceM?: number
   segment: number
   /** Cumulative distance when this fix was processed. */
   distanceM: number

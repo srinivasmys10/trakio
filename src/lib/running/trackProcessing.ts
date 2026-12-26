@@ -25,7 +25,9 @@
 //  7. Splits interpolate the crossing time of each kilometre between
 //     distance marks; the last partial split is kept and flagged.
 
-import { DEFAULT_TRACK_CONFIG, TRACK_ENGINE_VERSION } from './accuracyConstants'
+import {
+  DEFAULT_TRACK_CONFIG, IMPORT_TRACK_OVERRIDES, SPARSE_IMPORT_INTERVAL_MS, SPARSE_IMPORT_OVERRIDES, TRACK_ENGINE_VERSION,
+} from './accuracyConstants'
 import type { TrackEngineConfig } from './accuracyConstants'
 import { createAutoPauseDetector } from './autoPause'
 import { createElevationTracker } from './elevation'
@@ -301,6 +303,8 @@ export function createTrackProcessor(options: TrackProcessorOptions = {}): Track
   let segmentStartMs = 0
   let newSegmentPending = true
   let anchor: Anchor | null = null
+  /** Device distance at the anchor (imports with `useDeviceDistance`). */
+  let anchorDeviceM: number | null = null
   let smoothWindow: WeightedPoint[] = []
   let derivedHistory: TimedPosition[] = []
   let pending: PendingFix[] = []
@@ -386,10 +390,26 @@ export function createTrackProcessor(options: TrackProcessorOptions = {}): Track
       : derived !== null && derived >= cfg.derivedMovingSpeedMps
     if (autoPauseEnabled && motionSpeed !== null) autoPause.push(fix.tMs, motionSpeed)
 
+    const deviceM = cfg.useDeviceDistance && isFiniteNumber(fix.deviceDistanceM) ? fix.deviceDistanceM : null
+    const deviceStep = deviceM !== null && anchorDeviceM !== null && lastAccepted !== null ? deviceM - anchorDeviceM : null
+    const deviceStepOk = deviceStep !== null && deviceStep >= 0 && lastAccepted !== null
+      && deviceStep <= cfg.maxRunSpeedMps * Math.max(1, (fix.tMs - lastAccepted.tMs) / 1000) + 50
     if (anchor === null) {
+      // A new segment. The device's distance still counts across it (it measured that stretch).
+      if (deviceStepOk && deviceStep !== null && deviceStep > 0) distanceM += deviceStep
       anchor = { lat: smoothLat, lon: smoothLon, accM: acc }
+      anchorDeviceM = deviceM
       marks.push({ tMs: fix.tMs, distanceM })
+    } else if (deviceStepOk && deviceStep !== null) {
+      // The device's own measurement; a reset or implausible jump falls back to positions below.
+      if (deviceStep > 0) {
+        distanceM += deviceStep
+        anchor = { lat: smoothLat, lon: smoothLon, accM: acc }
+        marks.push({ tMs: fix.tMs, distanceM })
+      }
+      anchorDeviceM = deviceM
     } else {
+      anchorDeviceM = deviceM
       const step = haversineM(anchor.lat, anchor.lon, smoothLat, smoothLon)
       const threshold = moving
         ? Math.max(cfg.minStepM, cfg.movingChordAccuracyFactor * acc)
@@ -425,6 +445,7 @@ export function createTrackProcessor(options: TrackProcessorOptions = {}): Track
     if (gpsSpeed !== null) point.speedMps = gpsSpeed
     if (isFiniteNumber(fix.altMslM)) point.altMslM = fix.altMslM
     if (isFiniteNumber(fix.altEllipsoidM)) point.altEllipsoidM = fix.altEllipsoidM
+    if (isFiniteNumber(fix.deviceDistanceM)) point.deviceDistanceM = fix.deviceDistanceM
     points.push(point)
 
     if (lowQuality) lowQualityCount++
@@ -641,6 +662,10 @@ export function createTrackProcessor(options: TrackProcessorOptions = {}): Track
     }
 
     const accuracies = points.map(p => p.accM)
+    let maxHeartRate: number | null = null
+    for (const v of hrInRun) {
+      if (maxHeartRate === null || v.value > maxHeartRate) maxHeartRate = v.value
+    }
     const realGaps = finalGaps.filter(g => g.reason !== 'acquiring')
     finished = {
       engineVersion: TRACK_ENGINE_VERSION,
@@ -658,7 +683,7 @@ export function createTrackProcessor(options: TrackProcessorOptions = {}): Track
         elevationLossM: elevation ? elevation.lossM() : null,
         elevationSource,
         avgHeartRateBpm: hrInRun.length > 0 ? hrInRun.reduce((s, v) => s + v.value, 0) / hrInRun.length : null,
-        maxHeartRateBpm: hrInRun.length > 0 ? Math.max(...hrInRun.map(v => v.value)) : null,
+        maxHeartRateBpm: maxHeartRate,
         avgCadenceSpm: cadenceInRun.length > 0 ? cadenceInRun.reduce((s, v) => s + v.value, 0) / cadenceInRun.length : null,
         hasRoute: points.length >= 2,
         routeBounds,
@@ -707,8 +732,22 @@ function byTime(a: TimedValue, b: TimedValue): number {
  * Processes a complete trace (a finished recording, an import, or a stored
  * stream) through the same incremental engine the live recorder uses.
  */
+/** Engine settings for an imported trace (see IMPORT_TRACK_OVERRIDES); decided from the data so re-processing agrees. */
+export function importTrackConfig(trace: RawTrace): Partial<TrackEngineConfig> {
+  const intervals: number[] = []
+  for (let i = 1; i < trace.fixes.length; i++) {
+    const dt = trace.fixes[i].tMs - trace.fixes[i - 1].tMs
+    if (dt > 0) intervals.push(dt)
+  }
+  const median = quantile(intervals, 0.5)
+  const sparse = median !== null && median > SPARSE_IMPORT_INTERVAL_MS
+  return sparse ? { ...IMPORT_TRACK_OVERRIDES, ...SPARSE_IMPORT_OVERRIDES } : { ...IMPORT_TRACK_OVERRIDES }
+}
+
 export function processTrack(trace: RawTrace, options: TrackProcessorOptions = {}): ProcessedTrack {
-  const processor = createTrackProcessor(options)
+  const processor = createTrackProcessor(trace.platform === 'import'
+    ? { ...options, config: { ...importTrackConfig(trace), ...(options.config ?? {}) } }
+    : options)
   const endMs = replayTrace(processor, trace)
   return processor.finish(endMs)
 }

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { MarathonDay, MarathonPlanDefinition } from '../../data/marathonPlan'
 import {
@@ -17,6 +17,9 @@ import PlanOverview from './PlanOverview'
 import RunForm, { type RunFormValue } from './RunForm'
 import { logSummary, runDetailPath, runHistory, totalKm, type RunEntry } from './history'
 import RunStats from './RunStats'
+import ImportRunButton from './import/ImportRunButton'
+import { personalRecords } from '../../lib/running/bestEfforts'
+import { hasHealthConnect } from '../../lib/native/healthConnect'
 import { useStartChooser } from './useStartChooser'
 import {
   logSession, removeFreeRun, removeSessionLog, restoreFreeRun, saveFreeRun, startPlan, stopPlan, toggleSession,
@@ -329,6 +332,8 @@ function PlanHeader({ plan, template, done, onLog }: {
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 12 }}>
             <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run</Link>
             <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run</button>
+            <ImportRunButton style={pill(false)} />
+            {hasHealthConnect() ? <Link to="/health" style={{ ...pill(false), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>❤️ Google Health</Link> : null}
           </div>
         </div>
         {template.hasRace && (
@@ -371,6 +376,8 @@ function NoPlanHeader({ history, onLog, onBrowse }: { history: RunEntry[]; onLog
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <Link to="/record" style={{ ...pill(true), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>⏺ Record a run</Link>
         <button type="button" onClick={onLog} style={pill(false)}>➕ Log a run</button>
+        <ImportRunButton style={pill(false)} />
+        {hasHealthConnect() ? <Link to="/health" style={{ ...pill(false), display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>❤️ Google Health</Link> : null}
         <button type="button" onClick={onBrowse} style={pill(false)}>📋 Browse plans</button>
       </div>
     </div>
@@ -462,6 +469,16 @@ function RunList({ history, onEdit, onDelete, onLog }: {
   onDelete: (run: FreeRun) => void
   onLog: () => void
 }) {
+  // M13: personal-record badges from best efforts computed on this device.
+  const [prs, setPrs] = useState<Map<string, string[]>>(() => new Map())
+  useEffect(() => {
+    let cancelled = false
+    void import('../../lib/running/effortIndex')
+      .then(m => m.loadEffortIndex())
+      .then((index) => { if (!cancelled) setPrs(personalRecords(index)) })
+      .catch(() => undefined)
+    return () => { cancelled = true }
+  }, [history.length])
   if (history.length === 0) {
     return (
       <div style={{ ...card, textAlign: 'center' }}>
@@ -487,6 +504,11 @@ function RunList({ history, onEdit, onDelete, onLog }: {
                 <span style={{ display: 'block', fontSize: 14, fontWeight: 700, color: 'var(--text-primary)' }}>
                   {detail ? <Link to={detail} style={{ color: 'inherit', textDecoration: 'none' }}>{entry.title}</Link> : entry.title}{' '}
                   {detail && <span style={{ ...chip, fontSize: 9, padding: '2px 8px', textTransform: 'uppercase' }}>GPS</span>}
+                  {entry.activityId && prs.get(entry.activityId) ? (
+                    <span title={`Personal record: ${prs.get(entry.activityId)?.join(', ')}`} style={{ ...chip, fontSize: 9, padding: '2px 8px', color: 'var(--on-accent)', background: 'var(--green)' }}>
+                      PR · {prs.get(entry.activityId)?.join(', ')}
+                    </span>
+                  ) : null}
                   {!entry.freeRun && <span style={{ ...chip, fontSize: 9, padding: '2px 8px', textTransform: 'uppercase' }}>Plan</span>}
                 </span>
                 <span style={{ display: 'block', fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>

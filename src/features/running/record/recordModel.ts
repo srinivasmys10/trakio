@@ -1,6 +1,7 @@
 import type { LocationErrorKind, WakeLockStatus } from '../../../lib/running/recorder'
 import type { GpsSignal } from '../../../lib/running/trackTypes'
 import type { RecordingBlocker } from './browserDeps'
+import type { NativeRecorderStatus } from '../../../lib/native/runRecorder'
 
 // ─── Recorder screen text (pure) ──────────────────────────────────────────────
 
@@ -22,6 +23,8 @@ export function gpsChip(signal: GpsSignal, accuracyM: number | null): Chip {
 export interface Problem {
   title: string
   body: string
+  /** A button that fixes it (Android: ask for location, or open app settings). */
+  action?: { label: string; kind: 'requestLocation' | 'openSettings' }
 }
 
 /** Why recording can't start here, or null. */
@@ -33,6 +36,12 @@ export function recordingProblem(blocker: RecordingBlocker | null, locationError
   }
   if (locationError === 'denied') {
     return { title: 'Location is turned off for Trakio', body: 'Allow location for this site in your browser’s settings, then come back to this page.' }
+  }
+  if (locationError === 'off') {
+    return { title: 'Location is switched off', body: 'Turn on Location in your phone’s quick settings, then come back to this screen.' }
+  }
+  if (locationError === 'unavailable') {
+    return { title: 'GPS stopped unexpectedly', body: 'Location updates stopped. Check permissions and the Location switch, then try again.' }
   }
   if (approximate) {
     return { title: 'Precise location is off', body: 'Your phone is only sharing an approximate location, which can be kilometres out. Turn on precise location for your browser, then try again.' }
@@ -59,3 +68,56 @@ export function recoveredWhen(startedAtWall: number, nowWall: number): string {
   const hours = Math.floor(minutes / 60)
   return hours < 24 ? `${hours} h ${minutes % 60} min ago` : `${Math.floor(hours / 24)} days ago`
 }
+
+/** Android: what stops recording before GPS can even start (location permission), or null. */
+export function androidPermissionProblem(status: NativeRecorderStatus | null): Problem | null {
+  if (!status) return null
+  if (status.location !== 'granted') {
+    const blocked = status.location === 'denied'
+    return {
+      title: 'Allow location to record',
+      body: blocked
+        ? 'Location is turned off for Trakio. Open settings and allow location “While using the app” with precise location on.'
+        : 'Trakio uses precise location while you record. Choose “While using the app” and keep “Use precise location” on. Trakio never asks for “Allow all the time”.',
+      action: blocked ? { label: 'Open settings', kind: 'openSettings' } : { label: 'Allow location', kind: 'requestLocation' },
+    }
+  }
+  if (!status.precise) {
+    return {
+      title: 'Precise location is off',
+      body: 'Trakio only has your approximate location, which can be kilometres out. In settings, open Location and turn on “Use precise location”.',
+      action: { label: 'Open settings', kind: 'openSettings' },
+    }
+  }
+  return null
+}
+
+/** The note shown while recording. */
+export function recordingNote(backgroundRecording: boolean, wakeLock: WakeLockStatus, notificationsOff: boolean, platform: 'android' | 'ios' | 'web' = 'android'): { text: string; warn: boolean } {
+  if (backgroundRecording && platform === 'ios') {
+    return { text: 'Recording continues with the screen locked. iPhone shows the location indicator while Trakio records.', warn: false }
+  }
+  if (backgroundRecording) {
+    return {
+      text: notificationsOff
+        ? 'Recording continues with the screen locked. Notifications are off for Trakio, so there’s no recording notification.'
+        : 'Recording continues with the screen locked. A notification shows while Trakio records.',
+      warn: false,
+    }
+  }
+  return { text: wakeLockNote(wakeLock), warn: wakeLock !== 'held' }
+}
+
+/** While recording: the phone's Location switch was turned off (Android). */
+export function locationOffNote(locationError: LocationErrorKind | null): string | null {
+  if (locationError === 'off') {
+    return 'Location is switched off, so nothing is being recorded. Turn it back on in quick settings; the time without GPS isn’t counted.'
+  }
+  if (locationError === 'unavailable') {
+    return 'Location updates stopped unexpectedly. Your run is kept; check permissions or the Location switch.'
+  }
+  return null
+}
+
+/** Taps on the "Before you start" heading that open the field-test diagnostics (Android). */
+export const DIAGNOSTICS_TAPS = 7

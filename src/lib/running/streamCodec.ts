@@ -35,6 +35,8 @@ export interface GpsChannel {
   speed_mps?: (number | null)[]
   alt_msl_m?: (number | null)[]
   alt_ellipsoid_m?: (number | null)[]
+  /** The recording device's cumulative distance (FIT/TCX imports). */
+  distance_m?: (number | null)[]
 }
 
 export interface ValueChannel {
@@ -126,6 +128,8 @@ export function buildActivityStream(trace: RawTrace, processed: ProcessedTrack, 
     if (speed) gps.speed_mps = speed
     if (altMsl) gps.alt_msl_m = altMsl
     if (altEllipsoid) gps.alt_ellipsoid_m = altEllipsoid
+    const deviceDistance = nullableColumn(pts.map(p => p.deviceDistanceM), 1)
+    if (deviceDistance) gps.distance_m = deviceDistance
     channels.gps = gps
   }
   const baro = valueChannel(trace.baroRelAltM, 2)
@@ -166,6 +170,8 @@ export function streamToRawTrace(stream: ActivityStreamV1): RawTrace {
       if (isFiniteNumber(speed)) fix.speedMps = speed
       if (isFiniteNumber(altMsl)) fix.altMslM = altMsl
       if (isFiniteNumber(altEllipsoid)) fix.altEllipsoidM = altEllipsoid
+      const deviceDistance = gps.distance_m?.[i]
+      if (isFiniteNumber(deviceDistance)) fix.deviceDistanceM = deviceDistance
       fixes.push(fix)
     }
   }
@@ -287,6 +293,8 @@ export function validateActivityStream(value: unknown): ActivityStreamV1 {
     if (speed) gps.speed_mps = speed
     if (altMsl) gps.alt_msl_m = altMsl
     if (altEllipsoid) gps.alt_ellipsoid_m = altEllipsoid
+    const deviceDistance = nullableArray(g.distance_m, 'gps.distance_m', n)
+    if (deviceDistance) gps.distance_m = deviceDistance
     channels.gps = gps
   }
   const baro = valueChannelFrom(ch.baro, 'baro')

@@ -15,6 +15,7 @@ import type { RunActivity, RunActivityDetails } from '../../lib/running/activity
 import { isConnectivityError, toErrorMessage } from '../../lib/errors'
 import { isBrowserOffline } from '../../lib/offline/readCache'
 import { createStore, useStore } from '../../hooks/useStore'
+import { notifyHealthSync } from '../../lib/native/healthConnect'
 
 // ─── Running state shared by the standard Running page and every mode ────────
 // One active plan (optional), its progress and session logs, plus free runs.
@@ -260,6 +261,8 @@ export async function deleteRichRun(activityId: string): Promise<void> {
   try {
     const backup = await deleteRunActivity(activityId)
     if (backup) richBackups.set(activityId, backup)
+    notifyHealthSync({ kind: 'deleted', activityId })
+    void import('../../lib/running/effortIndex').then(m => m.forgetRunEfforts(activityId)).catch(() => undefined)
   } catch (e) {
     if (store.get().owner === before.owner) {
       store.set(state => ({ ...state, freeRuns: before.freeRuns, activities: before.activities }))
@@ -274,6 +277,7 @@ export async function undoDeleteRichRun(activityId: string): Promise<FreeRun | n
   if (!backup) return null
   const activity = await restoreRunActivity(backup)
   richBackups.delete(activityId)
+  notifyHealthSync({ kind: 'saved', activityId })
   const pending = await loadPendingRichFreeRuns().catch(() => [])
   const freeRun = pending.find(run => run.ref === activityId) ?? null
   store.set(state => ({
@@ -287,6 +291,7 @@ export async function undoDeleteRichRun(activityId: string): Promise<FreeRun | n
 /** Edits a recorded run's title, notes or effort and keeps the run list in step. */
 export async function updateRichRunDetails(activityId: string, details: Partial<RunActivityDetails>): Promise<RunActivity> {
   const updated = await updateRunActivityDetails(activityId, details)
+  notifyHealthSync({ kind: 'edited', activityId })
   store.set(state => ({
     ...state,
     freeRuns: state.freeRuns.map(run => (run.ref === activityId ? { ...run, notes: updated.notes } : run)),

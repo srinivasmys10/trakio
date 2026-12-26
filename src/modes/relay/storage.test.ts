@@ -88,6 +88,66 @@ describe('Relay local board state', () => {
     expect(empty).not.toBe(EMPTY_RELAY)
   })
 
+  it('drops invalid dates, lengths and rows in sanitized relay state', () => {
+    const state = sanitizeRelay({
+      members: [
+        {
+          ...member(),
+          id: `crew_${'x'.repeat(100)}`,
+          name: 'A'.repeat(80),
+          role: 'B'.repeat(80),
+          joinedOn: '2026-02-30',
+          doneDates: ['2026-12-22', '2026-02-30', 'not-a-date', '2026-12-24'],
+        },
+      ],
+      passes: [
+        { date: '2026-12-22', from: 'me', to: 'crew_1' },
+        { date: '2026-13-01', from: 'me', to: 'crew_1' },
+        { date: '2026-12-23', from: '', to: 'crew_1' },
+        { date: '2026-12-24', from: 'me', to: 7 },
+        { date: '2026-12-25', from: `crew_${'y'.repeat(100)}`, to: 'me' },
+      ],
+      cheers: {
+        [`crew_${'x'.repeat(59)}`]: { count: 2, weekStart: '2026-12-21' },
+      },
+      sharedTemplate: {
+        createdAt: '2026-12-25T08:00:00.000Z',
+        weekStart: '2026-12-21',
+        title: 'T'.repeat(120),
+        days: [
+          { date: '2026-12-21', label: 'Squat', done: true },
+          { date: '2026-02-30', label: 'Bad', done: false },
+          { date: '2026-12-22', label: 'L'.repeat(120), done: false },
+        ],
+      },
+    })
+    expect(state.members).toHaveLength(1)
+    expect(state.members[0].id).toHaveLength(64)
+    expect(state.members[0].name).toHaveLength(40)
+    expect(state.members[0].role).toHaveLength(40)
+    expect(state.members[0].joinedOn).toBe('')
+    expect(state.members[0].doneDates).toEqual(['2026-12-22', '2026-12-24'])
+    expect(state.passes).toEqual([
+      { date: '2026-12-22', from: 'me', to: 'crew_1' },
+      { date: '2026-12-25', from: `crew_${'y'.repeat(59)}`, to: 'me' },
+    ])
+    expect(state.cheers[state.members[0].id]).toEqual({ count: 2, weekStart: '2026-12-21' })
+    expect(state.sharedTemplate?.title).toHaveLength(80)
+    expect(state.sharedTemplate?.days).toEqual([
+      { date: '2026-12-21', label: 'Squat', done: true },
+      { date: '2026-12-22', label: 'L'.repeat(80), done: false },
+    ])
+
+    expect(sanitizeRelay({
+      members: [member()],
+      sharedTemplate: { createdAt: 'not-a-date', weekStart: '2026-12-21', days: [] },
+    }).sharedTemplate).toBeNull()
+    expect(sanitizeRelay({
+      members: [member()],
+      sharedTemplate: { createdAt: '2026-12-25T08:00:00.000Z', weekStart: '2026-02-30', days: [] },
+    }).sharedTemplate).toBeNull()
+  })
+
   it('round-trips per user through localStorage without leaking across accounts', () => {
     const state: RelayState = { ...EMPTY_RELAY, joined: true, members: [member()] }
     saveRelay('user-a', state)

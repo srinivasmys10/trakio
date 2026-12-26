@@ -270,3 +270,14 @@ export function syntheticTrackRun(options: TrackRunOptions = {}): SyntheticTrace
     truth: { distanceM, measurableDistanceM: distanceM, movingMs: (s - 1) * 1000, durationMs: (s - 1) * 1000, elevationGainM: 0 },
   }
 }
+
+/** Phone lying still for `seconds`: ±3 m jitter, 5 m accuracy, no speed. */
+export function stationaryTrace(seconds: number, seed = 1): RawTrace {
+  let x = seed
+  const rand = () => { x = (x * 16807) % 2147483647; return x / 2147483647 - 0.5 }
+  const fixes = Array.from({ length: seconds }, (_, i) => {
+    const [lat, lon] = offsetLatLon(-33.87, 151.21, rand() * 6, rand() * 6)
+    return { tMs: i * 1000, lat, lon, accM: 5, speedMps: 0 }
+  })
+  return { fixes, endMs: seconds * 1000, platform: 'android' }
+}

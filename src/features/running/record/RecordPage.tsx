@@ -1,22 +1,30 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../hooks/useAuth'
 import { useToast } from '../../../components/toastContext'
 import { toErrorMessage } from '../../../lib/errors'
 import { saveRunActivity } from '../../../lib/runActivities'
-import { defaultRunTitle } from '../../../lib/running/activityRecord'
+import { defaultRunTitle, deviceTimezone } from '../../../lib/running/activityRecord'
 import { buildRecordedRun, canSaveRecording } from '../../../lib/running/recordedRun'
-import { clearSavedRecording, loadSavedRecording, type SavedRecording } from '../../../lib/offline/recordingStore'
+import { loadSavedRecording, type SavedRecording } from '../../../lib/offline/recordingStore'
+import { notifyHealthSync } from '../../../lib/native/healthConnect'
+import { TrakioRunRecorder, hasNativeRecorder, nativeRecorderPlatform, type NativeRecorderStatus } from '../../../lib/native/runRecorder'
 import { loadRunning } from '../runningStore'
 import { DetailDialog } from '../detail/RunDetailDialogs'
 import { recordingBlocker } from './browserDeps'
-import { recordingProblem } from './recordModel'
-import { useRecorder } from './recorderStore'
+import { androidPermissionProblem, recordingProblem, type Problem } from './recordModel'
+import { batteryWarning } from './oemGuidance'
+import { connectWebHeartRate, hasWebBluetooth, type HeartRateConnection } from '../../../lib/running/heartRateStrap'
+import { adoptNativeSensors, clearSavedRun, useRecorder } from './recorderStore'
+import { findNativeRecording, mergeNativeRecording } from './androidDeps'
 import RecordView from './RecordView'
 import '../detail/runDetail.css'
 import './record.css'
 
 // ─── /record — record a run in the browser, screen on (milestone M4) ────────
+
+// Keep a Web Bluetooth strap connected across in-app navigation while recording.
+let sharedWebStrap: { owner: string; recorder: ReturnType<typeof useRecorder>['recorder']; connection: HeartRateConnection } | null = null
 
 export default function RecordPage() {
   const { user } = useAuth()
@@ -25,7 +33,9 @@ export default function RecordPage() {
   const location = useLocation()
   const toast = useToast()
   const { recorder, snapshot } = useRecorder(owner)
-  const blocker = useMemo(() => recordingBlocker(), [])
+  const native = useMemo(() => hasNativeRecorder(), [])
+  const blocker = useMemo(() => (native ? null : recordingBlocker()), [native])
+  const [nativeStatus, setNativeStatus] = useState<NativeRecorderStatus | null>(null)
 
   const [saved, setSaved] = useState<SavedRecording | null | 'checking'>(() => (recorder.getSnapshot().phase === 'idle' ? 'checking' : null))
   const [dialog, setDialog] = useState<'finish' | 'discard' | 'discardSaved' | null>(null)
@@ -34,28 +44,118 @@ export default function RecordPage() {
   const [rpe, setRpe] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [nowWall] = useState(() => Date.now())
+  const [nowWall, setNowWall] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setNowWall(Date.now()), 60_000)
+    return () => clearInterval(id)
+  }, [])
 
-  // On arrival: offer an unfinished run if there is one, otherwise warm up GPS.
+  // M13: Bluetooth heart-rate strap. Web Bluetooth in browsers; the native client on Android.
+  const sharedForThisRecorder = sharedWebStrap?.owner === owner && sharedWebStrap.recorder === recorder ? sharedWebStrap : null
+  const [strap, setStrap] = useState<{ connected: string | null; busy: boolean; error: string | null }>(() => ({
+    connected: sharedForThisRecorder ? sharedForThisRecorder.connection.name : null, busy: false, error: null,
+  }))
+  const webStrap = useRef<HeartRateConnection | null>(sharedForThisRecorder ? sharedForThisRecorder.connection : null)
+  const strapAvailable = native ? typeof TrakioRunRecorder.connectHeartRate === 'function' && nativeRecorderPlatform() === 'android' : hasWebBluetooth()
+  useEffect(() => {
+    // Leaving the page keeps the web strap connected (the recorder lives in the store);
+    // only an account change or a new recorder disconnects it.
+    if (sharedWebStrap && (sharedWebStrap.owner !== owner || sharedWebStrap.recorder !== recorder)) {
+      sharedWebStrap.connection.disconnect()
+      sharedWebStrap = null
+      webStrap.current = null
+      setStrap({ connected: null, busy: false, error: null })
+    }
+  }, [owner, recorder])
+  const connectStrap = async () => {
+    setStrap({ connected: null, busy: true, error: null })
+    try {
+      if (native && TrakioRunRecorder.scanHeartRate && TrakioRunRecorder.connectHeartRate) {
+        const { devices } = await TrakioRunRecorder.scanHeartRate({ timeoutMs: 8000 })
+        if (devices.length === 0) throw new Error('No heart-rate strap found. Wear it (it wakes up on skin contact) and try again.')
+        if (devices.length > 1) {
+          devices.sort((a, b) => Number(/strap|hr|polar|garmin|wahoo|coospo/i.test(b.name)) - Number(/strap|hr|polar|garmin|wahoo|coospo/i.test(a.name)))
+        }
+        const { name } = await TrakioRunRecorder.connectHeartRate({ id: devices[0].id })
+        setStrap({ connected: name, busy: false, error: null })
+      } else {
+        const connection = await connectWebHeartRate(
+          bpm => recorder.addHeartRate(bpm),
+          () => {
+            if (sharedWebStrap?.connection === connection) sharedWebStrap = null
+            setStrap({ connected: null, busy: false, error: 'The heart-rate strap disconnected.' })
+          },
+        )
+        webStrap.current = connection
+        sharedWebStrap = { owner, recorder, connection }
+        setStrap({ connected: connection.name, busy: false, error: null })
+      }
+    } catch (e) {
+      const cancelled = e instanceof DOMException && e.name === 'NotFoundError'
+      setStrap({ connected: null, busy: false, error: cancelled ? null : toErrorMessage(e, 'Couldn’t connect the strap.') })
+    }
+  }
+  const disconnectStrap = () => {
+    webStrap.current?.disconnect()
+    webStrap.current = null
+    if (sharedWebStrap?.owner === owner) sharedWebStrap = null
+    if (native) void TrakioRunRecorder.disconnectHeartRate?.().catch(() => undefined)
+    setStrap({ connected: null, busy: false, error: null })
+  }
+
+  // On arrival: reattach to a native recording that is still running, offer an
+  // unfinished run if there is one, otherwise warm up GPS.
   useEffect(() => {
     let cancelled = false
-    if (recorder.getSnapshot().phase === 'idle') {
-      void loadSavedRecording(owner).then((found) => {
+    const idle = recorder.getSnapshot().phase === 'idle'
+    const arrive = async () => {
+      const local = await loadSavedRecording(owner).catch(() => null)
+      if (!native) {
         if (cancelled) return
-        setSaved(found)
-        if (!found && !blocker) recorder.warmUp()
-      }).catch(() => {
-        if (cancelled) return
+        setSaved(local)
+        if (!local && !blocker) recorder.warmUp()
+        return
+      }
+      const status = await TrakioRunRecorder.getStatus().catch(() => null)
+      const found = status ? await findNativeRecording(TrakioRunRecorder, status).catch(() => null) : null
+      if (cancelled) return
+      setNativeStatus(status)
+      setNowWall(Date.now())
+      // Feed the barometer samples from the native session file into the recorder
+      // before restoring, for both reattach and later recovery.
+      if (found) adoptNativeSensors(owner, found)
+      const merged = found ? mergeNativeRecording(local, found, { ownerId: owner, timezone: deviceTimezone(), nowWall: Date.now() }) : local
+      if (found?.running && merged) {
+        // The service kept recording while the app was closed: carry straight on.
+        recorder.restore(merged, { resume: true })
         setSaved(null)
-        if (!blocker) recorder.warmUp()
-      })
+        return
+      }
+      setSaved(merged)
+      if (!merged && status && !androidPermissionProblem(status)) recorder.warmUp()
     }
+    if (idle) void arrive()
     return () => {
       cancelled = true
       // Leaving before Start: turn GPS off. A started recording keeps going.
       recorder.stopWarmUp()
     }
-  }, [owner, recorder, blocker])
+  }, [owner, recorder, blocker, native])
+
+  // Android: back from system settings, re-check permissions and warm up if now allowed.
+  useEffect(() => {
+    if (!native) return
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      void TrakioRunRecorder.getStatus().then((status) => {
+        setNativeStatus(status)
+        const snap = recorder.getSnapshot()
+        if (snap.phase === 'idle' && saved === null && !androidPermissionProblem(status)) recorder.warmUp()
+      }).catch(() => undefined)
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [native, recorder, saved])
 
   useEffect(() => {
     const previous = document.title
@@ -63,7 +163,8 @@ export default function RecordPage() {
     return () => { document.title = previous }
   }, [])
 
-  const problem = recordingProblem(blocker, snapshot.locationError, snapshot.approximate)
+  const problem: Problem | null = (native ? androidPermissionProblem(nativeStatus) : null)
+    ?? recordingProblem(blocker, snapshot.locationError, snapshot.approximate)
   const result = snapshot.result
 
   const goBack = () => {
@@ -71,9 +172,31 @@ export default function RecordPage() {
     else navigate('/running?tab=runs', { replace: true })
   }
 
-  const start = () => {
+  const problemAction = (kind: NonNullable<Problem['action']>['kind']) => {
+    if (kind === 'openSettings') {
+      void TrakioRunRecorder.openAppSettings().catch(() => undefined)
+      return
+    }
+    void TrakioRunRecorder.requestLocation().then((status) => {
+      setNativeStatus(status)
+      if (!androidPermissionProblem(status) && recorder.getSnapshot().phase === 'idle') recorder.warmUp()
+    }).catch(() => undefined)
+  }
+
+  const start = async () => {
+    if (native && nativeStatus && nativeStatus.notifications !== 'granted' && nativeStatus.notifications !== 'denied') {
+      // Android 13+: ask once, in context, for the recording notification. Recording works either way.
+      const next = await TrakioRunRecorder.requestNotifications().catch(() => nativeStatus)
+      setNativeStatus(next)
+    }
     if (!recorder.start()) {
-      toast({ title: 'Can’t start recording', description: 'Check that precise location is allowed for this site.', tone: 'error' })
+      toast({
+        title: 'Can’t start recording',
+        description: native
+          ? 'Check that precise location is allowed for Trakio in system settings.'
+          : 'Check that precise location is allowed for this site.',
+        tone: 'error',
+      })
     }
   }
 
@@ -89,6 +212,7 @@ export default function RecordPage() {
     try {
       const activity = await saveRunActivity({ activity: built.activity, stream: built.stream })
       await recorder.complete()
+      notifyHealthSync({ kind: 'saved', activityId: activity.id })
       void loadRunning(owner, true)
       toast({ title: 'Run saved', description: activity.title, tone: 'success' })
       navigate(`/runs/${encodeURIComponent(activity.id)}`, { replace: true })
@@ -108,9 +232,10 @@ export default function RecordPage() {
 
   const discardSaved = () => {
     setDialog(null)
-    void clearSavedRecording(owner).then(() => {
+    const sessionId = saved !== null && saved !== 'checking' ? saved.meta.id : null
+    void clearSavedRun(owner, sessionId).then(() => {
       setSaved(null)
-      if (!blocker) recorder.warmUp()
+      if (native ? !androidPermissionProblem(nativeStatus) : !blocker) recorder.warmUp()
     })
   }
 
@@ -138,7 +263,17 @@ export default function RecordPage() {
           onTitle: setTitle, onNotes: setNotes, onRpe: setRpe, onSave: () => { void save() },
         }}
         onBack={goBack}
-        onStart={start}
+        onStart={() => { void start() }}
+        onProblemAction={problemAction}
+        onHelp={() => navigate('/help/recording')}
+        heartRate={{ available: strapAvailable, ...strap, onConnect: () => { void connectStrap() }, onDisconnect: disconnectStrap }}
+        android={native && nativeStatus ? {
+          notificationsOff: nativeStatus.notifications !== 'granted',
+          battery: batteryWarning(nativeStatus),
+          onBattery: () => { void TrakioRunRecorder.openBatterySettings().catch(() => undefined) },
+          onAppSettings: () => { void TrakioRunRecorder.openAppSettings().catch(() => undefined) },
+          onDiagnostics: () => navigate('/diagnostics'),
+        } : undefined}
         onAutoPause={recorder.setAutoPause}
         onPause={recorder.pause}
         onResume={recorder.resume}
@@ -155,7 +290,7 @@ export default function RecordPage() {
           footer={(
             <>
               <button type="button" className="rd-btn rd-btn--ghost" onClick={() => setDialog(null)}>Keep going</button>
-              <button type="button" className="rd-btn" onClick={() => { setDialog(null); recorder.finish() }}>Finish</button>
+              <button type="button" className="rd-btn" onClick={() => { setDialog(null); void recorder.catchUp().finally(() => recorder.finish()) }}>Finish</button>
             </>
           )}
         />

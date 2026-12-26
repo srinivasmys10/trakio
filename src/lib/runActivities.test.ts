@@ -191,6 +191,20 @@ describe('replaying a queued save', () => {
     expect(await cachedRuns()).toEqual([])
   })
 
+  it('drops the local copy when another device imported the same file first', async () => {
+    const { activity, stream } = sample()
+    activity.source = 'file_import'
+    activity.sourceUid = 'file:' + 'c'.repeat(64)
+    activity.recordingPlatform = null
+    await saveRunActivity({ activity, stream })
+    const [mutation] = await queued()
+    supabaseMock.rpc.mockResolvedValue({ data: { status: 'duplicate' }, error: null })
+    await replayMutation(USER, mutation)
+    expect(await getLocalRunActivity(USER, ID_1)).toBeNull()
+    expect(await getLocalRunStream(USER, ID_1)).toBeNull()
+    expect(await cachedRuns()).toEqual([])
+  })
+
   it('skips the upload when the run was deleted locally before it synced', async () => {
     const { activity, stream } = sample()
     await saveRunActivity({ activity, stream })

@@ -25,7 +25,7 @@ interface Fake {
 function fake(): Fake {
   const mono = { t: 10_000 }
   const wall = { t: Date.UTC(2026, 11, 26, 19, 30, 0) }
-  let onFix: ((f: LocationFix) => void) | null = null
+  let onFix: ((f: readonly LocationFix[]) => void) | null = null
   let onError: ((k: LocationErrorKind) => void) | null = null
   let visibility: ((h: boolean) => void) | null = null
   let hidden = false
@@ -61,7 +61,7 @@ function fake(): Fake {
   }
   return {
     deps, mono, wall, wakeLock,
-    emitFix: (f) => onFix?.(f),
+    emitFix: (f) => onFix?.([f]),
     emitError: (k) => onError?.(k),
     setHidden: (h) => { hidden = h; visibility?.(h) },
     tick: () => { for (const fn of [...timers]) fn() },
@@ -149,6 +149,23 @@ describe('warm-up', () => {
 })
 
 describe('recording', () => {
+  it('records heart rate from a strap into the run (M13)', () => {
+    rec.addHeartRate(150)
+    rec.warmUp()
+    expect(rec.start()).toBe(true)
+    let north = 0
+    for (let i = 0; i < 120; i++) {
+      north = run(f, 1, 3, north)
+      rec.addHeartRate(140 + (i % 10))
+    }
+    rec.refresh()
+    expect(rec.getSnapshot().heartRateBpm).toBe(149)
+    rec.addHeartRate(400)
+    const result = rec.finish()
+    expect(result?.trace.heartRateBpm?.length).toBe(120)
+    expect(result?.processed.summary.avgHeartRateBpm).toBeCloseTo(144.5, 0)
+  })
+
   it('records distance, splits and announcements, holding the wake lock', () => {
     rec.warmUp()
     expect(rec.start()).toBe(true)
@@ -329,5 +346,91 @@ describe('persistence and recovery', () => {
     expect(saved?.fixes.map(x => x.tMs)).toEqual([1000, 2000, 3000])
     expect(saved?.nextChunk).toBe(2)
     expect(await loadSavedRecording('someone-else')).toBeNull()
+  })
+})
+
+describe('native sources (source-timestamped batches)', () => {
+  function nativeFake() {
+    const g = fake()
+    let deliver: ((fixes: readonly LocationFix[]) => void) | null = null
+    const calls: string[] = []
+    const queued: LocationFix[] = []
+    const deps: RecorderDeps = {
+      ...g.deps,
+      location: {
+        start: (onFixes) => { deliver = onFixes; return () => { deliver = null } },
+        sync: async () => { calls.push('sync'); if (queued.length) deliver?.(queued.splice(0)) },
+      },
+      platform: 'android',
+      provider: () => 'fused',
+      backgroundRecording: true,
+      hooks: {
+        onRecordingStart: (info) => { calls.push(`start:${info.sessionId}:${info.resumed}:${info.lastFixTMs}`) },
+        onRecordingFinish: () => calls.push('finish'),
+      },
+    }
+    return { g, deps, calls, queued, deliver: (fixes: LocationFix[]) => deliver?.(fixes) }
+  }
+
+  function track(fromS: number, toS: number, speed = 3): LocationFix[] {
+    const out: LocationFix[] = []
+    for (let s = fromS; s < toS; s++) {
+      const [lat, lon] = offsetLatLon(-33.87, 151.21, (s + 1) * speed, 0)
+      out.push({ tMs: (s + 1) * 1000, lat, lon, accM: 5, speedMps: speed })
+    }
+    return out
+  }
+
+  it('uses the source time for a late batch, as after the WebView slept with the screen locked', () => {
+    const n = nativeFake()
+    const r = makeRecorder(n.deps)
+    let emits = 0
+    r.subscribe(() => { emits++ })
+    r.start()
+    expect(n.calls).toEqual([`start:${ID}:false:-1`])
+    expect(r.getSnapshot()).toMatchObject({ platform: 'android', backgroundRecording: true })
+    // Five minutes pass with no JS running, then everything arrives at once.
+    wait(n.g, 300)
+    emits = 0
+    n.deliver(track(0, 300))
+    expect(emits).toBe(1)
+    const live = r.getSnapshot().live
+    expect(live?.elapsedMs).toBe(300_000)
+    expect(live?.distanceM ?? 0).toBeGreaterThan(870)
+    expect(live?.distanceM ?? 0).toBeLessThan(910)
+    expect(live?.movingMs ?? 0).toBeGreaterThan(295_000)
+    expect(r.getSnapshot().interruptions).toBe(0)
+  })
+
+  it('catches up before finishing and records the platform and provider', async () => {
+    const n = nativeFake()
+    const r = makeRecorder(n.deps)
+    r.start()
+    wait(n.g, 120)
+    n.deliver(track(0, 100))
+    n.queued.push(...track(100, 120))
+    await r.catchUp()
+    const done = r.finish()
+    expect(n.calls).toEqual([`start:${ID}:false:-1`, 'sync', 'finish'])
+    expect(done?.trace).toMatchObject({ platform: 'android', provider: 'fused' })
+    expect(done?.trace.fixes).toHaveLength(120)
+    const built = done ? buildRecordedRun(done, {}) : null
+    expect(built?.ok && built.activity.recordingPlatform).toBe('android')
+    expect(built?.ok && built.stream?.meta).toMatchObject({ platform: 'android', provider: 'fused' })
+  })
+
+  it('tells the native side when a recovered run resumes, with the last fix it already has', async () => {
+    const n = nativeFake()
+    const r = makeRecorder(n.deps)
+    r.start()
+    wait(n.g, 60)
+    n.deliver(track(0, 60))
+    await r.flushed()
+    r.dispose()
+    const saved = await loadSavedRecording(OWNER)
+    if (!saved) throw new Error('expected a saved recording')
+    const r2 = makeRecorder(n.deps)
+    r2.restore({ ...saved, fixes: track(0, 90).map(f => ({ ...f, tMs: f.tMs ?? 0 })) }, { resume: true })
+    expect(n.calls[n.calls.length - 1]).toBe(`start:${ID}:true:90000`)
   })
 })
