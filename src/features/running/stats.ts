@@ -1,5 +1,6 @@
 import { MONTHS_SHORT, addDays, formatDayMonth, localISO, mondayOf, parseISO } from '../../lib/dates'
-import type { RunEntry } from './history'
+import type { ActivityType } from '../../lib/running/activityRecord'
+import { runDetailPath, type RunEntry } from './history'
 
 // ─── Running stats (pure) ─────────────────────────────────────────────────────
 // Built from the merged run history, so free runs and logged plan sessions count
@@ -24,6 +25,24 @@ export function rangeLabel(range: StatsRange): string {
   return range === 52 ? '1 year' : `${range} weeks`
 }
 
+/** Which activities the stats and charts include. */
+export const STATS_ACTIVITIES = ['all', 'run', 'walk'] as const
+export type StatsActivity = (typeof STATS_ACTIVITIES)[number]
+export const DEFAULT_STATS_ACTIVITY: StatsActivity = 'all'
+
+export function parseStatsActivity(value: unknown): StatsActivity {
+  return typeof value === 'string' && (STATS_ACTIVITIES as readonly string[]).includes(value)
+    ? (value as StatsActivity)
+    : DEFAULT_STATS_ACTIVITY
+}
+
+export function statsActivityLabel(activity: StatsActivity, count?: number): string {
+  if (activity === 'run') return count === undefined ? 'runs' : `run${count === 1 ? '' : 's'}`
+  if (activity === 'walk') return count === undefined ? 'walks' : `walk${count === 1 ? '' : 's'}`
+  if (count === undefined) return 'activities'
+  return count === 1 ? 'activity' : 'activities'
+}
+
 export interface RangeTotals {
   runs: number
   distanceM: number
@@ -36,10 +55,15 @@ export interface RangeTotals {
 export interface WeekStat {
   /** Monday of the week (YYYY-MM-DD). */
   weekStart: string
+  /** All activities in the week (runs and walks). */
   runs: number
   distanceM: number
   durationS: number
-  /** Average pace over runs with both distance and time, in s/km; null when there are none. */
+  runRuns: number
+  walkRuns: number
+  runDistanceM: number
+  walkDistanceM: number
+  /** Average pace over activities with both distance and time, in s/km; null when there are none. */
   paceSPerKm: number | null
 }
 
@@ -83,17 +107,30 @@ function pace(distanceM: number, durationS: number): number | null {
   return distanceM > 0 && durationS > 0 ? Math.round(durationS / (distanceM / 1000)) : null
 }
 
-interface Bucket { runs: number; distanceM: number; durationS: number; paceDistanceM: number; paceDurationS: number }
-
-function emptyBucket(): Bucket {
-  return { runs: 0, distanceM: 0, durationS: 0, paceDistanceM: 0, paceDurationS: 0 }
+interface Bucket {
+  runs: number; distanceM: number; durationS: number; paceDistanceM: number; paceDurationS: number
+  runRuns: number; walkRuns: number; runDistanceM: number; walkDistanceM: number
 }
 
-function add(bucket: Bucket, entry: Pick<RunEntry, 'distanceM' | 'durationS'>): void {
+function emptyBucket(): Bucket {
+  return {
+    runs: 0, distanceM: 0, durationS: 0, paceDistanceM: 0, paceDurationS: 0,
+    runRuns: 0, walkRuns: 0, runDistanceM: 0, walkDistanceM: 0,
+  }
+}
+
+function add(bucket: Bucket, entry: Pick<RunEntry, 'distanceM' | 'durationS' | 'activityType'>): void {
   bucket.runs += 1
   bucket.distanceM += entry.distanceM ?? 0
   bucket.durationS += entry.durationS ?? 0
-  // Pace only uses runs with both measures, so a run with time but no distance does not skew it.
+  if (entry.activityType === 'walk') {
+    bucket.walkRuns += 1
+    bucket.walkDistanceM += entry.distanceM ?? 0
+  } else {
+    bucket.runRuns += 1
+    bucket.runDistanceM += entry.distanceM ?? 0
+  }
+  // Pace only uses activities with both measures, so a time-only entry does not skew it.
   if (entry.distanceM && entry.durationS) {
     bucket.paceDistanceM += entry.distanceM
     bucket.paceDurationS += entry.durationS
@@ -125,6 +162,10 @@ function toWeek(weekStart: string, bucket: Bucket): WeekStat {
     runs: bucket.runs,
     distanceM: bucket.distanceM,
     durationS: bucket.durationS,
+    runRuns: bucket.runRuns,
+    walkRuns: bucket.walkRuns,
+    runDistanceM: bucket.runDistanceM,
+    walkDistanceM: bucket.walkDistanceM,
     paceSPerKm: pace(bucket.paceDistanceM, bucket.paceDurationS),
   }
 }
@@ -133,7 +174,12 @@ function toWeek(weekStart: string, bucket: Bucket): WeekStat {
  * Stats for the `weeksBack` weeks ending with the week containing `today`
  * (oldest first), plus all-time totals and bests. Entries after today are ignored.
  */
-export function runningStats(history: readonly RunEntry[], today: string, weeksBack = 12): RunningStats {
+export function runningStats(
+  history: readonly RunEntry[],
+  today: string,
+  weeksBack = 12,
+  activity: StatsActivity = 'all',
+): RunningStats {
   const currentMonday = mondayISO(today)
   const byWeek = new Map<string, Bucket>()
   const all = emptyBucket()
@@ -142,6 +188,7 @@ export function runningStats(history: readonly RunEntry[], today: string, weeksB
 
   for (const entry of history) {
     if (entry.date > today) continue
+    if (activity !== 'all' && entry.activityType !== activity) continue
     add(all, entry)
     const key = mondayISO(entry.date)
     const bucket = byWeek.get(key) ?? emptyBucket()
@@ -200,6 +247,124 @@ export function runningStats(history: readonly RunEntry[], today: string, weeksB
     longest,
     fastest,
     biggestWeek,
+  }
+}
+
+// ─── Week detail dialog ──────────────────────────────────────────────────────
+
+export interface WeekActivity {
+  key: string
+  date: string
+  title: string
+  activityType: ActivityType
+  distanceM: number | null
+  durationS: number | null
+  paceSPerKm: number | null
+  notes: string | null
+  detailPath: string | null
+}
+
+export interface ActivityTotals {
+  activities: number
+  distanceM: number
+  durationS: number
+  paceSPerKm: number | null
+}
+
+export interface WeekDetail {
+  weekStart: string
+  weekEnd: string
+  isCurrentWeek: boolean
+  entries: WeekActivity[]
+  totals: ActivityTotals
+  byActivity: Record<ActivityType, ActivityTotals>
+  activeDays: number
+  previousWeekM: number
+  weekChangeM: number
+  rangeAvgM: number
+  longest: WeekActivity | null
+}
+
+function activityTotals(entries: readonly WeekActivity[]): ActivityTotals {
+  let distanceM = 0
+  let durationS = 0
+  let paceDistanceM = 0
+  let paceDurationS = 0
+  for (const entry of entries) {
+    distanceM += entry.distanceM ?? 0
+    durationS += entry.durationS ?? 0
+    if (entry.distanceM && entry.durationS) {
+      paceDistanceM += entry.distanceM
+      paceDurationS += entry.durationS
+    }
+  }
+  return {
+    activities: entries.length,
+    distanceM,
+    durationS,
+    paceSPerKm: pace(paceDistanceM, paceDurationS),
+  }
+}
+
+function toWeekActivity(entry: RunEntry): WeekActivity {
+  return {
+    key: entry.key,
+    date: entry.date,
+    title: entry.title,
+    activityType: entry.activityType,
+    distanceM: entry.distanceM,
+    durationS: entry.durationS,
+    paceSPerKm: entry.distanceM && entry.durationS ? pace(entry.distanceM, entry.durationS) : null,
+    notes: entry.notes,
+    detailPath: runDetailPath(entry),
+  }
+}
+
+/** Everything the Week detail dialog shows for one Monday-anchored week. */
+export function weekDetail(
+  history: readonly RunEntry[],
+  today: string,
+  weekStart: string,
+  weeksBack: number,
+  activity: StatsActivity = 'all',
+): WeekDetail {
+  const weekEnd = addDays(weekStart, 6)
+  const previousStart = addDays(weekStart, -7)
+  const currentMonday = mondayISO(today)
+  const rangeStart = addDays(currentMonday, -7 * (weeksBack - 1))
+  const entries: WeekActivity[] = []
+  let previousWeekM = 0
+  let rangeDistanceM = 0
+
+  for (const entry of history) {
+    if (entry.date > today) continue
+    if (activity !== 'all' && entry.activityType !== activity) continue
+    if (entry.date >= rangeStart && entry.date <= today) rangeDistanceM += entry.distanceM ?? 0
+    if (entry.date >= previousStart && entry.date < weekStart) previousWeekM += entry.distanceM ?? 0
+    if (entry.date >= weekStart && entry.date <= weekEnd) entries.push(toWeekActivity(entry))
+  }
+  entries.sort((a, b) => b.date.localeCompare(a.date) || a.key.localeCompare(b.key))
+
+  const totals = activityTotals(entries)
+  const runs = entries.filter(entry => entry.activityType === 'run')
+  const walks = entries.filter(entry => entry.activityType === 'walk')
+  const longest = entries.reduce<WeekActivity | null>((best, entry) => {
+    if (!entry.distanceM || entry.distanceM <= 0) return best
+    return !best || entry.distanceM > (best.distanceM ?? 0) ? entry : best
+  }, null)
+
+  return {
+    weekStart,
+    weekEnd,
+    isCurrentWeek: weekStart === currentMonday,
+    entries,
+    totals,
+    byActivity: { run: activityTotals(runs), walk: activityTotals(walks) },
+    activeDays: new Set(entries.map(entry => entry.date)).size,
+    previousWeekM,
+    weekChangeM: totals.distanceM - previousWeekM,
+    rangeAvgM: Math.round(rangeDistanceM / weeksBack),
+    longest,
   }
 }
 

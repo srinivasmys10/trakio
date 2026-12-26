@@ -21,10 +21,13 @@ A mobile-first training companion with two focused features:
   A plan has a week view, an all-weeks overview, progress and, for race plans,
   a countdown. The Runs tab has stats: this week vs last week, 4-week average,
   week streak, average and best pace, longest run, biggest week, and charts of
-  weekly distance and average pace (with a table view). Switch the charts
-  between **4 wk**, **12 wk** and **1 yr**; the summary line shows that range's
-  distance, runs, weekly average and pace, and the change against the same
-  span before it. The choice is remembered on the device. With a plan running,
+  weekly progress and average pace (with a table view). Filter the stats by
+  **All**, **Run** or **Walk**, switch the charts between **4 wk**, **12 wk**
+  and **1 yr**, or open **Details** (or select any bar) for a week-by-week
+  breakdown with activity totals, comparisons and run links. The summary line
+  shows that range's distance, activity count, weekly average and pace, and
+  the change against the same span before it. Filter and range choices are
+  remembered on the device. With a plan running,
   each plan week shows its planned distance as a dashed outline behind the bar
   (bars that reach 90% of plan are highlighted), the "This week" tile shows
   planned and due-so-far distance, a "Plan vs actual" line gives the share of

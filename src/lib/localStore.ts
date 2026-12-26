@@ -12,6 +12,8 @@ export const LS_KEYS = {
   preferredModePending: 'trakio_mode_pending_v1',
   /** Running stats chart range in weeks (a device display preference, kept on sign-out). */
   runStatsRange: 'trakio_run_stats_range_v1',
+  /** Running stats activity filter: all, run or walk (a device display preference). */
+  runStatsActivity: 'trakio_run_stats_activity_v1',
   /** Build-my-week split (a device preference, kept on sign-out). */
   weekSplit: 'trakio_week_split_v1',
   /** Saved copy of the planner screen, painted before the app loads (screenSnapshot.ts). */

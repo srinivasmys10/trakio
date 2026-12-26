@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { RunEntry } from './history'
 import {
-  axisLabels, formatDuration, formatKm, formatPaceShort, niceKmMax, paceRange, parseStatsRange, percentChange,
-  rangeLabel, runningStats,
+  axisLabels, formatDuration, formatKm, formatPaceShort, niceKmMax, paceRange, parseStatsActivity, parseStatsRange,
+  percentChange, rangeLabel, runningStats, statsActivityLabel, weekDetail,
 } from './stats'
 
 const TODAY = '2026-12-24' // Thursday; week starts Mon 21 Dec
@@ -192,5 +192,122 @@ describe('axisLabels', () => {
     expect(labels[51]).toBe('This wk')
     expect(labels.slice(47, 51).every(label => label === '')).toBe(true)
     expect(labels.filter(Boolean)).toEqual(['Feb', 'Apr', 'Jun', 'Aug', 'Oct', 'This wk'])
+  })
+})
+
+describe('activity filter', () => {
+  const history = [
+    run('2026-12-23', 5, 25, 'Run', 'run'),
+    run('2026-12-24', 3, 40, 'Walk', 'walk'),
+    run('2026-12-17', 4, 44, 'Walk', 'walk'),
+  ]
+
+  it('filters weekly totals, bests and streaks to runs or walks', () => {
+    const runs = runningStats(history, TODAY, 12, 'run')
+    expect(runs.thisWeek).toMatchObject({
+      runs: 1, distanceM: 5000, runRuns: 1, walkRuns: 0, runDistanceM: 5000, walkDistanceM: 0,
+    })
+    expect(runs.totals).toMatchObject({ runs: 1, distanceM: 5000 })
+    expect(runs.weekStreak).toBe(1)
+
+    const walks = runningStats(history, TODAY, 12, 'walk')
+    expect(walks.thisWeek).toMatchObject({
+      runs: 1, distanceM: 3000, runRuns: 0, walkRuns: 1, runDistanceM: 0, walkDistanceM: 3000,
+    })
+    expect(walks.thisWeek.paceSPerKm).toBe(800)
+    expect(walks.totals).toMatchObject({ runs: 2, distanceM: 7000 })
+    expect(walks.longest).toMatchObject({ date: '2026-12-17', distanceM: 4000 })
+    expect(walks.fastest).toBeNull()
+    expect(walks.weekStreak).toBe(2)
+  })
+
+  it('splits run and walk distance in the unfiltered weekly stats', () => {
+    const all = runningStats(history, TODAY, 12, 'all')
+    expect(all.thisWeek).toMatchObject({
+      runs: 2, distanceM: 8000, runRuns: 1, walkRuns: 1, runDistanceM: 5000, walkDistanceM: 3000,
+    })
+    expect(all.thisWeek.paceSPerKm).toBe(Math.round((65 * 60) / 8))
+  })
+
+  it('parses stored activity filters and labels counts', () => {
+    expect(parseStatsActivity('walk')).toBe('walk')
+    expect(parseStatsActivity('run')).toBe('run')
+    expect(parseStatsActivity('bike')).toBe('all')
+    expect(parseStatsActivity(null)).toBe('all')
+    expect(statsActivityLabel('all', 1)).toBe('activity')
+    expect(statsActivityLabel('all', 2)).toBe('activities')
+    expect(statsActivityLabel('run', 1)).toBe('run')
+    expect(statsActivityLabel('run', 0)).toBe('runs')
+    expect(statsActivityLabel('walk', 2)).toBe('walks')
+  })
+})
+
+describe('weekDetail', () => {
+  const history = [
+    { ...run('2026-12-24', 4, 40, 'Evening Walk', 'walk'), notes: 'Easy loop' },
+    { ...run('2026-12-23', 10, 50, 'Tempo Run', 'run'), activityId: 'activity-23' },
+    run('2026-12-21', 5, 30, 'Easy Run', 'run'),
+    run('2026-12-17', 8, 44, 'Last week run', 'run'),
+    run('2026-10-01', 100, 500, 'Way back', 'run'),
+  ]
+
+  it('summarises one week with totals, breakdown, comparison and entries', () => {
+    const detail = weekDetail(history, TODAY, '2026-12-21', 4, 'all')
+    expect(detail).toMatchObject({
+      weekStart: '2026-12-21',
+      weekEnd: '2026-12-27',
+      isCurrentWeek: true,
+      activeDays: 3,
+      previousWeekM: 8000,
+      weekChangeM: 11000,
+      rangeAvgM: Math.round(27000 / 4),
+    })
+    expect(detail.totals).toEqual({
+      activities: 3,
+      distanceM: 19000,
+      durationS: 120 * 60,
+      paceSPerKm: Math.round((120 * 60) / 19),
+    })
+    expect(detail.byActivity.run).toEqual({
+      activities: 2,
+      distanceM: 15000,
+      durationS: 80 * 60,
+      paceSPerKm: 320,
+    })
+    expect(detail.byActivity.walk).toEqual({
+      activities: 1,
+      distanceM: 4000,
+      durationS: 40 * 60,
+      paceSPerKm: 600,
+    })
+    expect(detail.entries.map(entry => [entry.date, entry.title, entry.activityType])).toEqual([
+      ['2026-12-24', 'Evening Walk', 'walk'],
+      ['2026-12-23', 'Tempo Run', 'run'],
+      ['2026-12-21', 'Easy Run', 'run'],
+    ])
+    expect(detail.entries[0]).toMatchObject({ notes: 'Easy loop', detailPath: null, paceSPerKm: 600 })
+    expect(detail.entries[1]).toMatchObject({ detailPath: '/runs/activity-23', paceSPerKm: 300 })
+    expect(detail.longest).toMatchObject({ title: 'Tempo Run', distanceM: 10000 })
+  })
+
+  it('applies the activity filter to the week detail', () => {
+    const walks = weekDetail(history, TODAY, '2026-12-21', 4, 'walk')
+    expect(walks.entries.map(entry => entry.title)).toEqual(['Evening Walk'])
+    expect(walks.totals).toMatchObject({ activities: 1, distanceM: 4000 })
+    expect(walks.byActivity.run.activities).toBe(0)
+    expect(walks.byActivity.walk.activities).toBe(1)
+    expect(walks.previousWeekM).toBe(0)
+    expect(walks.longest).toMatchObject({ title: 'Evening Walk' })
+  })
+
+  it('handles an empty week and older weeks without changing the range average', () => {
+    const empty = weekDetail(history, TODAY, '2026-12-07', 4, 'all')
+    expect(empty.entries).toEqual([])
+    expect(empty.totals).toEqual({ activities: 0, distanceM: 0, durationS: 0, paceSPerKm: null })
+    expect(empty.activeDays).toBe(0)
+    expect(empty.longest).toBeNull()
+    expect(empty.isCurrentWeek).toBe(false)
+    expect(empty.rangeAvgM).toBe(Math.round(27000 / 4))
+    expect(empty.previousWeekM).toBe(0)
   })
 })
