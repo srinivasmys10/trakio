@@ -91,7 +91,6 @@ export default function FeaturesPage() {
     setRequests(current => [request, ...(current ?? []).filter(item => item.id !== request.id)])
     setLoading(false)
     setError(null)
-    if (tab !== 'requests') setTab('requests')
     toast({
       title: 'Feature request sent',
       description: 'It now appears here for everyone to see.',

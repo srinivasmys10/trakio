@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import type { UserMenuProps } from '../types'
 import { safeAvatarUrl } from '../lib/mappers'
 import type { FeatureRequest } from '../lib/featureRequests'
@@ -47,7 +46,6 @@ function Avatar({ user }: { user: UserMenuProps['user'] }) {
 }
 
 export default function UserMenu({ user, onSignOut }: UserMenuProps) {
-  const navigate     = useNavigate()
   const toast        = useToast()
   const [open,          setOpen]          = useState(false)
   const [signingOut,    setSigningOut]    = useState(false)
@@ -93,12 +91,12 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
 
   const handleRequestSubmitted = (request: FeatureRequest) => {
     setRequestOpen(false)
+    requestAnimationFrame(() => buttonRef.current?.focus())
     toast({
       title: 'Feature request sent',
-      description: `“${request.body.length > 60 ? `${request.body.slice(0, 57)}…` : request.body}” is now listed in Features.`,
+      description: `“${request.body.length > 60 ? `${request.body.slice(0, 57)}…` : request.body}” is now listed on the Features page.`,
       tone: 'success',
     })
-    navigate('/features?tab=requests')
   }
 
   const handleSignOut = async () => {

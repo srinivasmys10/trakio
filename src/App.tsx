@@ -79,7 +79,9 @@ const FEATURES: FeatureDef[] = [
   { id: 'features', label: 'Features', icon: '✨', path: '/features', title: 'Features & changelog' },
 ]
 
-const AUTH_NAV: NavItem[] = FEATURES.map(({ id, label, icon }) => ({ id, label, icon }))
+const AUTH_NAV: NavItem[] = FEATURES
+  .filter(feature => feature.id !== 'features')
+  .map(({ id, label, icon }) => ({ id, label, icon }))
 
 function featureForPath(pathname: string): FeatureDef {
   return FEATURES.find(feature => pathname === feature.path || pathname.startsWith(`${feature.path}/`)) ?? FEATURES[0]
