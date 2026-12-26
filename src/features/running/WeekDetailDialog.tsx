@@ -4,6 +4,7 @@ import {
   DOW_LABELS, formatDayMonth, formatWeekRange, parseISO, weekdayIndex,
 } from '../../lib/dates'
 import type { RunEntry } from './history'
+import Icon from '../../components/Icon'
 import {
   formatDuration, formatKm, formatPaceShort, percentChange, statsActivityLabel, weekDetail,
   type ActivityTotals, type StatsActivity, type StatsRange, type WeekActivity, type WeekDetail,
@@ -110,7 +111,7 @@ export default function WeekDetailDialog({
             aria-label="Close week details"
             onClick={onClose}
           >
-            ×
+            <Icon name="close" size={16} />
           </button>
         </header>
 
@@ -122,7 +123,7 @@ export default function WeekDetailDialog({
               disabled={!prevStart}
               onClick={() => { if (prevStart) onWeekChange(prevStart) }}
             >
-              ←
+              <Icon name="arrow-left" size={16} />
             </button>
             <span>{index >= 0 ? `Week ${index + 1} of ${weekStarts.length}` : ''}</span>
             <button
@@ -131,7 +132,7 @@ export default function WeekDetailDialog({
               disabled={!nextStart}
               onClick={() => { if (nextStart) onWeekChange(nextStart) }}
             >
-              →
+              <Icon name="arrow-right" size={16} />
             </button>
           </nav>
         ) : null}
@@ -216,7 +217,7 @@ export default function WeekDetailDialog({
                       className="rs-act__link"
                       aria-label={`Open ${entry.title} on ${formatDayMonth(entry.date)}`}
                     >
-                      ›
+                      <Icon name="chevron-right" size={16} />
                     </Link>
                   ) : null}
                 </li>

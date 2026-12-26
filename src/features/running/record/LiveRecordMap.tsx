@@ -110,7 +110,7 @@ export default function LiveRecordMap({ position, points, dark, onReady, onFail 
       if (cancelled || settled) return
       loaded = true
       clearTimeout(timer)
-      const routeColor = cssColor(element, '--green', '#b9f94f')
+      const routeColor = cssColor(element, '--route', cssColor(element, '--green', '#7890FF'))
       const casingColor = cssColor(element, '--bg', dark ? '#000000' : '#ffffff')
       map.addSource(ROUTE_SOURCE, {
         type: 'geojson',

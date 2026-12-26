@@ -1,5 +1,6 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import WeekPicker from '../../components/WeekPicker'
+import Icon from '../../components/Icon'
 import DayWorkout from './DayWorkout'
 import { addWeeks, formatWeekRange, weekdayToDate } from '../../lib/dates'
 import { useRecentlyDone } from '../../hooks/useRecentlyDone'
@@ -157,7 +158,7 @@ function WeekPlanTab({
           onClick={() => onWeekStartChange(addWeeks(weekStart, -1))}
           aria-label="Previous week"
           className="week-nav-btn"
-        >←</button>
+        ><Icon name="chevron-left" size={20} /></button>
 
         <div className="week-nav-center">
           <button
@@ -169,7 +170,7 @@ function WeekPlanTab({
           >
             <span className="display week-range-label">
               {formatWeekRange(weekStart)}
-              <span aria-hidden="true" className="week-range-caret">{showPicker ? '▲' : '▼'}</span>
+              <span aria-hidden="true" className="week-range-caret"><Icon name={showPicker ? 'chevron-up' : 'chevron-down'} size={16} /></span>
             </span>
           </button>
           {showPicker && (
@@ -186,7 +187,7 @@ function WeekPlanTab({
           onClick={() => onWeekStartChange(addWeeks(weekStart, 1))}
           aria-label="Next week"
           className="week-nav-btn"
-        >→</button>
+        ><Icon name="chevron-right" size={20} /></button>
       </div>
 
       {loading && (
@@ -197,7 +198,7 @@ function WeekPlanTab({
 
       {!loading && error && (
         <div role="alert" className="week-error">
-          <span>⚠ {error}</span>
+          <span className="week-error__text"><Icon name="alert" size={16} /> {error}</span>
           <button type="button" onClick={onRetry} className="week-retry-btn">Retry</button>
         </div>
       )}
@@ -256,7 +257,7 @@ function WeekPlanTab({
               aria-expanded={showWeekBuilder}
               className="week-build-btn"
             >
-              <span aria-hidden="true" className="emoji">✨</span> Build my week
+              <Icon name="spark" size={17} /> Build my week
             </button>
             <button
               type="button"
@@ -287,7 +288,7 @@ function WeekPlanTab({
               role={weekNotice.error ? 'alert' : 'status'}
               className={weekNotice.error ? 'day-notice day-notice--error' : 'day-notice'}
             >
-              {weekNotice.error ? '⚠ ' : <><span className="check-mark" aria-hidden="true" /> </>}{weekNotice.text}
+              {weekNotice.error ? <Icon name="alert" size={15} /> : <span className="check-mark" aria-hidden="true" />} {weekNotice.text}
             </div>
           )}
 

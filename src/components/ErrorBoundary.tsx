@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import Icon from './Icon'
 
 interface Props { children: ReactNode }
 interface State { hasError: boolean }
@@ -18,25 +19,20 @@ export default class ErrorBoundary extends Component<Props, State> {
   render() {
     if (this.state.hasError) {
       return (
-        <div role="alert" style={{
-          background: 'var(--surface)', borderRadius: 24, padding: 24, textAlign: 'center',
-          color: 'var(--text-primary)',
-        }}>
-          <h2 style={{ fontSize: 20, marginBottom: 8 }}>Something went wrong</h2>
-          <p style={{ fontSize: 14, color: 'var(--text-secondary)', marginBottom: 16 }}>
+        <section role="alert" className="rb-state rb-state--error">
+          <span className="rb-state__icon" aria-hidden="true"><Icon name="alert" size={26} /></span>
+          <h2 className="rb-state__title">Something went wrong</h2>
+          <p className="rb-state__body">
             An unexpected error occurred while showing this page.
           </p>
           <button
             type="button"
+            className="rb-btn"
             onClick={() => this.setState({ hasError: false })}
-            style={{
-              padding: '12px 20px', minHeight: 44, borderRadius: 999, background: 'var(--green)',
-              color: 'var(--on-accent)', fontWeight: 700, fontSize: 14, cursor: 'pointer',
-            }}
           >
             Try again
           </button>
-        </div>
+        </section>
       )
     }
     return this.props.children

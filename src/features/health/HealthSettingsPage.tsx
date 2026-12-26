@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../hooks/useAuth'
 import { useToast } from '../../components/toastContext'
+import Icon from '../../components/Icon'
 import { toErrorMessage } from '../../lib/errors'
 import { hasHealthConnect, TrakioHealthConnect, type HcStatus } from '../../lib/native/healthConnect'
 import { canRead, canWrite, defaultHealthSync, type HealthSettings } from '../../lib/health/healthSync'
@@ -81,7 +82,7 @@ export default function HealthSettingsPage() {
   return (
     <div className="rd-page">
       <header className="rd-header">
-        <button type="button" className="rd-back" onClick={() => navigate(-1)} aria-label="Back"><span aria-hidden="true">←</span></button>
+        <button type="button" className="rd-back" onClick={() => navigate(-1)} aria-label="Back"><Icon name="arrow-left" size={20} /></button>
         <div className="rd-header__text">
           <h1 className="rd-title">Google Health</h1>
           <p className="rd-subtitle">Health Connect on this phone</p>

@@ -3,7 +3,7 @@ import { LngLatBounds, Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { MAP_LOAD_TIMEOUT_MS, MAP_STYLE_URL, MAP_STYLE_URL_DARK, hasWebGL } from './mapConfig'
 import { configureMapWorker } from './mapWorker'
-import { addReplayLayers, addRouteLayers, updateReplayLayers } from './routeLayers'
+import { FINISH_COLOR, START_COLOR, addReplayLayers, addRouteLayers, updateReplayLayers } from './routeLayers'
 import type { ReplayProgress } from './routeReplay'
 
 // ─── Route map (MapLibre GL, lazy chunk) ──────────────────────────────────────
@@ -84,8 +84,10 @@ export default function RouteMap({ lines, dark, replayEnabled = false, progress 
     const timer = setTimeout(fail, MAP_LOAD_TIMEOUT_MS)
 
     map.on('load', () => {
-      const routeColor = cssColor('--green', '#b9f94f')
-      addRouteLayers(map, lines, { routeColor, dark, muted: replayEnabled })
+      const routeColor = cssColor('--route', cssColor('--green', '#7890FF'))
+      const startColor = cssColor('--route-start', START_COLOR)
+      const finishColor = cssColor('--route-finish', FINISH_COLOR)
+      addRouteLayers(map, lines, { routeColor, dark, muted: replayEnabled, startColor, finishColor })
       if (replayEnabled) addReplayLayers(map, { routeColor, dark })
       map.once('idle', () => {
         if (settled) return

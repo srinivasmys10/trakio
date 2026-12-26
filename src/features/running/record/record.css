@@ -1,6 +1,8 @@
 /* ─── Recorder (/record). Builds on runDetail.css (rd-* page, card, buttons, dialogs). */
 
 .rec-page .rd-main { padding-bottom: 24px; }
+.rec-page .rd-card { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; padding: 18px 20px; margin-bottom: 12px; }
+.rec-page .rd-card:first-child { border-top: 1px solid var(--border); }
 .rec-center { text-align: center; }
 
 .rec-banner {
@@ -20,7 +22,7 @@
 .rec-chip--paused { background: var(--text-primary); color: var(--bg); }
 
 .rec-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px 12px; margin: 0; }
-.rec-stat dt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
+.rec-stat dt { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .rec-stat dd { margin: 4px 0 0; font-family: var(--font-mono); font-size: 22px; font-variant-numeric: tabular-nums; }
 .rec-stat--big dd { font-size: 40px; line-height: 1.05; }
 
@@ -125,7 +127,7 @@
 .rec-map__canvas.is-ready { opacity: 1; }
 .rec-map__dot {
   width: 26px; height: 26px; border-radius: 50%;
-  background: var(--green);
+  background: var(--route, var(--green));
   border: 4px solid #fff;
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--green) 28%, transparent), 0 3px 12px rgba(0, 0, 0, 0.4);
 }
@@ -173,7 +175,7 @@
   margin: 0 calc(-1 * max(16px, env(safe-area-inset-right))) 0 calc(-1 * max(16px, env(safe-area-inset-left)));
   padding: 10px max(18px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
   background: var(--surface);
-  border-radius: calc(var(--radius-card) + 6px) calc(var(--radius-card) + 6px) 0 0;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
   border-top: 1px solid var(--border);
   box-shadow: 0 -14px 38px rgba(0, 0, 0, 0.32);
 }
@@ -189,7 +191,7 @@
 .rec-type--sheet { margin: 4px 0 14px; gap: 12px; }
 .rec-type__btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  border-radius: var(--rd-btn-radius, 999px);
+  border-radius: var(--rd-btn-radius, 20px);
 }
 .rec-type__btn[aria-pressed="true"] { border-color: transparent; }
 .rec-type__icon { font-size: 19px; line-height: 1; }
@@ -200,11 +202,11 @@
 }
 .rec-start__cta-wrap { padding: 2px 0 4px; }
 .rec-start__cta {
-  width: 100%; min-height: 64px; padding: 10px 22px;
+  width: 100%; min-height: 68px; padding: 10px 22px;
   display: flex; align-items: center; justify-content: center; gap: 12px;
-  border: none; border-radius: var(--rd-btn-radius, 999px);
+  border: none; border-radius: var(--rd-btn-radius, 20px);
   background: var(--green); color: var(--on-accent);
-  font-family: var(--font-display); font-size: 22px; font-weight: 700; letter-spacing: 0.02em;
+  font-family: var(--font-display); font-size: 24px; font-weight: 800; letter-spacing: -0.01em;
   cursor: pointer; box-shadow: 0 12px 28px color-mix(in srgb, var(--green) 34%, transparent);
   transition: transform 0.12s ease;
 }
@@ -267,8 +269,8 @@
   letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--text-primary);
   white-space: nowrap;
 }
-.rec-live__pace-value { font-size: clamp(52px, 16vw, 76px); }
-.rec-live__distance-value { font-size: clamp(64px, 20vw, 100px); }
+.rec-live__pace-value { font-size: clamp(54px, 17vw, 84px); }
+.rec-live__distance-value { font-size: clamp(72px, 22vw, 112px); }
 .rec-live__label { font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--text-secondary); text-align: center; }
 
 .rec-live__splits { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
@@ -296,9 +298,9 @@
 .rec-live__note { margin: 0; text-align: center; font-size: 11px; line-height: 1.45; color: var(--text-muted); }
 .rec-live__note--warn { color: var(--amber); }
 .rec-live__pause {
-  width: 100%; min-height: 64px; padding: 10px 22px;
+  width: 100%; min-height: 68px; padding: 10px 22px;
   display: flex; align-items: center; justify-content: center; gap: 10px;
-  border: none; border-radius: var(--rd-btn-radius, 999px);
+  border: none; border-radius: var(--rd-btn-radius, 20px);
   background: var(--green); color: var(--on-accent);
   font: inherit; font-size: 19px; font-weight: 700; cursor: pointer;
   box-shadow: 0 12px 30px color-mix(in srgb, var(--green) 32%, transparent);

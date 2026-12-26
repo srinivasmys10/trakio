@@ -1,4 +1,5 @@
 import type { Theme } from '../types'
+import Icon from './Icon'
 
 interface ThemeToggleProps {
   theme:        Theme
@@ -13,22 +14,9 @@ export default function ThemeToggle({ theme, onToggle }: ThemeToggleProps) {
       onClick={onToggle}
       title={`Switch to ${next} mode`}
       aria-label={`Switch to ${next} mode`}
-      style={{
-        background:   'var(--surface)',
-        border:       '1px solid var(--border)',
-        borderRadius: 999,
-        width:        44,
-        height:       44,
-        display:      'flex',
-        alignItems:   'center',
-        justifyContent: 'center',
-        cursor:       'pointer',
-        fontSize:     17,
-        transition:   'background 0.2s',
-        flexShrink:   0,
-      }}
+      className="app-icon-button"
     >
-      <span aria-hidden="true" className="emoji">{theme === 'dark' ? '☀️' : '🌙'}</span>
+      <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={19} />
     </button>
   )
 }

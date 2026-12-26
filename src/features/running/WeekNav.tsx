@@ -1,6 +1,7 @@
 import { formatDayMonth, parseISO } from '../../lib/dates'
 import type { MarathonWeek } from '../../data/marathonPlan'
 import { phaseColor } from './phaseColors'
+import Icon from '../../components/Icon'
 
 interface WeekNavProps {
   week:       MarathonWeek
@@ -17,54 +18,50 @@ export default function WeekNav({ week, totalWeeks, todayISO, onPrev, onNext }: 
   const year  = parseISO(week.days[6].date).getFullYear()
 
   return (
-    <div style={{ marginBottom: 16 }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+    <section className="run-weeknav" aria-label={`Week ${week.weekNum} of ${totalWeeks}`}>
+      <div className="run-weeknav__row">
         <button
           type="button"
+          className="run-weeknav__btn"
           onClick={onPrev}
           disabled={week.weekNum === 1}
           aria-label="Previous week"
-          style={{ background: 'var(--surface)', border: 'none', borderRadius: '50%', width: 44, height: 44, color: 'var(--text-primary)', fontSize: 20, fontWeight: 700, flexShrink: 0, cursor: week.weekNum === 1 ? 'not-allowed' : 'pointer', opacity: week.weekNum === 1 ? 0.45 : 1 }}
-        >‹</button>
+        ><Icon name="chevron-left" size={20} /></button>
 
-        <div style={{ textAlign: 'center', flex: 1, background: 'var(--surface)', borderRadius: 999, padding: '8px 12px' }}>
-          <h2 className="display" style={{ fontSize: 17, color: 'var(--text-primary)', margin: 0, fontWeight: 600 }}>
-            Week {week.weekNum} <span style={{ color: 'var(--text-muted)' }}>/ {totalWeeks}</span>
+        <div className="run-weeknav__center">
+          <h2 className="run-weeknav__title">
+            Week {week.weekNum} <span>/ {totalWeeks}</span>
           </h2>
-          <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-            {start} – {end} {year}
-          </div>
+          <p className="run-weeknav__range">{start} – {end} {year}</p>
         </div>
 
         <button
           type="button"
+          className="run-weeknav__btn"
           onClick={onNext}
           disabled={week.weekNum === totalWeeks}
           aria-label="Next week"
-          style={{ background: 'var(--surface)', border: 'none', borderRadius: '50%', width: 44, height: 44, color: 'var(--text-primary)', fontSize: 20, fontWeight: 700, flexShrink: 0, cursor: week.weekNum === totalWeeks ? 'not-allowed' : 'pointer', opacity: week.weekNum === totalWeeks ? 0.45 : 1 }}
-        >›</button>
+        ><Icon name="chevron-right" size={20} /></button>
       </div>
 
-      {/* Phase + focus banner */}
-      <div style={{ marginTop: 10, background: 'var(--surface)', borderRadius: 24, padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12 }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <span style={{
-            fontSize: 10, fontWeight: 800, color: pc.color,
-            background: pc.bg, border: `1px solid ${pc.border}`,
-            borderRadius: 999, padding: '3px 11px', textTransform: 'uppercase', letterSpacing: '0.06em',
-          }}>
-            Phase {week.phaseNum}: {week.phase}
+      <div className="run-phase">
+        <div className="run-phase__body">
+          <span
+            className="run-phase__chip"
+            style={{ color: pc.color, background: pc.bg, borderColor: pc.border }}
+          >
+            Phase {week.phaseNum} · {week.phase}
           </span>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 8 }}>{week.focus}</div>
+          <p className="run-phase__focus">{week.focus}</p>
         </div>
-        <div style={{ textAlign: 'right', flexShrink: 0 }}>
-          <div className="display" style={{ fontSize: 38, color: pc.color, lineHeight: 1 }}>{week.weeklyKm}</div>
-          <div style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>km / wk</div>
+        <div className="run-phase__km">
+          <span className="run-phase__num" style={{ color: pc.color }}>{week.weeklyKm}</span>
+          <span className="run-phase__unit">km this week</span>
         </div>
       </div>
       {week.days[0].date <= todayISO && todayISO <= week.days[6].date && (
         <span className="sr-only">This is the current week.</span>
       )}
-    </div>
+    </section>
   )
 }

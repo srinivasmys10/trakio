@@ -13,6 +13,7 @@ import {
 import {
   OcrError, recognizeExerciseListImage, validateOcrImage,
 } from '../lib/ocr'
+import Icon from './Icon'
 import './ExerciseScanPanel.css'
 
 export interface ExerciseScanResult {
@@ -326,7 +327,7 @@ export default function ExerciseScanPanel({
     <section className="exercise-scan" aria-labelledby={titleId}>
       <header className="es-head">
         <h3 id={titleId} className="es-title">
-          <span aria-hidden="true" className="emoji">📷</span> Scan a workout list
+          <Icon name="camera" size={19} /> Scan a workout list
         </h3>
         <p className="es-hint">
           Take a photo of a written list or paste text. Photos are read on this device — nothing is uploaded.
@@ -338,7 +339,7 @@ export default function ExerciseScanPanel({
         <>
           <div className="es-upload-row">
             <label className={cx('es-file-btn', busy && 'is-disabled')}>
-              <span aria-hidden="true" className="emoji">📷</span> Take photo
+              <Icon name="camera" size={17} /> Take photo
               <input
                 type="file"
                 accept="image/*"
@@ -349,7 +350,7 @@ export default function ExerciseScanPanel({
               />
             </label>
             <label className={cx('es-file-btn', busy && 'is-disabled')}>
-              <span aria-hidden="true" className="emoji">🖼</span> Choose image
+              <Icon name="image" size={17} /> Choose image
               <input
                 type="file"
                 accept="image/*"
@@ -372,7 +373,7 @@ export default function ExerciseScanPanel({
             </div>
           )}
 
-          {ocrError && <p className="es-error" role="alert">⚠ {ocrError}</p>}
+          {ocrError && <p className="es-error" role="alert"><Icon name="alert" size={15} /> {ocrError}</p>}
           {notice && !ocrBusy && !ocrError && <p className="es-note" role="status">{notice}</p>}
 
           <label className="es-field es-field--full">
@@ -389,7 +390,7 @@ export default function ExerciseScanPanel({
             You can edit the extracted text before matching. Sets and reps are read when present.
           </p>
 
-          {inputError && <p className="es-error" role="alert">⚠ {inputError}</p>}
+          {inputError && <p className="es-error" role="alert"><Icon name="alert" size={15} /> {inputError}</p>}
 
           <div className="es-actions">
             <button
@@ -433,7 +434,7 @@ export default function ExerciseScanPanel({
           {parseWarnings.length > 0 && (
             <ul className="es-warnings" aria-label="Lines that were skipped">
               {parseWarnings.map((warning, index) => (
-                <li key={`${index}-${warning}`}>⚠ {warning}</li>
+                <li key={`${index}-${warning}`}><Icon name="alert" size={13} /> <span>{warning}</span></li>
               ))}
             </ul>
           )}
@@ -562,7 +563,7 @@ export default function ExerciseScanPanel({
                                 onClick={() => handleMatchChange(row, 'new')}
                                 disabled={busy}
                               >
-                                + Create new exercise
+                                <Icon name="plus" size={14} /> Create new exercise
                               </button>
                             )}
                           </div>
@@ -647,7 +648,7 @@ export default function ExerciseScanPanel({
                       {row.warnings.length > 0 && (
                         <ul className="es-row-warnings">
                           {row.warnings.map((warning, index) => (
-                            <li key={`${index}-${warning}`}>⚠ {warning}</li>
+                            <li key={`${index}-${warning}`}><Icon name="alert" size={13} /> <span>{warning}</span></li>
                           ))}
                         </ul>
                       )}
@@ -725,7 +726,7 @@ export default function ExerciseScanPanel({
             </div>
           )}
 
-          {submitError && <p className="es-error" role="alert">⚠ {submitError}</p>}
+          {submitError && <p className="es-error" role="alert"><Icon name="alert" size={15} /> {submitError}</p>}
 
           <div className="es-actions">
             <button

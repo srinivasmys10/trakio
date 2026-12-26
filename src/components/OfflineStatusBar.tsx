@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { useOfflineStatus } from '../hooks/useOfflineStatus'
+import Icon from './Icon'
 
 /**
  * Compact, fixed status pill shown in the standard app and inside every mode.
@@ -56,6 +57,9 @@ export default function OfflineStatusBar() {
       aria-labelledby={titleId}
       title={detail}
     >
+      <span className="offline-status__icon" aria-hidden="true">
+        <Icon name={status.online ? 'refresh' : 'cloud-off'} size={16} />
+      </span>
       <span id={titleId} className="offline-status__text">{parts.join(' · ')}</span>
       {hasSyncFailure && (
         <button

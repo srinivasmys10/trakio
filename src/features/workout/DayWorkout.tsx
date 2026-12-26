@@ -3,6 +3,8 @@ import AreaHeader from './AreaHeader'
 import ExerciseCountPicker from './ExerciseCountPicker'
 import FocusPicker from './FocusPicker'
 import ExerciseScanPanel, { type ExerciseScanResult } from '../../components/ExerciseScanPanel'
+import Icon from '../../components/Icon'
+import { exerciseTypeIcon } from '../../components/iconMap'
 import VirtualList from '../../components/VirtualList'
 import { groupByArea } from './groupByArea'
 import { formatDayMonth, weekdayToDate } from '../../lib/dates'
@@ -284,7 +286,7 @@ function DayWorkout({
                 disabled={saving}
                 className="pill-btn pill-btn--danger"
               >
-                <span aria-hidden="true" className="emoji">🗑</span> Delete all
+                <Icon name="trash" size={16} /> Delete all
               </button>
             </div>
           )}
@@ -302,7 +304,7 @@ function DayWorkout({
                     disabled={saving}
                     className="pill-btn pill-btn--accent"
                   >
-                    <span aria-hidden="true" className="emoji">📋</span> Copy to today
+                    <Icon name="copy" size={16} /> Copy to today
                   </button>
                 )}
                 <button type="button" onClick={() => setSelected(new Set())} className="pill-btn pill-btn--ghost">Clear</button>
@@ -326,7 +328,7 @@ function DayWorkout({
 
           {notice && (
             <div role={notice.error ? 'alert' : 'status'} className={notice.error ? 'day-notice day-notice--error' : 'day-notice'}>
-              {notice.error ? '⚠ ' : <><span className="check-mark" aria-hidden="true" /> </>}{notice.text}
+              {notice.error ? <Icon name="alert" size={15} /> : <span className="check-mark" aria-hidden="true" />} {notice.text}
             </div>
           )}
 
@@ -376,7 +378,7 @@ function DayWorkout({
                           {slot.custom_reps ?? slot.exercise.default_reps} reps
                         </span>
                         <span className="slot-type" style={{ color: info.color }}>
-                          <span aria-hidden="true" className="emoji">{info.icon}</span> {info.label}
+                          <Icon name={exerciseTypeIcon(slot.exercise.exercise_type)} size={14} /> {info.label}
                         </span>
                       </span>
                       {slot.exercise.impact_areas.length > 1 && (
@@ -392,7 +394,7 @@ function DayWorkout({
                       aria-label={`View ${slot.exercise.name} details`}
                       title="View exercise details"
                       className="slot-icon-btn slot-info-btn"
-                    >i</button>
+                    ><Icon name="info" size={17} /></button>
 
                     <button
                       type="button"
@@ -400,7 +402,7 @@ function DayWorkout({
                       disabled={saving}
                       aria-label={`Remove ${slot.exercise.name}`}
                       className="slot-icon-btn slot-remove-btn"
-                    >×</button>
+                    ><Icon name="close" size={17} /></button>
                   </div>
                 )
               })}
@@ -412,7 +414,7 @@ function DayWorkout({
             <div className="builder-card">
               <div className="builder-card-head">
                 <div className="builder-card-title">
-                  <span aria-hidden="true" className="emoji">✨</span> Build my day
+                  <Icon name="spark" size={17} /> Build my day
                 </div>
                 {builderView === 'focus' && (
                   <button
@@ -421,7 +423,7 @@ function DayWorkout({
                     onClick={() => setBuilderView('scan')}
                     disabled={saving}
                   >
-                    <span aria-hidden="true" className="emoji">📷</span> Scan list
+                    <Icon name="camera" size={16} /> Scan list
                   </button>
                 )}
               </div>
@@ -480,7 +482,7 @@ function DayWorkout({
                           Add {preview.length || ''}
                         </button>
                         <button type="button" className="builder-secondary-btn" onClick={() => setBuilderSeed(newBuildSeed())} disabled={saving}>
-                          <span aria-hidden="true" className="emoji">🔀</span> Shuffle
+                          <Icon name="shuffle" size={16} /> Shuffle
                         </button>
                         <button type="button" className="builder-secondary-btn" onClick={() => setBuilderFocus(null)} disabled={saving}>
                           Change focus
@@ -505,21 +507,21 @@ function DayWorkout({
                 onClick={openBuilder}
                 className="day-add-btn"
               >
-                <span aria-hidden="true" className="emoji">✨</span> Build my day
+                <Icon name="spark" size={17} /> Build my day
               </button>
               <button
                 type="button"
                 onClick={() => { setShowPicker(true); setShowBuilder(false) }}
                 className="day-add-btn"
               >
-                <span aria-hidden="true" className="emoji">💪</span> Add exercise
+                <Icon name="workout" size={17} /> Add exercise
               </button>
               <button
                 type="button"
                 onClick={openScan}
                 className="day-add-btn"
               >
-                <span aria-hidden="true" className="emoji">📷</span> Scan list
+                <Icon name="camera" size={17} /> Scan list
               </button>
             </div>
           ) : (

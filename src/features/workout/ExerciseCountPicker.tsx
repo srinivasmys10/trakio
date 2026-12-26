@@ -1,3 +1,5 @@
+import Icon from '../../components/Icon'
+
 interface ExerciseCountPickerProps {
   idPrefix:  string
   value:     number
@@ -26,7 +28,7 @@ export default function ExerciseCountPicker({
           disabled={disabled || value <= MIN_BUILD_EXERCISES}
           aria-label="Decrease number of exercises"
           className="builder-stepper-btn"
-        >−</button>
+        ><Icon name="minus" size={16} /></button>
         <input
           id={inputId}
           type="number"
@@ -46,7 +48,7 @@ export default function ExerciseCountPicker({
           disabled={disabled || value >= MAX_BUILD_EXERCISES}
           aria-label="Increase number of exercises"
           className="builder-stepper-btn"
-        >+</button>
+        ><Icon name="plus" size={16} /></button>
       </div>
     </div>
   )

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatWeekRange, localISO, mondayOf, parseISO } from '../lib/dates'
+import Icon from './Icon'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -107,9 +108,9 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
         zIndex: 300,
         background: 'var(--bg-dropdown)',
         border: '1px solid var(--border-input)',
-        borderRadius: 24,
+        borderRadius: 20,
         boxShadow: 'var(--shadow)',
-        padding: '16px',
+        padding: '14px',
         width: 'min(308px, calc(100vw - 24px))',
         maxWidth: 'calc(100vw - 24px)',
         userSelect: 'none',
@@ -121,9 +122,9 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
           type="button"
           onClick={prevMonth}
           aria-label="Previous month"
-          style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '50%', color: 'var(--text-primary)', width: 44, height: 44, cursor: 'pointer', fontSize: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, color: 'var(--text-primary)', width: 44, height: 44, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
         >
-          ‹
+          <Icon name="chevron-left" size={18} />
         </button>
 
         <div style={{ display: 'flex', gap: 5, flex: 1, justifyContent: 'center', minWidth: 0 }}>
@@ -151,16 +152,16 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
           type="button"
           onClick={nextMonth}
           aria-label="Next month"
-          style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '50%', color: 'var(--text-primary)', width: 44, height: 44, cursor: 'pointer', fontSize: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 14, color: 'var(--text-primary)', width: 44, height: 44, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
         >
-          ›
+          <Icon name="chevron-right" size={18} />
         </button>
       </div>
 
       {/* ── Day-of-week header: Mon … Sun ── */}
       <div aria-hidden="true" style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', marginBottom: 6 }}>
         {DOW.map(d => (
-          <div key={d} style={{ textAlign: 'center', fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', padding: '3px 0', letterSpacing: '0.06em' }}>
+          <div key={d} style={{ textAlign: 'center', fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', padding: '3px 0' }}>
             {d}
           </div>
         ))}
@@ -266,9 +267,9 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
           type="button"
           onClick={onClose}
           aria-label="Close week picker"
-          style={{ minHeight: 44, minWidth: 44, padding: '8px 14px', borderRadius: 999, fontSize: 12, fontWeight: 600, background: 'var(--bg-input)', border: '1px solid var(--border)', color: 'var(--text-muted)', cursor: 'pointer', flexShrink: 0, fontFamily: 'inherit' }}
+          style={{ minHeight: 44, minWidth: 44, padding: 0, display: 'grid', placeItems: 'center', borderRadius: 14, fontSize: 12, fontWeight: 600, background: 'var(--bg-input)', border: '1px solid var(--border)', color: 'var(--text-secondary)', cursor: 'pointer', flexShrink: 0, fontFamily: 'inherit' }}
         >
-          ✕
+          <Icon name="close" size={16} />
         </button>
       </div>
     </div>

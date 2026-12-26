@@ -1,6 +1,8 @@
 import { memo, useCallback, useId, useMemo, useState } from 'react'
 import ExerciseForm from './ExerciseForm'
 import Card from '../../components/Card'
+import Icon from '../../components/Icon'
+import { exerciseTypeIcon } from '../../components/iconMap'
 import VirtualList from '../../components/VirtualList'
 import AreaHeader from '../workout/AreaHeader'
 import { groupByArea } from '../workout/groupByArea'
@@ -54,7 +56,7 @@ const ExerciseRow = memo(function ExerciseRow({
           aria-label={`Open ${ex.name}`}
           className="lib-row-main"
         >
-          <span aria-hidden="true" className="lib-row-icon">{info.icon}</span>
+          <span aria-hidden="true" className="lib-row-icon"><Icon name={exerciseTypeIcon(ex.exercise_type)} size={19} /></span>
           <span className="lib-row-text">
             <span className="lib-row-name">{ex.name}</span>
             <span className="lib-row-meta">
@@ -74,13 +76,13 @@ const ExerciseRow = memo(function ExerciseRow({
                 onClick={() => onEdit(ex)}
                 aria-label={`Edit ${ex.name}`}
                 className="lib-icon-btn lib-edit-btn"
-              >✏</button>
+              ><Icon name="edit" size={17} /></button>
               <button
                 type="button"
                 onClick={() => onDelete(ex)}
                 aria-label={`Delete ${ex.name}`}
                 className="lib-icon-btn lib-delete-btn"
-              >🗑</button>
+              ><Icon name="trash" size={17} /></button>
             </>
           )}
           {!canManage && (
@@ -90,9 +92,9 @@ const ExerciseRow = memo(function ExerciseRow({
               aria-label={`Hide ${ex.name} from my library`}
               title="Hide from my library"
               className="lib-icon-btn lib-hide-btn"
-            ><span aria-hidden="true" className="emoji">🙈</span></button>
+            ><Icon name="eye-off" size={17} /></button>
           )}
-          <span aria-hidden="true" className="lib-row-chevron">›</span>
+          <span aria-hidden="true" className="lib-row-chevron"><Icon name="chevron-right" size={16} /></span>
         </div>
       </div>
     </div>
@@ -215,7 +217,7 @@ function LibraryPanel({
               className="lib-filter-btn lib-filter-type"
               style={{ '--type-color': info.color } as React.CSSProperties}
             >
-              <span aria-hidden="true" className="emoji">{info.icon}</span>
+              <Icon name={exerciseTypeIcon(et)} size={17} />
             </button>
           )
         })}
@@ -223,7 +225,7 @@ function LibraryPanel({
           type="button"
           onClick={() => { setShowForm(true); setEditItem(null); setActionErr('') }}
           className="lib-new-btn"
-        >+ New Exercise</button>
+        ><Icon name="plus" size={16} /> New exercise</button>
       </div>
 
       {draftCount > 0 && (
@@ -238,7 +240,7 @@ function LibraryPanel({
       )}
 
       {actionErr && (
-        <div role="alert" style={{ fontSize: 12, color: 'var(--red)', marginBottom: 10 }}>⚠ {actionErr}</div>
+        <div role="alert" className="lib-alert"><Icon name="alert" size={15} /> {actionErr}</div>
       )}
 
       {hiddenItems.length > 0 && (
@@ -268,7 +270,7 @@ function LibraryPanel({
       {(showForm || editItem) && (
         <Card style={{ marginBottom: 14, borderColor: editItem ? 'color-mix(in srgb, var(--blue) 35%, transparent)' : 'color-mix(in srgb, var(--green) 35%, transparent)' }}>
           <h2 style={{ fontSize: 13, fontWeight: 700, color: editItem ? 'var(--blue)' : 'var(--green)', marginBottom: 12, marginTop: 0 }}>
-            {editItem ? `✏ Edit: ${editItem.name}` : '➕ New Exercise'}
+            {editItem ? <><Icon name="edit" size={16} /> Edit: {editItem.name}</> : <><Icon name="plus" size={16} /> New exercise</>}
           </h2>
           <ExerciseForm
             initial={editItem ?? undefined}

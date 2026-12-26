@@ -5,6 +5,7 @@ import {
   MONTHS_SHORT, formatDateMedium, localISO, parseISO,
 } from '../../lib/dates'
 import type { DailyActivity } from '../../lib/workoutPlan'
+import Icon from '../../components/Icon'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -26,7 +27,7 @@ function cellLabel(day: DailyActivity | undefined): string {
   if (day.completedCount === 0)
     return `${day.exerciseCount} exercise${day.exerciseCount !== 1 ? 's' : ''} planned`
   if (day.dayFullyDone || day.completedCount === day.exerciseCount)
-    return `✓ ${day.exerciseCount} exercise${day.exerciseCount !== 1 ? 's' : ''} completed`
+    return `${day.exerciseCount} exercise${day.exerciseCount !== 1 ? 's' : ''} completed`
   return `${day.completedCount}/${day.exerciseCount} done`
 }
 
@@ -357,7 +358,7 @@ function WorkoutCalendar() {
   if (error) {
     return (
       <div role="alert" style={{ background: 'color-mix(in srgb, var(--red) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', borderRadius: 14, padding: 14, color: 'var(--red)', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <span>⚠ {error}</span>
+        <span className="ov-error"><Icon name="alert" size={16} /> {error}</span>
         <button
           type="button"
           onClick={() => void refetch()}
@@ -399,7 +400,7 @@ function WorkoutCalendar() {
             onClick={goBack}
             aria-label="Previous 6 months"
             className="ov-period-btn"
-          >‹</button>
+          ><Icon name="chevron-left" size={20} /></button>
 
           <div className="ov-period-center">
             <div className="display ov-period-label">{periodLabel}</div>
@@ -414,7 +415,7 @@ function WorkoutCalendar() {
             disabled={isCurrentPeriod}
             aria-label="Next 6 months"
             className={isCurrentPeriod ? 'ov-period-btn ov-period-btn--disabled' : 'ov-period-btn'}
-          >›</button>
+          ><Icon name="chevron-right" size={20} /></button>
         </div>
 
         {/* Grid — position:relative so tooltip is anchored here */}
@@ -464,7 +465,7 @@ function WorkoutCalendar() {
       {/* ── Recent sessions ── */}
       <section className="ov-recent">
         <h2 className="display ov-recent-title">
-          Recent Sessions
+          Recent sessions
         </h2>
 
         {recent.map(d => {
@@ -499,7 +500,7 @@ function WorkoutCalendar() {
 
         {recent.length === 0 && (
           <div className="ov-recent-empty">
-            <div aria-hidden="true" className="ov-recent-empty-icon">💪</div>
+            <div aria-hidden="true" className="ov-recent-empty-icon"><Icon name="workout" size={28} /></div>
             No completed workouts yet.
           </div>
         )}

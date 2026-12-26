@@ -4,6 +4,7 @@ import { safeAvatarUrl } from '../lib/mappers'
 import type { FeatureRequest } from '../lib/featureRequests'
 import { useToast } from './toastContext'
 import RequestFeatureDialog from '../features/features/RequestFeatureDialog'
+import Icon from './Icon'
 
 /** Renders the first letter of a name or email as a fallback avatar */
 function Avatar({ user }: { user: UserMenuProps['user'] }) {
@@ -113,7 +114,7 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
   }
 
   const displayName = user.name ?? user.email ?? 'User'
-  const providerIcon = user.provider === 'google' ? '🌐' : '✉️'
+  const providerIcon = user.provider === 'google' ? 'spark' : 'user'
 
   return (
     <div ref={containerRef} style={{ position: 'relative' }}>
@@ -185,7 +186,7 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
               borderRadius: 5, padding: '2px 8px',
               fontSize: 10, color: 'var(--text-muted)', fontWeight: 600,
             }}>
-              <span aria-hidden="true" className="emoji">{providerIcon}</span> {user.provider === 'google' ? 'Google' : 'Email'} account
+              <Icon name={providerIcon} size={13} /> {user.provider === 'google' ? 'Google' : 'Email'} account
             </div>
           </div>
 
@@ -215,7 +216,7 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
               fontFamily: 'inherit',
             }}
           >
-            <span aria-hidden="true" style={{ fontSize: 16 }}>💡</span>
+            <Icon name="spark" size={16} />
             Request Feature
           </button>
 
@@ -238,7 +239,7 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
               fontFamily: 'inherit',
             }}
           >
-            <span aria-hidden="true" style={{ fontSize: 16 }}>↩</span>
+            <Icon name="arrow-left" size={16} />
             {signingOut ? 'Signing out…' : 'Sign out'}
           </button>
         </div>
