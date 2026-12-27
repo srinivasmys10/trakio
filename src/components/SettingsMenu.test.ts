@@ -26,6 +26,23 @@ describe('SettingsMenu', () => {
     expect(settingsSource).toContain('Saved on this device.')
   })
 
+  it('links to Features & changelog from inside the Settings panel', () => {
+    expect(settingsSource).toContain('to="/features"')
+    expect(settingsSource).toContain('Features & changelog')
+    expect(settingsSource).toContain('Request features and catch up on every Trakio release.')
+    expect(settingsSource).toContain('className="settings-menu__link"')
+  })
+
+  it('keeps Features out of the primary navigation while preserving its route', () => {
+    const navStart = appSource.indexOf('const NAV_FEATURES')
+    const navEnd = appSource.indexOf('const FEATURES_PAGE')
+    expect(navStart).toBeGreaterThan(-1)
+    expect(navEnd).toBeGreaterThan(navStart)
+    expect(appSource.slice(navStart, navEnd)).not.toContain("id: 'features'")
+    expect(appSource).toContain("const AUTH_NAV: NavItem[] = NAV_FEATURES.map")
+    expect(appSource).toContain('<Route path="/features/*" element={<Features />} />')
+  })
+
   it('is mounted as its own control in the standard app header', () => {
     expect(appSource).toContain("import SettingsMenu from './components/SettingsMenu'")
     expect(appSource).toContain('<SettingsMenu />')

@@ -75,16 +75,22 @@ interface FeatureDef extends NavItem {
   title: string
 }
 
-const FEATURES: FeatureDef[] = [
+// Primary navigation: shown in the header on desktop and the dock on mobile.
+const NAV_FEATURES: FeatureDef[] = [
   { id: 'workout',  label: 'Workout',  icon: 'workout',  path: '/workout',  title: 'Workout Planner' },
   { id: 'running',  label: 'Running',  icon: 'running',  path: '/running',  title: 'Running' },
-  { id: 'features', label: 'Features', icon: 'features', path: '/features', title: 'Features & changelog' },
 ]
 
-const AUTH_NAV: NavItem[] = FEATURES.map(({ id, label, icon }) => ({ id, label, icon }))
+// Features & changelog is reached from Settings, not the primary navigation.
+const FEATURES_PAGE: FeatureDef = {
+  id: 'features', label: 'Features', icon: 'features', path: '/features', title: 'Features & changelog',
+}
+const ROUTE_FEATURES: FeatureDef[] = [...NAV_FEATURES, FEATURES_PAGE]
+
+const AUTH_NAV: NavItem[] = NAV_FEATURES.map(({ id, label, icon }) => ({ id, label, icon }))
 
 function featureForPath(pathname: string): FeatureDef {
-  return FEATURES.find(feature => pathname === feature.path || pathname.startsWith(`${feature.path}/`)) ?? FEATURES[0]
+  return ROUTE_FEATURES.find(feature => pathname === feature.path || pathname.startsWith(`${feature.path}/`)) ?? NAV_FEATURES[0]
 }
 
 // ─── Shared Shell ─────────────────────────────────────────────────────────────
@@ -118,7 +124,7 @@ const Header = memo(function Header({ active, theme, onToggle, user }: HeaderPro
         <span className="app-header__title">{active.title}</span>
 
         <nav className="app-nav" aria-label="Primary">
-          {FEATURES.map((item) => {
+          {NAV_FEATURES.map((item) => {
             const isActive = active.id === item.id
             return (
               <Link
@@ -164,7 +170,7 @@ const BottomNav = memo(function BottomNav({ nav, active }: DockProps) {
   const left = nav.filter(item => item.id === 'workout' || item.id === 'running')
   const right = nav.filter(item => item.id !== 'workout' && item.id !== 'running')
   const dockLink = (item: NavItem) => {
-    const def = FEATURES.find(f => f.id === item.id)
+    const def = ROUTE_FEATURES.find(f => f.id === item.id)
     const isActive = active.id === item.id
     return (
       <Link

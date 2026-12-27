@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
+import { Link } from 'react-router-dom'
 import { readReplayFullscreen, writeReplayFullscreen } from '../lib/deviceSettings'
 import Icon from './Icon'
 
 // ─── Settings menu (header) ──────────────────────────────────────────────────
-// A reusable, accessible place for device-local settings. The first section
-// controls route replay; future settings can add their own section here.
+// A reusable, accessible place for device-local settings and the Features &
+// changelog page (kept out of the primary navigation). Replay controls the
+// replay display preference; future settings can add their own section here.
 // Opening focuses the panel, Escape closes and returns focus to the trigger,
 // and an outside click closes it without stealing focus.
 
@@ -16,6 +18,7 @@ export default function SettingsMenu() {
   const toggleRef = useRef<HTMLInputElement>(null)
   const panelId = useId()
   const replayHeadingId = useId()
+  const featuresHeadingId = useId()
   const toggleDescId = useId()
 
   const close = useCallback((restoreFocus: boolean) => {
@@ -119,6 +122,19 @@ export default function SettingsMenu() {
                 onChange={onReplayFullscreenChange}
               />
             </label>
+          </section>
+          <section className="settings-menu__section" aria-labelledby={featuresHeadingId}>
+            <h3 id={featuresHeadingId} className="settings-menu__section-title">Features</h3>
+            <Link to="/features" className="settings-menu__link" onClick={() => close(false)}>
+              <Icon name="features" size={18} />
+              <span className="settings-menu__row-text">
+                <span className="settings-menu__row-title">{'Features & changelog'}</span>
+                <span className="settings-menu__row-desc">
+                  Request features and catch up on every Trakio release.
+                </span>
+              </span>
+              <Icon name="chevron-right" size={16} />
+            </Link>
           </section>
           <p className="settings-menu__note">Saved on this device.</p>
         </div>
