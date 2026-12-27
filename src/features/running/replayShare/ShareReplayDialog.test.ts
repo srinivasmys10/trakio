@@ -9,6 +9,7 @@ import dialogSource from './ShareReplayDialog.tsx?raw'
 import pageSource from '../detail/RunDetailPage.tsx?raw'
 import viewSource from '../detail/RunDetailView.tsx?raw'
 import recorderSource from './replayClipRecorder.ts?raw'
+import modelSource from './replayClipModel.ts?raw'
 
 function replayFixture() {
   const run = sampleRun(3.2)
@@ -28,9 +29,14 @@ describe('ShareReplayDialog', () => {
     }))
     expect(html).toContain('Share replay clip')
     expect(html).toContain('9:16 portrait clip')
-    expect(html).toContain('4× replay speed (7.5 s)')
+    expect(html).toContain('4× replay speed (7.5 s) with an activity summary at the end (10 s total)')
     expect(html).toContain('1080 × 1920')
     expect(html).toContain('30 fps')
+    expect(html).toContain('+ 2.5 s summary')
+    expect(html).toContain('Edit replay parts')
+    expect(html).toContain('All shown')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('aria-controls=')
     expect(html).toContain('Making the clip preview…')
     expect(html).toContain('Preparing…')
     expect(html).toContain('Cancel')
@@ -47,6 +53,7 @@ describe('ShareReplayDialog', () => {
     }))
     expect(html).toContain('This run has no route replay to share.')
     expect(html).toContain('Close')
+    expect(html).not.toContain('Edit replay parts')
     expect(html).toContain('Made on this device and never uploaded.')
   })
 
@@ -74,6 +81,40 @@ describe('ShareReplayDialog', () => {
     expect(dialogSource).toContain('abortRef.current?.abort()')
     expect(recorderSource).toContain("extension: 'mp4'")
     expect(recorderSource).toContain("video/webm")
+
+    // The preview plays once and stops at the end: no loop attribute, explicit pause.
+    const videoStart = dialogSource.indexOf('<video')
+    const videoTag = dialogSource.slice(videoStart, dialogSource.indexOf('/>', videoStart) + 2)
+    expect(videoStart).toBeGreaterThanOrEqual(0)
+    expect(videoTag).toContain('controls')
+    expect(videoTag).toContain('onEnded')
+    expect(videoTag).toContain('event.currentTarget.pause()')
+    expect(videoTag).not.toContain('loop')
+    expect(videoTag).not.toContain('autoPlay')
+  })
+
+  it('lets the user edit which parts appear, remembering the choice locally', () => {
+    expect(dialogSource).toContain("import { readReplayClipParts, writeReplayClipParts } from './replayClipPrefs'")
+    expect(dialogSource).toContain('useState<ReplayClipParts>(() => readReplayClipParts())')
+    expect(dialogSource).toContain('buildReplayClipModel({ activity, processed, replay, units, dark, speed, parts })')
+    expect(dialogSource).toContain('REPLAY_CLIP_PART_OPTIONS')
+    expect(dialogSource).toContain('Edit replay parts')
+    expect(dialogSource).toContain('aria-expanded={editing}')
+    expect(dialogSource).toContain('aria-controls={editPanelId}')
+    expect(dialogSource).toContain('<fieldset')
+    expect(dialogSource).toContain('type="checkbox"')
+    expect(dialogSource).toContain('checked={parts[option.id]}')
+    expect(dialogSource).toContain('updatePart(option.id, event.target.checked)')
+    expect(dialogSource).toContain('writeReplayClipParts(next)')
+    expect(dialogSource).toContain('Show all parts')
+    expect(dialogSource).toContain('clearRecorded()')
+    expect(dialogSource).toContain('setRecorded(null)')
+    expect(dialogSource).toContain('disabled={recording || busy}')
+    expect(dialogSource).toContain('mapCacheRef')
+    expect(dialogSource).toContain('option.group === \'replay\'')
+    expect(dialogSource).toContain('option.group === \'summary\'')
+    expect(modelSource).toContain('Activity summary at the end')
+    expect(modelSource).toContain('Extra summary stats')
   })
 
   it('is lazily loaded by the run detail page and wired through the view', () => {

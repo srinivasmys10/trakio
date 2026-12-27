@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import Icon from '../../../components/Icon'
 import { toErrorMessage } from '../../../lib/errors'
 import { isNativeApp } from '../../../lib/native/platform'
@@ -11,9 +11,11 @@ import { MAPS_ENABLED } from '../detail/mapConfig'
 import type { RouteReplay } from '../detail/routeReplay'
 import type { MapCapture } from '../snapshot/mapCapture'
 import {
-  REPLAY_CLIP_MAP_HEIGHT, REPLAY_CLIP_WIDTH,
+  DEFAULT_REPLAY_CLIP_PARTS, REPLAY_CLIP_MAP_HEIGHT, REPLAY_CLIP_PART_OPTIONS, REPLAY_CLIP_WIDTH,
   buildReplayClipModel, formatReplayClipDuration, replayClipFileName,
+  type ReplayClipPartId, type ReplayClipParts,
 } from './replayClipModel'
+import { readReplayClipParts, writeReplayClipParts } from './replayClipPrefs'
 import {
   canRecordReplayClip, recordReplayClip, renderReplayClipStill, type ReplayClipRecording, type ReplayClipStill,
 } from './replayClipRecorder'
@@ -24,10 +26,13 @@ import './replayShare.css'
 // Preview first: a still of the current replay frame is painted while the
 // optional map capture loads (lazily; route-only diagram offline/no-WebGL).
 // "Make clip" records the animated 1080×1920 clip at 30 fps with the replay
-// speed, moving marker, distance, moving time and pace, then offers the native
-// / Web Share sheet or a download. Recording uses MediaRecorder (MP4 where
-// supported, WebM otherwise); without video recording (or if it fails) the
-// still image is offered instead. Nothing is uploaded.
+// speed, moving marker and chosen live stats, followed by an activity-summary
+// end card when the route finishes, then offers the native / Web Share sheet
+// or a download. The preview plays once and stops at the end (no looping).
+// "Edit replay parts" chooses what appears in the clip and remembers it on
+// this device. Recording uses MediaRecorder (MP4 where supported, WebM
+// otherwise); without video recording (or if it fails) the still image is
+// offered instead. Nothing is uploaded.
 
 export interface ShareReplayDialogProps {
   activity: RunActivity
@@ -57,9 +62,12 @@ interface Recorded {
 export default function ShareReplayDialog({
   activity, processed, replay, speed, timeMs, units, dark, online, onDone, onClose,
 }: ShareReplayDialogProps) {
+  const [parts, setParts] = useState<ReplayClipParts>(() => readReplayClipParts())
+  const [editing, setEditing] = useState(false)
+  const editPanelId = useId()
   const model = useMemo(
-    () => buildReplayClipModel({ activity, processed, replay, units, dark, speed }),
-    [activity, processed, replay, units, dark, speed],
+    () => buildReplayClipModel({ activity, processed, replay, units, dark, speed, parts }),
+    [activity, processed, replay, units, dark, speed, parts],
   )
   const [prepared, setPrepared] = useState<Prepared>(() => (
     model ? { status: 'preparing' } : { status: 'failed', message: 'This run has no route replay to share.' }
@@ -74,6 +82,7 @@ export default function ShareReplayDialog({
   const aliveRef = useRef(true)
   const urlsRef = useRef<string[]>([])
   const abortRef = useRef<AbortController | null>(null)
+  const mapCacheRef = useRef<{ key: string; map: MapCapture | null } | null>(null)
 
   useEffect(() => {
     aliveRef.current = true
@@ -97,26 +106,32 @@ export default function ShareReplayDialog({
       return
     }
     let cancelled = false
-    setPrepared({ status: 'preparing' })
+    setPrepared(previous => (previous.status === 'ready' ? previous : { status: 'preparing' }))
     const run = async () => {
       let map: MapCapture | null = null
       const lines = model.route?.lines ?? []
       const wantMap = MAPS_ENABLED && online && lines.flat().length >= 2
       if (wantMap) {
-        try {
-          const { captureRouteMap } = await import('../snapshot/mapCapture')
-          map = await captureRouteMap({
-            lines,
-            width: REPLAY_CLIP_WIDTH,
-            height: REPLAY_CLIP_MAP_HEIGHT,
-            pixelRatio: Math.min(2, typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1),
-            dark: model.dark,
-            routeColor: clipTheme(model.dark).routeMuted,
-            routeScale: 1.5,
-            timeoutMs: 8000,
-          })
-        } catch {
-          map = null
+        const mapKey = `${activity.id}:${model.dark}:${online}:${lines.length}`
+        if (mapCacheRef.current?.key === mapKey) {
+          map = mapCacheRef.current.map
+        } else {
+          try {
+            const { captureRouteMap } = await import('../snapshot/mapCapture')
+            map = await captureRouteMap({
+              lines,
+              width: REPLAY_CLIP_WIDTH,
+              height: REPLAY_CLIP_MAP_HEIGHT,
+              pixelRatio: Math.min(2, typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1),
+              dark: model.dark,
+              routeColor: clipTheme(model.dark).routeMuted,
+              routeScale: 1.5,
+              timeoutMs: 8000,
+            })
+          } catch {
+            map = null
+          }
+          mapCacheRef.current = { key: mapKey, map }
         }
       }
       if (cancelled) return
@@ -132,7 +147,7 @@ export default function ShareReplayDialog({
       }
     })
     return () => { cancelled = true }
-  }, [model, online, timeMs])
+  }, [activity.id, model, online, timeMs])
 
   const makeVideo = useCallback(async () => {
     if (!model || prepared.status !== 'ready' || !canRecord || recording) return
@@ -201,9 +216,41 @@ export default function ShareReplayDialog({
     }
   }
 
+  const clearRecorded = () => {
+    if (recorded) {
+      URL.revokeObjectURL(recorded.url)
+      urlsRef.current = urlsRef.current.filter(url => url !== recorded.url)
+    }
+    setRecorded(null)
+    setVideoError(null)
+    setError(null)
+  }
+
+  const updatePart = (id: ReplayClipPartId, shown: boolean) => {
+    if (recording || busy) return
+    setParts(previous => {
+      const next = { ...previous, [id]: shown }
+      writeReplayClipParts(next)
+      return next
+    })
+    clearRecorded()
+  }
+
+  const resetParts = () => {
+    if (recording || busy) return
+    const next = { ...DEFAULT_REPLAY_CLIP_PARTS }
+    setParts(next)
+    writeReplayClipParts(next)
+    clearRecorded()
+  }
+
+  const hiddenParts = REPLAY_CLIP_PART_OPTIONS.filter(option => !parts[option.id]).length
+  const replayParts = REPLAY_CLIP_PART_OPTIONS.filter(option => option.group === 'replay')
+  const summaryParts = REPLAY_CLIP_PART_OPTIONS.filter(option => option.group === 'summary')
+
   const percent = Math.round(progress * 100)
   const previewAlt = model
-    ? `Replay clip preview for ${model.title}: portrait route map with the travelled progress, ${formatReplayClipDuration(model.durationMs)} at ${model.speed}×.`
+    ? `Replay clip preview for ${model.title}: portrait route map with the travelled progress, ${formatReplayClipDuration(model.replayDurationMs)} at ${model.speed}×${model.summaryDurationMs > 0 ? ' and an activity summary at the end' : ''}.`
     : 'Replay clip preview'
   const mapNote = prepared.status === 'ready' && !prepared.map && model?.route
     ? (!online
@@ -290,7 +337,7 @@ export default function ShareReplayDialog({
     <DetailDialog
       title="Share replay clip"
       description={model
-        ? `A 9:16 portrait clip of ${model.title} at ${model.speed}× replay speed (${formatReplayClipDuration(model.durationMs)}).`
+        ? `A 9:16 portrait clip of ${model.title} at ${model.speed}× replay speed (${formatReplayClipDuration(model.replayDurationMs)})${model.summaryDurationMs > 0 ? ` with an activity summary at the end (${formatReplayClipDuration(model.durationMs)} total)` : ''}.`
         : 'A 9:16 portrait clip of the run’s route replay.'}
       onClose={onClose}
       footer={footer}
@@ -301,10 +348,11 @@ export default function ShareReplayDialog({
             className="rclip-preview__media"
             src={recorded.url}
             controls
-            loop
             muted
             playsInline
+            preload="metadata"
             aria-label={previewAlt}
+            onEnded={(event) => { event.currentTarget.pause() }}
           />
         ) : prepared.status === 'ready' ? (
           <img className="rclip-preview__media" src={prepared.url} alt={previewAlt} />
@@ -340,7 +388,13 @@ export default function ShareReplayDialog({
           <span aria-hidden="true">·</span>
           <span>30 fps</span>
           <span aria-hidden="true">·</span>
-          <span>{formatReplayClipDuration(model.durationMs)} at {model.speed}×</span>
+          <span>{formatReplayClipDuration(model.replayDurationMs)} at {model.speed}×</span>
+          {model.summaryDurationMs > 0 ? (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{`+ ${formatReplayClipDuration(model.summaryDurationMs)} summary`}</span>
+            </>
+          ) : null}
           {recorded ? (
             <>
               <span aria-hidden="true">·</span>
@@ -350,6 +404,64 @@ export default function ShareReplayDialog({
         </p>
       ) : null}
 
+      {model ? (
+        <div className="rclip-edit">
+          <button
+            type="button"
+            className="rclip-edit__toggle"
+            aria-expanded={editing}
+            aria-controls={editPanelId}
+            onClick={() => setEditing(open => !open)}
+          >
+            <Icon name="edit" size={17} />
+            <span className="rclip-edit__toggle-label">Edit replay parts</span>
+            <span className="rclip-edit__count">{hiddenParts === 0 ? 'All shown' : `${hiddenParts} hidden`}</span>
+            <Icon name={editing ? 'chevron-up' : 'chevron-down'} size={16} />
+          </button>
+          {editing ? (
+            <div id={editPanelId} className="rclip-edit__panel">
+              <p className="rclip-edit__hint">Choose what appears in the replay clip. The route map always stays; changes update the preview and the next clip.</p>
+              <fieldset className="rclip-edit__group" disabled={recording || busy}>
+                <legend className="rclip-edit__legend">During the replay</legend>
+                {replayParts.map(option => (
+                  <label key={option.id} className="rclip-edit__option">
+                    <input
+                      type="checkbox"
+                      name={`rclip-part-${option.id}`}
+                      checked={parts[option.id]}
+                      onChange={(event) => updatePart(option.id, event.target.checked)}
+                    />
+                    <span><b>{option.label}</b><small>{option.description}</small></span>
+                  </label>
+                ))}
+              </fieldset>
+              <fieldset className="rclip-edit__group" disabled={recording || busy}>
+                <legend className="rclip-edit__legend">End summary</legend>
+                {summaryParts.map(option => (
+                  <label key={option.id} className="rclip-edit__option">
+                    <input
+                      type="checkbox"
+                      name={`rclip-part-${option.id}`}
+                      checked={parts[option.id]}
+                      onChange={(event) => updatePart(option.id, event.target.checked)}
+                    />
+                    <span><b>{option.label}</b><small>{option.description}</small></span>
+                  </label>
+                ))}
+              </fieldset>
+              <button
+                type="button"
+                className="rclip-edit__reset"
+                disabled={recording || busy || hiddenParts === 0}
+                onClick={resetParts}
+              >
+                Show all parts
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {mapNote ? <p className="rd-note rclip-note" role="status">{mapNote}</p> : null}
       {prepared.status === 'ready' && canRecord === false && !recorded ? (
         videoError
@@ -357,7 +469,7 @@ export default function ShareReplayDialog({
           : <p className="rd-note rclip-note" role="status">Video recording isn’t available on this device, so this is a still image of the replay.</p>
       ) : null}
       {prepared.status === 'ready' && canRecord && stillOnly && !recording ? (
-        <p className="rd-note rclip-note">The clip animates the full route from the start at {model?.speed}×; the preview above is the current frame.</p>
+        <p className="rd-note rclip-note">The clip animates the full route from the start at {model?.speed}×{model?.summaryDurationMs ? ' and ends with an activity summary' : ''}; the preview above is the current frame.</p>
       ) : null}
 
       {error ? <p role="alert" className="rd-form__error rclip-note">{error}</p> : null}

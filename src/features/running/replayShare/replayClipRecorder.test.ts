@@ -4,19 +4,19 @@ import { routeGeometry } from '../detail/runDetailModel'
 import { buildRouteReplay } from '../detail/routeReplay'
 import { sampleRun } from '../snapshot/testRuns'
 import type { MapCapture } from '../snapshot/mapCapture'
-import { buildReplayClipModel, type ReplayClipModel } from './replayClipModel'
+import { buildReplayClipModel, type ReplayClipModel, type ReplayClipParts } from './replayClipModel'
 import {
   canRecordReplayClip, pickReplayClipFormat, recordReplayClip, renderReplayClipStill,
 } from './replayClipRecorder'
 
-function modelFixture(km = 3.2): ReplayClipModel {
+function modelFixture(km = 3.2, parts?: Partial<ReplayClipParts>): ReplayClipModel {
   const run = sampleRun(km)
   const geometry = routeGeometry(run.processed.points)
   if (!geometry) throw new Error('expected route geometry')
   const replay = buildRouteReplay(run.processed, geometry.lineIndices)
   if (!replay) throw new Error('expected route replay')
   const model = buildReplayClipModel({
-    activity: run.activity, processed: run.processed, replay, units: 'metric', dark: true, speed: 4,
+    activity: run.activity, processed: run.processed, replay, units: 'metric', dark: true, speed: 4, parts,
   })
   if (!model) throw new Error('expected clip model')
   return model
@@ -244,7 +244,7 @@ describe('recordReplayClip', () => {
 
     expect(recording.width).toBe(1080)
     expect(recording.height).toBe(1920)
-    expect(recording.durationMs).toBe(7500)
+    expect(recording.durationMs).toBe(10_000)
     expect(recording.extension).toBe('mp4')
     expect(recording.mime).toBe('video/mp4')
     expect(recording.blob.type).toBe('video/mp4')
@@ -254,6 +254,8 @@ describe('recordReplayClip', () => {
     expect(canvases[0].width).toBe(0)
     expect(canvases[0].height).toBe(0)
     expect(canvases[0].fake.texts.some(t => t.text === 'Made with Trakio')).toBe(true)
+    // The final frames show the activity summary end card.
+    expect(canvases[0].fake.texts.some(t => t.text === 'Activity summary')).toBe(true)
   })
 
   it('falls back to WebM when MP4 cannot be created', async () => {
@@ -298,7 +300,7 @@ describe('recordReplayClip', () => {
     vi.advanceTimersByTime(160)
     const recording = await promise
 
-    expect(recording.durationMs).toBe(7500)
+    expect(recording.durationMs).toBe(10_000)
     expect(preview.width).toBe(1080)
     expect(preview.height).toBe(1920)
     expect(preview.tracks[0].stop).toHaveBeenCalledTimes(1)
@@ -306,6 +308,28 @@ describe('recordReplayClip', () => {
     expect(canvases).toHaveLength(1)
     expect(canvases[0].width).toBe(0)
     expect(canvases[0].height).toBe(0)
+  })
+
+  it('records only the replay length when the end summary is hidden', async () => {
+    vi.useFakeTimers()
+    let now = 0
+    vi.stubGlobal('performance', { now: () => now })
+    const driver = stubAnimation()
+    const canvases = stubDocument()
+    vi.stubGlobal('MediaRecorder', FakeMediaRecorder)
+    const model = modelFixture(3.2, { summary: false })
+    expect(model.durationMs).toBe(7_500)
+
+    const promise = recordReplayClip({ model, map: null })
+    await waitForFrame(driver)
+    now = model.durationMs
+    driver.flush(model.durationMs)
+    vi.advanceTimersByTime(160)
+    const recording = await promise
+
+    expect(recording.durationMs).toBe(7_500)
+    expect(canvases[0].fake.texts.some(t => t.text === 'Activity summary')).toBe(false)
+    expect(canvases[0].fake.texts.some(t => t.text === 'Route replay')).toBe(true)
   })
 
   it('releases its canvas and stops tracks when aborted', async () => {

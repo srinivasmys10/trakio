@@ -20,6 +20,49 @@
   font-variant-numeric: tabular-nums;
 }
 .rclip-note { margin: 8px 0 0; }
+.rclip-edit { display: grid; gap: 8px; margin: 0 0 10px; }
+.rclip-edit__toggle {
+  display: flex; align-items: center; gap: 9px; width: 100%; min-height: 44px;
+  padding: 10px 13px; border: 1px solid var(--border); border-radius: 14px;
+  background: var(--surface); color: var(--text-primary);
+  font: inherit; font-size: 13px; font-weight: 700; text-align: left; cursor: pointer;
+}
+.rclip-edit__toggle:hover { background: var(--surface-hover); }
+.rclip-edit__toggle > .icon { flex-shrink: 0; color: var(--text-secondary); }
+.rclip-edit__toggle-label { flex: 1; min-width: 0; }
+.rclip-edit__count {
+  flex-shrink: 0; font-size: 11px; font-weight: 600; color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rclip-edit__panel {
+  display: grid; gap: 12px; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 16px; background: var(--bg-input);
+}
+.rclip-edit__hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-secondary); }
+.rclip-edit__group { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 2px; }
+.rclip-edit__legend {
+  padding: 0; margin: 0 0 2px; font-size: 11px; font-weight: 700;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted);
+}
+.rclip-edit__option {
+  display: flex; align-items: flex-start; gap: 10px; min-height: 44px;
+  padding: 7px 2px; cursor: pointer;
+}
+.rclip-edit__option input {
+  flex-shrink: 0; width: 18px; height: 18px; margin: 2px 0 0;
+  accent-color: var(--green); cursor: pointer;
+}
+.rclip-edit__option span { display: grid; gap: 2px; min-width: 0; }
+.rclip-edit__option b { font-size: 13px; font-weight: 700; color: var(--text-primary); }
+.rclip-edit__option small { font-size: 11px; line-height: 1.45; color: var(--text-secondary); }
+.rclip-edit__group:disabled .rclip-edit__option { opacity: 0.6; cursor: default; }
+.rclip-edit__group:disabled .rclip-edit__option input { cursor: default; }
+.rclip-edit__reset {
+  justify-self: start; min-height: 44px; padding: 8px 2px; border: 0; border-radius: 8px;
+  background: none; color: var(--green); font: inherit; font-size: 13px; font-weight: 700;
+  text-decoration: underline; cursor: pointer;
+}
+.rclip-edit__reset:disabled { color: var(--text-muted); cursor: default; text-decoration: none; }
 .rclip-progress { display: grid; gap: 6px; margin: 10px 0 12px; }
 .rclip-progress__head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;

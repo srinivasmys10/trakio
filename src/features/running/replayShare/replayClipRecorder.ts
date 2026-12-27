@@ -44,7 +44,8 @@ const CLIP_FORMATS: readonly ReplayClipFormat[] = [
 ]
 
 const FONT_FACES = [
-  '800 92px Anybody', '800 60px Anybody', '800 42px Anybody', '800 38px Anybody', '800 32px Anybody', '700 30px Anybody',
+  '800 92px Anybody', '800 76px Anybody', '800 64px Anybody', '800 60px Anybody', '800 42px Anybody',
+  '800 38px Anybody', '800 32px Anybody', '700 30px Anybody', '700 28px Anybody',
   '600 30px "Instrument Sans"', '600 26px "Instrument Sans"', '500 24px "Instrument Sans"', '400 26px "Instrument Sans"',
 ]
 

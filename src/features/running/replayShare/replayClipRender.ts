@@ -4,12 +4,15 @@ import { wrapText, type SnapshotCtx } from '../snapshot/renderSnapshot'
 import {
   REPLAY_CLIP_HEIGHT, REPLAY_CLIP_MAP_HEIGHT, REPLAY_CLIP_PADDING, REPLAY_CLIP_WIDTH,
   projectMapPoint, type MapBounds, type ReplayClipFrame, type ReplayClipModel,
+  type ReplayClipPartId, type ReplayClipSummaryMetric,
 } from './replayClipModel'
 
 // ─── Race Roadbook replay clip renderer (Canvas 2D) ──────────────────────────
 // 1080×1920 portrait frame: a full-bleed map/route band with the travelling
 // route and marker, then a Chalk & Cobalt ledger with live distance, moving
-// time and pace. Pure canvas drawing so it runs in browsers, WebViews and tests.
+// time and pace. When the replay finishes, a Race Roadbook activity-summary
+// end card replaces the ledger. Each part can be hidden by the share options.
+// Pure canvas drawing so it runs in browsers, WebViews and tests.
 
 export interface ReplayClipTheme {
   name: 'light' | 'dark'
@@ -90,6 +93,22 @@ const TITLE_LINE = 66
 const VALUE_Y_OFFSET = 140
 const TIME_X = 500
 const PACE_X = 756
+const SUMMARY_FOOTER_RULE_Y = 1788
+const SUMMARY_FOOTER_Y = 1844
+const SUMMARY_TITLE_SIZE = 64
+const SUMMARY_TITLE_LINE = 74
+
+interface MetricDef {
+  id: 'distance' | 'time' | 'pace'
+  label: string
+  size: number
+}
+
+const METRIC_DEFS: readonly MetricDef[] = [
+  { id: 'distance', label: 'Distance', size: 88 },
+  { id: 'time', label: 'Moving time', size: 52 },
+  { id: 'pace', label: 'Pace', size: 46 },
+]
 
 export interface ReplayClipMetricColumn {
   id: 'distance' | 'time' | 'pace'
@@ -100,49 +119,172 @@ export interface ReplayClipMetricColumn {
   size: number
 }
 
+export interface ReplayClipTextBlock {
+  lines: string[]
+  firstBaseline: number
+  size: number
+  lineHeight: number
+}
+
 export interface ReplayClipLayout {
   width: number
   height: number
   mapHeight: number
-  title: { lines: string[]; firstBaseline: number; size: number; lineHeight: number }
-  dateY: number
-  sourceY: number
-  ruleY: number
-  metrics: { labelY: number; valueY: number; columns: ReplayClipMetricColumn[] }
-  progressY: number
+  title: ReplayClipTextBlock | null
+  dateY: number | null
+  sourceY: number | null
+  ruleY: number | null
+  metrics: { labelY: number; valueY: number; columns: ReplayClipMetricColumn[] } | null
+  progressY: number | null
   footerRuleY: number
   footerY: number
 }
 
+function cleanTitle(model: ReplayClipModel): string {
+  return model.title.trim() || 'Run'
+}
+
+/** Layout of the live replay ledger, respecting the selected parts. */
 export function layoutReplayClip(ctx: SnapshotCtx, model: ReplayClipModel): ReplayClipLayout {
+  const { parts } = model
   ctx.font = clipFont(800, TITLE_SIZE, REPLAY_CLIP_FONTS.display)
-  const titleLines = wrapText(ctx, model.title.trim() || 'Run', INNER, 2)
-  const firstBaseline = MAP_H + 86
-  const lastTitleBaseline = firstBaseline + Math.max(0, titleLines.length - 1) * TITLE_LINE
-  const dateY = lastTitleBaseline + 54
-  const sourceY = dateY + 40
-  const ruleY = sourceY + 36
-  const metricsTop = ruleY + 54
+  let title: ReplayClipTextBlock | null = null
+  let cursor = MAP_H + 86
+  if (parts.title) {
+    const lines = wrapText(ctx, cleanTitle(model), INNER, 2)
+    title = { lines, firstBaseline: cursor, size: TITLE_SIZE, lineHeight: TITLE_LINE }
+    cursor += Math.max(0, lines.length - 1) * TITLE_LINE
+  }
+  let dateY: number | null = null
+  if (parts.date) {
+    dateY = title ? cursor + 54 : cursor
+    cursor = dateY
+  }
+  let sourceY: number | null = null
+  if (parts.source) {
+    sourceY = dateY !== null ? dateY + 40 : (title ? cursor + 54 : cursor)
+    cursor = sourceY
+  }
+  const hasHeader = title !== null || dateY !== null || sourceY !== null
+  const ruleY = hasHeader ? cursor + 36 : MAP_H + 72
+  const metricsTop = hasHeader ? ruleY + 54 : ruleY + 44
+
+  const activeDefs = METRIC_DEFS.filter(def => parts[def.id])
+  let metrics: ReplayClipLayout['metrics'] = null
+  if (activeDefs.length > 0) {
+    let columns: ReplayClipMetricColumn[]
+    if (activeDefs.length === 3) {
+      columns = [
+        { ...METRIC_DEFS[0], x: PAD, maxWidth: TIME_X - PAD - 18 },
+        { ...METRIC_DEFS[1], x: TIME_X, maxWidth: PACE_X - TIME_X - 18 },
+        { ...METRIC_DEFS[2], x: PACE_X, maxWidth: W - PAD - PACE_X },
+      ]
+    } else if (activeDefs.length === 2) {
+      const gap = 30
+      const width = (INNER - gap) / 2
+      columns = activeDefs.map((def, index) => ({
+        ...def, x: PAD + index * (width + gap), maxWidth: width,
+      }))
+    } else {
+      columns = [{ ...activeDefs[0], x: PAD, maxWidth: INNER }]
+    }
+    metrics = { labelY: metricsTop + 28, valueY: metricsTop + VALUE_Y_OFFSET, columns }
+  }
+
   return {
     width: W,
     height: H,
     mapHeight: MAP_H,
-    title: { lines: titleLines, firstBaseline, size: TITLE_SIZE, lineHeight: TITLE_LINE },
+    title,
     dateY,
     sourceY,
     ruleY,
-    metrics: {
-      labelY: metricsTop + 28,
-      valueY: metricsTop + VALUE_Y_OFFSET,
-      columns: [
-        { id: 'distance', label: 'Distance', x: PAD, maxWidth: TIME_X - PAD - 18, size: 88 },
-        { id: 'time', label: 'Moving time', x: TIME_X, maxWidth: PACE_X - TIME_X - 18, size: 52 },
-        { id: 'pace', label: 'Pace', x: PACE_X, maxWidth: W - PAD - PACE_X, size: 46 },
-      ],
-    },
-    progressY: 1704,
+    metrics,
+    progressY: parts.progress ? 1704 : null,
     footerRuleY: 1788,
     footerY: 1844,
+  }
+}
+
+export interface ReplayClipSummaryCell {
+  metric: ReplayClipSummaryMetric
+  x: number
+  maxWidth: number
+  labelY: number
+  valueY: number
+  size: number
+}
+
+export interface ReplayClipSummaryLayout {
+  eyebrowY: number
+  title: ReplayClipTextBlock | null
+  dateY: number | null
+  sourceY: number | null
+  ruleY: number
+  cells: ReplayClipSummaryCell[]
+  footerRuleY: number
+  footerY: number
+}
+
+/** Layout of the activity-summary end card, respecting the selected parts. */
+export function layoutReplaySummary(ctx: SnapshotCtx, model: ReplayClipModel): ReplayClipSummaryLayout {
+  const { parts } = model
+  ctx.font = clipFont(800, SUMMARY_TITLE_SIZE, REPLAY_CLIP_FONTS.display)
+  const eyebrowY = 206
+  let cursor = 292
+  let title: ReplayClipTextBlock | null = null
+  if (parts.title) {
+    const lines = wrapText(ctx, cleanTitle(model), INNER, 2)
+    title = {
+      lines, firstBaseline: cursor, size: SUMMARY_TITLE_SIZE, lineHeight: SUMMARY_TITLE_LINE,
+    }
+    cursor += Math.max(0, lines.length - 1) * SUMMARY_TITLE_LINE + 60
+  }
+  let dateY: number | null = null
+  if (parts.date) {
+    dateY = cursor
+    cursor = dateY + 44
+  }
+  let sourceY: number | null = null
+  if (parts.source) {
+    sourceY = cursor
+    cursor = sourceY + 44
+  }
+  const hasHeader = parts.title || parts.date || parts.source
+  const ruleY = hasHeader ? cursor + 12 : 264
+
+  const metrics = model.summaryMetrics
+  const columns = 2
+  const gapX = 36
+  const colWidth = (INNER - gapX) / columns
+  const rows = Math.max(1, Math.ceil(metrics.length / columns))
+  const metricsTop = ruleY + 56
+  const available = SUMMARY_FOOTER_RULE_Y - 48 - metricsTop
+  const rowStep = Math.max(96, Math.min(210, available / rows))
+  const valueSize = rows <= 2 ? 76 : 60
+  const cells: ReplayClipSummaryCell[] = metrics.map((metric, index) => {
+    const row = Math.floor(index / columns)
+    const col = index % columns
+    const rowTop = metricsTop + row * rowStep
+    return {
+      metric,
+      x: PAD + col * (colWidth + gapX),
+      maxWidth: colWidth,
+      labelY: rowTop + 30,
+      valueY: rowTop + Math.min(rowStep - 18, 172),
+      size: valueSize,
+    }
+  })
+
+  return {
+    eyebrowY,
+    title,
+    dateY,
+    sourceY,
+    ruleY,
+    cells,
+    footerRuleY: SUMMARY_FOOTER_RULE_Y,
+    footerY: SUMMARY_FOOTER_Y,
   }
 }
 
@@ -158,6 +300,13 @@ function clipText(
   ctx.textAlign = style.align ?? 'left'
   ctx.textBaseline = 'alphabetic'
   ctx.fillText(value, x, y)
+}
+
+function fitTextSize(ctx: SnapshotCtx, value: string, baseSize: number, maxWidth: number, minSize = 26): number {
+  ctx.font = clipFont(800, baseSize, REPLAY_CLIP_FONTS.display)
+  const measured = ctx.measureText(value).width
+  if (measured > maxWidth && measured > 0) return Math.max(minSize, Math.floor((baseSize * maxWidth) / measured))
+  return baseSize
 }
 
 function roundRect(ctx: SnapshotCtx, x: number, y: number, w: number, h: number, r: number): void {
@@ -321,9 +470,16 @@ function drawMapBand(
   ctx.restore()
 }
 
-function drawTopBar(ctx: SnapshotCtx, theme: ReplayClipTheme, model: ReplayClipModel): void {
-  ctx.fillStyle = theme.scrim
-  ctx.fillRect(0, 0, W, TOP_BAR_H)
+function drawTopBar(ctx: SnapshotCtx, theme: ReplayClipTheme, model: ReplayClipModel, solid = false): void {
+  if (solid) {
+    ctx.fillStyle = theme.bg
+    ctx.fillRect(0, 0, W, TOP_BAR_H)
+    ctx.fillStyle = theme.accent
+    ctx.fillRect(0, TOP_BAR_H - 4, W, 4)
+  } else {
+    ctx.fillStyle = theme.scrim
+    ctx.fillRect(0, 0, W, TOP_BAR_H)
+  }
 
   roundRect(ctx, PAD, 34, 60, 60, 18)
   ctx.fillStyle = theme.accent
@@ -332,7 +488,7 @@ function drawTopBar(ctx: SnapshotCtx, theme: ReplayClipTheme, model: ReplayClipM
     font: clipFont(800, 38, REPLAY_CLIP_FONTS.display), color: theme.onAccent, align: 'center',
   })
   clipText(ctx, 'Trakio', PAD + 78, 80, {
-    font: clipFont(800, 42, REPLAY_CLIP_FONTS.display), color: '#EEF3EC',
+    font: clipFont(800, 42, REPLAY_CLIP_FONTS.display), color: solid ? theme.ink : '#EEF3EC',
   })
 
   const speedText = `${model.speed}×`
@@ -350,58 +506,80 @@ function drawTopBar(ctx: SnapshotCtx, theme: ReplayClipTheme, model: ReplayClipM
   })
 }
 
+function drawMetricValue(
+  ctx: SnapshotCtx,
+  theme: ReplayClipTheme,
+  metric: ReplayClipSummaryMetric | { id: ReplayClipPartId | 'distance' | 'time' | 'pace' },
+  value: string,
+  x: number,
+  y: number,
+  baseSize: number,
+  maxWidth: number,
+): void {
+  const size = fitTextSize(ctx, value, baseSize, maxWidth)
+  clipText(ctx, value, x, y, {
+    font: clipFont(800, size, REPLAY_CLIP_FONTS.display),
+    color: metric.id === 'distance' ? theme.accent : theme.ink,
+  })
+}
+
 function drawLedger(ctx: SnapshotCtx, theme: ReplayClipTheme, model: ReplayClipModel, layout: ReplayClipLayout, frame: ReplayClipFrame): void {
   // Accent rule marks the full-bleed map band.
   ctx.fillStyle = theme.accent
   ctx.fillRect(0, MAP_H, W, 8)
 
-  layout.title.lines.forEach((line, index) => {
-    clipText(ctx, line, PAD, layout.title.firstBaseline + index * layout.title.lineHeight, {
-      font: clipFont(800, layout.title.size, REPLAY_CLIP_FONTS.display), color: theme.ink,
+  if (layout.title) {
+    layout.title.lines.forEach((line, index) => {
+      clipText(ctx, line, PAD, layout.title!.firstBaseline + index * layout.title!.lineHeight, {
+        font: clipFont(800, layout.title!.size, REPLAY_CLIP_FONTS.display), color: theme.ink,
+      })
     })
-  })
-  clipText(ctx, model.dateLine, PAD, layout.dateY, {
-    font: clipFont(600, 30, REPLAY_CLIP_FONTS.body), color: theme.secondary,
-  })
-  clipText(ctx, model.sourceLine, PAD, layout.sourceY, {
-    font: clipFont(400, 26, REPLAY_CLIP_FONTS.body), color: theme.muted,
-  })
-  ctx.fillStyle = theme.rule
-  ctx.fillRect(PAD, layout.ruleY, INNER, 2)
-
-  const values: Record<ReplayClipMetricColumn['id'], string> = {
-    distance: frame.distanceLabel,
-    time: frame.timeLabel,
-    pace: frame.paceLabel,
   }
-  for (const column of layout.metrics.columns) {
-    clipText(ctx, column.label, column.x, layout.metrics.labelY, {
-      font: clipFont(600, 26, REPLAY_CLIP_FONTS.body), color: theme.muted,
+  if (layout.dateY !== null) {
+    clipText(ctx, model.dateLine, PAD, layout.dateY, {
+      font: clipFont(600, 30, REPLAY_CLIP_FONTS.body), color: theme.secondary,
     })
-    const value = values[column.id]
-    let size = column.size
-    ctx.font = clipFont(800, size, REPLAY_CLIP_FONTS.display)
-    const measured = ctx.measureText(value).width
-    if (measured > column.maxWidth && measured > 0) {
-      size = Math.max(26, Math.floor((size * column.maxWidth) / measured))
+  }
+  if (layout.sourceY !== null) {
+    clipText(ctx, model.sourceLine, PAD, layout.sourceY, {
+      font: clipFont(400, 26, REPLAY_CLIP_FONTS.body), color: theme.muted,
+    })
+  }
+  if (layout.ruleY !== null) {
+    ctx.fillStyle = theme.rule
+    ctx.fillRect(PAD, layout.ruleY, INNER, 2)
+  }
+
+  if (layout.metrics) {
+    const values: Record<ReplayClipMetricColumn['id'], string> = {
+      distance: frame.distanceLabel,
+      time: frame.timeLabel,
+      pace: frame.paceLabel,
     }
-    clipText(ctx, value, column.x, layout.metrics.valueY, {
-      font: clipFont(800, size, REPLAY_CLIP_FONTS.display),
-      color: column.id === 'distance' ? theme.accent : theme.ink,
-    })
+    for (const column of layout.metrics.columns) {
+      clipText(ctx, column.label, column.x, layout.metrics.labelY, {
+        font: clipFont(600, 26, REPLAY_CLIP_FONTS.body), color: theme.muted,
+      })
+      drawMetricValue(
+        ctx, theme, { id: column.id }, values[column.id], column.x,
+        layout.metrics.valueY, column.size, column.maxWidth,
+      )
+    }
   }
 
-  ctx.fillStyle = theme.rule
-  ctx.fillRect(PAD, layout.progressY, INNER, 12)
-  const filled = Math.max(0, Math.min(1, frame.fraction)) * INNER
-  if (filled > 0) {
+  if (layout.progressY !== null) {
+    ctx.fillStyle = theme.rule
+    ctx.fillRect(PAD, layout.progressY, INNER, 12)
+    const filled = Math.max(0, Math.min(1, frame.fraction)) * INNER
+    if (filled > 0) {
+      ctx.fillStyle = theme.accent
+      ctx.fillRect(PAD, layout.progressY, filled, 12)
+    }
+    ctx.beginPath()
+    ctx.arc(PAD + filled, layout.progressY + 6, 12, 0, Math.PI * 2)
     ctx.fillStyle = theme.accent
-    ctx.fillRect(PAD, layout.progressY, filled, 12)
+    ctx.fill()
   }
-  ctx.beginPath()
-  ctx.arc(PAD + filled, layout.progressY + 6, 12, 0, Math.PI * 2)
-  ctx.fillStyle = theme.accent
-  ctx.fill()
 
   ctx.fillStyle = theme.rule
   ctx.fillRect(PAD, layout.footerRuleY, INNER, 2)
@@ -413,6 +591,66 @@ function drawLedger(ctx: SnapshotCtx, theme: ReplayClipTheme, model: ReplayClipM
   })
 }
 
+function drawSummaryCard(
+  ctx: SnapshotCtx,
+  theme: ReplayClipTheme,
+  model: ReplayClipModel,
+  layout: ReplayClipSummaryLayout,
+  frame: ReplayClipFrame,
+): void {
+  ctx.fillStyle = theme.bg
+  ctx.fillRect(0, 0, W, H)
+  ctx.fillStyle = theme.accent
+  ctx.fillRect(0, 0, W, 8)
+
+  // The end card fades in over the first frames of the summary hold, then stays put.
+  const appear = Math.max(0, Math.min(1, frame.summaryProgress / 0.12))
+  const previousAlpha = ctx.globalAlpha
+  ctx.globalAlpha = previousAlpha * appear
+  clipText(ctx, 'Activity summary', PAD, layout.eyebrowY, {
+    font: clipFont(700, 28, REPLAY_CLIP_FONTS.display), color: theme.accent,
+  })
+  if (layout.title) {
+    layout.title.lines.forEach((line, index) => {
+      clipText(ctx, line, PAD, layout.title!.firstBaseline + index * layout.title!.lineHeight, {
+        font: clipFont(800, layout.title!.size, REPLAY_CLIP_FONTS.display), color: theme.ink,
+      })
+    })
+  }
+  if (layout.dateY !== null) {
+    clipText(ctx, model.dateLine, PAD, layout.dateY, {
+      font: clipFont(600, 30, REPLAY_CLIP_FONTS.body), color: theme.secondary,
+    })
+  }
+  if (layout.sourceY !== null) {
+    clipText(ctx, model.sourceLine, PAD, layout.sourceY, {
+      font: clipFont(400, 26, REPLAY_CLIP_FONTS.body), color: theme.muted,
+    })
+  }
+  ctx.fillStyle = theme.rule
+  ctx.fillRect(PAD, layout.ruleY, INNER, 2)
+
+  for (const cell of layout.cells) {
+    clipText(ctx, cell.metric.label, cell.x, cell.labelY, {
+      font: clipFont(600, 26, REPLAY_CLIP_FONTS.body), color: theme.muted,
+    })
+    drawMetricValue(
+      ctx, theme, cell.metric, cell.metric.value, cell.x,
+      cell.valueY, cell.size, cell.maxWidth,
+    )
+  }
+
+  ctx.fillStyle = theme.rule
+  ctx.fillRect(PAD, layout.footerRuleY, INNER, 2)
+  clipText(ctx, 'Made with Trakio', PAD, layout.footerY, {
+    font: clipFont(700, 30, REPLAY_CLIP_FONTS.display), color: theme.accent,
+  })
+  clipText(ctx, 'Activity summary', W - PAD, layout.footerY, {
+    font: clipFont(500, 24, REPLAY_CLIP_FONTS.body), color: theme.muted, align: 'right',
+  })
+  ctx.globalAlpha = previousAlpha
+}
+
 /** Paints one clip frame. `ctx` must be scaled to the 1080×1920 logical canvas. */
 export function drawReplayClip(
   ctx: SnapshotCtx,
@@ -422,6 +660,11 @@ export function drawReplayClip(
   map: MapCapture | null,
 ): void {
   const theme = clipTheme(model.dark)
+  if (frame.phase === 'summary' && model.summaryDurationMs > 0) {
+    drawSummaryCard(ctx, theme, model, layoutReplaySummary(ctx, model), frame)
+    drawTopBar(ctx, theme, model, true)
+    return
+  }
   ctx.fillStyle = theme.bg
   ctx.fillRect(0, 0, W, H)
   drawMapBand(ctx, theme, model, frame, map)
