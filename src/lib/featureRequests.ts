@@ -22,7 +22,7 @@ export interface FeatureRequest {
 
 const addedListeners = new Set<(request: FeatureRequest) => void>()
 
-/** Notifies an already-open Features page when a request is sent from the user menu. */
+/** Notifies an already-open Features page when a request is sent from Settings. */
 export function subscribeFeatureRequestAdded(listener: (request: FeatureRequest) => void): () => void {
   addedListeners.add(listener)
   return () => { addedListeners.delete(listener) }

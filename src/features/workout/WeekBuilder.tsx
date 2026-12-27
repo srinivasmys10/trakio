@@ -7,6 +7,7 @@ import { toErrorMessage } from '../../lib/errors'
 import { BUILD_FOCUSES, buildFocusLabel, daysAgo, type BuildFocusId } from '../../lib/workoutBuilder'
 import { MAX_DAY_COUNT, MIN_DAY_COUNT, SPLIT_PRESETS, type MuscleGroup } from '../../lib/weekSplit'
 import { WEEKDAYS, type ExerciseLibraryItem, type Weekday } from '../../types'
+import Icon from '../../components/Icon'
 import { useWeekBuilder } from './useWeekBuilder'
 import type { SplitSyncStatus } from './splitStore'
 import SavedSplitsBar from './SavedSplitsBar'
@@ -175,12 +176,12 @@ export default function WeekBuilder({
                       ))}
                     </select>
                     <div className="wb-count" role="group" aria-label={`${day} exercise count`}>
-                      <button type="button" aria-label={`Fewer exercises on ${day}`} onClick={() => builder.setCount(day, spec.count - 1)} disabled={busy || spec.count <= MIN_DAY_COUNT}>−</button>
+                      <button type="button" aria-label={`Fewer exercises on ${day}`} onClick={() => builder.setCount(day, spec.count - 1)} disabled={busy || spec.count <= MIN_DAY_COUNT}><Icon name="minus" size={16} /></button>
                       <output id={`${fieldId}-count`} aria-live="polite">{spec.count}</output>
-                      <button type="button" aria-label={`More exercises on ${day}`} onClick={() => builder.setCount(day, spec.count + 1)} disabled={busy || spec.count >= MAX_DAY_COUNT}>+</button>
+                      <button type="button" aria-label={`More exercises on ${day}`} onClick={() => builder.setCount(day, spec.count + 1)} disabled={busy || spec.count >= MAX_DAY_COUNT}><Icon name="plus" size={16} /></button>
                     </div>
                     <button type="button" className="wb-btn wb-btn--small" onClick={() => builder.shuffleDay(day)} disabled={busy} aria-label={`Shuffle ${day}`}>
-                      Shuffle
+                      <Icon name="shuffle" size={14} /> Shuffle
                     </button>
                   </div>
                 ) : null}
@@ -205,7 +206,7 @@ export default function WeekBuilder({
                             </small>
                           </span>
                           <button type="button" className="wb-btn wb-btn--small wb-btn--ghost" onClick={() => swap(day, i, ex.name)} disabled={busy} aria-label={`Swap ${ex.name}`}>
-                            Swap
+                            <Icon name="repeat" size={14} /> Swap
                           </button>
                         </li>
                       )
@@ -228,9 +229,9 @@ export default function WeekBuilder({
 
       <div className="wb-actions">
         <button type="button" className="wb-btn wb-btn--primary" onClick={() => void add()} disabled={busy || builder.total === 0}>
-          {adding ? 'Adding…' : builder.total === 0 ? 'Nothing to add' : `Add ${builder.total} to ${daysWithPicks} day${daysWithPicks === 1 ? '' : 's'}`}
+          <Icon name="check" size={15} /> {adding ? 'Adding…' : builder.total === 0 ? 'Nothing to add' : `Add ${builder.total} to ${daysWithPicks} day${daysWithPicks === 1 ? '' : 's'}`}
         </button>
-        <button type="button" className="wb-btn" onClick={builder.shuffleWeek} disabled={busy}>Shuffle week</button>
+        <button type="button" className="wb-btn" onClick={builder.shuffleWeek} disabled={busy}><Icon name="shuffle" size={15} /> Shuffle week</button>
         <button type="button" className="wb-btn wb-btn--ghost" onClick={onClose} disabled={adding}>Cancel</button>
       </div>
     </section>

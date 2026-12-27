@@ -3,7 +3,7 @@ import { LngLatBounds, Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { MAP_LOAD_TIMEOUT_MS, MAP_STYLE_URL, MAP_STYLE_URL_DARK, hasWebGL } from './mapConfig'
 import { configureMapWorker } from './mapWorker'
-import { addReplayLayers, addRouteLayers, updateReplayLayers } from './routeLayers'
+import { FINISH_COLOR, START_COLOR, addReplayLayers, addRouteLayers, updateReplayLayers } from './routeLayers'
 import type { ReplayProgress } from './routeReplay'
 
 // ─── Route map (MapLibre GL, lazy chunk) ──────────────────────────────────────
@@ -82,10 +82,21 @@ export default function RouteMap({ lines, dark, replayEnabled = false, progress 
     mapRef.current = map
     readyRef.current = false
     const timer = setTimeout(fail, MAP_LOAD_TIMEOUT_MS)
+    // The fixed-overlay fullscreen fallback resizes the container without a
+    // window resize, so keep MapLibre's canvas in step with the hero size.
+    let resizeObserver: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        try { map.resize() } catch { /* map is being removed */ }
+      })
+      resizeObserver.observe(element)
+    }
 
     map.on('load', () => {
-      const routeColor = cssColor('--green', '#b9f94f')
-      addRouteLayers(map, lines, { routeColor, dark, muted: replayEnabled })
+      const routeColor = cssColor('--route', cssColor('--green', '#7890FF'))
+      const startColor = cssColor('--route-start', START_COLOR)
+      const finishColor = cssColor('--route-finish', FINISH_COLOR)
+      addRouteLayers(map, lines, { routeColor, dark, muted: replayEnabled, startColor, finishColor })
       if (replayEnabled) addReplayLayers(map, { routeColor, dark })
       map.once('idle', () => {
         if (settled) return
@@ -104,6 +115,7 @@ export default function RouteMap({ lines, dark, replayEnabled = false, progress 
       settled = true
       readyRef.current = false
       clearTimeout(timer)
+      resizeObserver?.disconnect()
       if (mapRef.current === map) mapRef.current = null
       map.remove()
     }

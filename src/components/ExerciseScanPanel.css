@@ -139,10 +139,8 @@ html[data-mode] .exercise-scan .es-note--small {
   gap: 5px;
   min-width: 0;
   margin: 0;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--es-muted);
 }
 
@@ -373,10 +371,8 @@ html[data-mode] .exercise-scan .es-note--small {
   padding: 3px 8px;
   border: var(--es-border-width) solid var(--es-line);
   border-radius: 999px;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 11px;
+  font-weight: 700;
   white-space: nowrap;
   color: var(--es-ink);
 }
@@ -423,10 +419,8 @@ html[data-mode] .exercise-scan .es-badge {
 }
 
 .exercise-scan .es-sublabel {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--es-muted);
 }
 
@@ -566,4 +560,30 @@ html[data-mode] .exercise-scan .es-badge {
     animation: none !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Race Roadbook: custom icon alignment inside the shared scan panel */
+.exercise-scan .es-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.exercise-scan .es-actions .es-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.exercise-scan .es-file-btn .icon { flex-shrink: 0; }
+.exercise-scan .es-warnings li,
+.exercise-scan .es-row-warnings li { display: flex; align-items: flex-start; gap: 6px; }
+.exercise-scan .es-warnings li .icon,
+.exercise-scan .es-row-warnings li .icon { margin-top: 2px; }
+.exercise-scan .es-chip { border-radius: 12px; }
+.exercise-scan .es-btn--primary { border-radius: 14px; }
+.exercise-scan .es-field input,
+.exercise-scan .es-field select,
+.exercise-scan .es-field textarea { border-radius: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .exercise-scan * { transition: none !important; }
 }

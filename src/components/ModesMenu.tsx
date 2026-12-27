@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } f
 import { useNavigate } from 'react-router-dom'
 import { MODES } from '../modes/registry'
 import { menuNavigationIndex, menuTypeaheadIndex } from './modesMenuKeys'
+import Icon from './Icon'
 
 const TYPEAHEAD_RESET_MS = 700
 
@@ -14,7 +15,7 @@ const TYPEAHEAD_RESET_MS = 700
  * returns focus to the trigger. The open menu uses a roving tabIndex so Tab
  * does not have to step through all 17 modes.
  */
-export default function ModesMenu() {
+export default function ModesMenu({ variant = 'top' }: { variant?: 'top' | 'dock' }) {
   const [open, setOpen] = useState(false)
   const [activeIndex, setActiveIndex] = useState(0)
   const navigate = useNavigate()
@@ -112,14 +113,14 @@ export default function ModesMenu() {
       <button
         ref={buttonRef}
         type="button"
-        className="modes-menu__button"
+        className={`modes-menu__button modes-menu__button--${variant}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => { if (open) close(false); else openMenu(0) }}
         onKeyDown={onTriggerKeyDown}
       >
-        <span aria-hidden="true" className="emoji">🎛</span>
+        <Icon name="modes" size={variant === 'dock' ? 21 : 18} />
         <span className="modes-menu__label">Modes</span>
       </button>
       {open ? (
@@ -136,7 +137,7 @@ export default function ModesMenu() {
               onFocus={() => setActiveIndex(index)}
               onClick={() => { close(false); navigate(mode.base) }}
             >
-              <span aria-hidden="true" className="emoji modes-menu__icon">{mode.icon}</span>
+              <span aria-hidden="true" className="modes-menu__icon"><Icon name="spark" size={16} /></span>
               <span>
                 <b>{mode.label}</b>
                 <small>{mode.tagline}</small>

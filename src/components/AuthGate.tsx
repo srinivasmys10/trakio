@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
+import Icon from './Icon'
 import {
   signInWithEmail, signUpWithEmail, signInWithGoogle,
   takeAuthCallbackError, validateUsername,
@@ -28,7 +29,7 @@ function InputField({
   const id = useId()
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label htmlFor={id} style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+      <label htmlFor={id} style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>
         {label}
       </label>
       <input
@@ -74,7 +75,7 @@ function PrimaryButton({
         width: '100%',
         minHeight: 48,
         padding: '14px 20px',
-        borderRadius: 999,
+        borderRadius: 16,
         fontSize: 14,
         fontWeight: 700,
         cursor: disabled ? 'not-allowed' : 'pointer',
@@ -85,7 +86,6 @@ function PrimaryButton({
         color: disabled ? 'var(--text-muted)' : 'var(--on-accent)',
         transition: 'background 0.2s, opacity 0.2s',
         fontFamily: 'inherit',
-        letterSpacing: '0.02em',
         ...style,
       }}
     >
@@ -106,7 +106,7 @@ function GoogleButton({ onClick, disabled }: { onClick: () => void; disabled: bo
         width: '100%',
         minHeight: 48,
         padding: '14px 20px',
-        borderRadius: 999,
+        borderRadius: 16,
         fontSize: 14,
         fontWeight: 600,
         cursor: disabled ? 'not-allowed' : 'pointer',
@@ -218,9 +218,8 @@ export default function AuthGate() {
   }
 
   return (
-    <div style={{
+    <div className="auth-gate" style={{
       minHeight: '100dvh',
-      background: 'var(--bg)',
       display: 'flex',
       flexDirection: 'column',
       alignItems: 'center',
@@ -235,31 +234,23 @@ export default function AuthGate() {
       }}>
 
         {/* Logo / branding */}
-        <div style={{ textAlign: 'center', marginBottom: 28 }}>
-          <div aria-hidden="true" style={{ width: 72, height: 72, borderRadius: '50%', background: 'var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 34, margin: '0 auto 14px' }}>🏃</div>
-          <h1 className="display" style={{ fontSize: 40, lineHeight: 1.05, marginBottom: 8 }}>
+        <div style={{ textAlign: 'center', marginBottom: 24 }}>
+          <div aria-hidden="true" className="app-brand__mark app-brand__mark--lg" style={{ margin: '0 auto 14px' }}>
+            <Icon name="route" size={28} />
+          </div>
+          <h1 className="display" style={{ fontSize: 42, lineHeight: 1.02, marginBottom: 8, letterSpacing: '-0.03em' }}>
             Trakio
           </h1>
           <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            Workout planner · Marathon plan
+            Run roadbook, workout ledger and marathon plan.
           </p>
         </div>
 
         {/* Card */}
-        <div style={{
-          background: 'var(--surface)',
-          borderRadius: 32,
-          padding: '24px 22px 28px',
-        }}>
+        <div className="auth-card">
 
           {/* Mode tabs */}
-          <div role="tablist" aria-label="Authentication mode" style={{
-            display: 'flex',
-            background: 'var(--bg-input)',
-            borderRadius: 999,
-            padding: 4,
-            marginBottom: 22,
-          }}>
+          <div role="tablist" aria-label="Authentication mode" className="auth-tabs">
             {(['signin', 'signup'] as AuthMode[]).map((m) => (
               <button
                 key={m}
@@ -271,7 +262,7 @@ export default function AuthGate() {
                   flex: 1,
                   minHeight: 44,
                   padding: '11px 0',
-                  borderRadius: 999,
+                  borderRadius: 12,
                   fontSize: 13,
                   fontWeight: 700,
                   cursor: 'pointer',
@@ -354,7 +345,7 @@ export default function AuthGate() {
               <div role="alert" style={{
                 background: 'color-mix(in srgb, var(--red) 12%, transparent)',
                 border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)',
-                borderRadius: 18,
+                borderRadius: 16,
                 padding: '12px 16px',
                 fontSize: 13,
                 color: 'var(--red)',
@@ -362,8 +353,8 @@ export default function AuthGate() {
                 gap: 8,
                 alignItems: 'flex-start',
               }}>
-                <span aria-hidden="true" style={{ flexShrink: 0 }}>⚠</span>
-                {error}
+                <Icon name="alert" size={16} />
+                <span>{error}</span>
               </div>
             )}
 
@@ -371,7 +362,7 @@ export default function AuthGate() {
               <div role="status" style={{
                 background: 'color-mix(in srgb, var(--green) 12%, transparent)',
                 border: '1px solid color-mix(in srgb, var(--green) 30%, transparent)',
-                borderRadius: 18,
+                borderRadius: 16,
                 padding: '12px 16px',
                 fontSize: 13,
                 color: 'var(--green)',
@@ -379,8 +370,8 @@ export default function AuthGate() {
                 gap: 8,
                 alignItems: 'flex-start',
               }}>
-                <span aria-hidden="true"><span className="check-mark" /></span>
-                {successMsg}
+                <Icon name="check" size={16} />
+                <span>{successMsg}</span>
               </div>
             )}
 

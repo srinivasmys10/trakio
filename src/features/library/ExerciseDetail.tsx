@@ -4,6 +4,8 @@ import { useAuth } from '../../hooks/useAuth'
 import { useFavourites } from '../../hooks/useFavourites'
 import { exerciseTypeInfo, type ExerciseLibraryItem } from '../../types'
 import { toErrorMessage } from '../../lib/errors'
+import Icon, { type IconName } from '../../components/Icon'
+import { exerciseTypeIcon } from '../../components/iconMap'
 import { parseSteps } from '../../lib/exerciseSteps'
 
 function formatLastPerformed(iso: string): string {
@@ -126,18 +128,18 @@ export default function ExerciseDetail({
     }
   }
 
-  const tags = [
-    { key: 'type',  icon: info.icon, label: info.label },
+  const tags: { key: string; icon: IconName; label: string }[] = [
+    { key: 'type',  icon: exerciseTypeIcon(exercise.exercise_type), label: info.label },
     ...(exercise.impact_areas[0]
-      ? [{ key: 'area', icon: '🎯', label: exercise.impact_areas[0].replace(/_/g, ' ') }]
+      ? [{ key: 'area', icon: 'target' as const, label: exercise.impact_areas[0].replace(/_/g, ' ') }]
       : []),
-    { key: 'dose',  icon: '🔁', label: `${exercise.default_sets} sets × ${exercise.default_reps}` },
+    { key: 'dose',  icon: 'repeat' as const, label: `${exercise.default_sets} sets × ${exercise.default_reps}` },
   ]
 
   return (
     <div className="fade-in">
       <button onClick={onBack} className="exercise-detail-back" type="button">
-        <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>←</span> {backLabel}
+        <Icon name="arrow-left" size={18} /> {backLabel}
       </button>
 
       <div className="exercise-detail-grid">
@@ -147,12 +149,12 @@ export default function ExerciseDetail({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {tags.map(tag => (
                 <span key={tag.key} className="exercise-pill">
-                  <span aria-hidden="true" className="emoji">{tag.icon}</span> {tag.label}
+                  <Icon name={tag.icon} size={15} /> {tag.label}
                 </span>
               ))}
               {isDraft && (
                 <span className="exercise-pill" style={{ borderColor: 'var(--amber)', color: 'var(--amber)' }}>
-                  <span aria-hidden="true" className="emoji">📝</span> Draft · only on this device
+                  <Icon name="edit" size={14} /> Draft · only on this device
                 </span>
               )}
             </div>
@@ -173,7 +175,7 @@ export default function ExerciseDetail({
                   color: isFavourite ? 'var(--amber)' : 'var(--text-secondary)',
                 }}
               >
-                <span aria-hidden="true" style={{ fontSize: 16, lineHeight: 1 }}>{isFavourite ? '♥' : '♡'}</span>
+                <Icon name="heart" size={16} style={{ fill: isFavourite ? 'currentColor' : 'none' }} />
                 {isFavourite ? 'Favourited' : 'Favourite'}
               </button>
               {canManage && isDraft && onPublish && (
@@ -221,7 +223,7 @@ export default function ExerciseDetail({
                       fontSize: 15, cursor: 'pointer', display: 'flex', alignItems: 'center',
                       justifyContent: 'center', flexShrink: 0,
                     }}
-                  >✏</button>
+                  ><Icon name="edit" size={18} /></button>
                   {!isDraft && (
                     <button
                       type="button"
@@ -236,7 +238,7 @@ export default function ExerciseDetail({
                         fontSize: 15, cursor: saving ? 'not-allowed' : 'pointer',
                         display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                       }}
-                    >🗑</button>
+                    ><Icon name="trash" size={18} /></button>
                   )}
                 </>
               )}
@@ -253,13 +255,13 @@ export default function ExerciseDetail({
                     fontSize: 13, fontWeight: 700, cursor: saving ? 'not-allowed' : 'pointer',
                     display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, fontFamily: 'inherit',
                   }}
-                ><span aria-hidden="true" className="emoji">🙈</span> Hide</button>
+                ><Icon name="eye-off" size={16} /> Hide</button>
               )}
             </div>
           </div>
 
           {deleteError && (
-            <div role="alert" style={{ fontSize: 12, color: 'var(--red)', marginTop: 12 }}>⚠ {deleteError}</div>
+            <div role="alert" className="exercise-alert"><Icon name="alert" size={15} /> {deleteError}</div>
           )}
 
           {confirmPublish && isDraft && (
@@ -358,7 +360,7 @@ export default function ExerciseDetail({
         <aside className="exercise-detail-side" aria-label="Exercise actions">
           <div className="exercise-side-card">
             <h3 className="exercise-side-title">
-              <span aria-hidden="true" className="emoji">📅</span> Last performed
+              <Icon name="calendar" size={17} /> Last performed
             </h3>
             <p
               className="exercise-side-text"
@@ -376,7 +378,7 @@ export default function ExerciseDetail({
               </p>
             )}
             {lastPerformedError && (
-              <div role="alert" style={{ fontSize: 11, color: 'var(--red)', marginTop: 8 }}>⚠ {lastPerformedError}</div>
+              <div role="alert" className="exercise-alert exercise-alert--small"><Icon name="alert" size={14} /> {lastPerformedError}</div>
             )}
 
             {onPlan && (
@@ -390,12 +392,12 @@ export default function ExerciseDetail({
                   color: planState === 'done' ? 'var(--green)' : undefined,
                 }}
               >
-                <span aria-hidden="true">{planState === 'done' ? <span className="check-mark" /> : '+'}</span>
+                <Icon name={planState === 'done' ? 'check' : 'plus'} size={16} />
                 {planState === 'saving' ? 'Adding…' : planState === 'done' ? 'Added to today' : 'Plan this exercise'}
               </button>
             )}
             {planState === 'error' && (
-              <div role="alert" style={{ fontSize: 12, color: 'var(--red)', marginTop: 8 }}>⚠ {planError}</div>
+              <div role="alert" className="exercise-alert exercise-alert--small"><Icon name="alert" size={14} /> {planError}</div>
             )}
           </div>
         </aside>

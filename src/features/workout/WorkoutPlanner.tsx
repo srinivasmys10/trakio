@@ -6,6 +6,7 @@ import LibraryPanel from '../library/LibraryPanel'
 import ExerciseDetail from '../library/ExerciseDetail'
 import ExerciseForm from '../library/ExerciseForm'
 import Card from '../../components/Card'
+import Icon from '../../components/Icon'
 import { useAuth } from '../../hooks/useAuth'
 import { useExerciseLibrary } from '../../hooks/useExerciseLibrary'
 import { useWorkoutPlan } from '../../hooks/useWorkoutPlan'
@@ -244,11 +245,11 @@ export default function WorkoutPlanner() {
         detailEditItem?.id === selectedExercise.id ? (
           <div style={{ maxWidth: 680, margin: '0 auto' }}>
             <button onClick={() => setDetailEditItem(null)} className="exercise-detail-back" type="button">
-              <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>←</span> {selectedExercise.name}
+              <Icon name="arrow-left" size={18} /> {selectedExercise.name}
             </button>
             <Card style={{ marginBottom: 14, borderColor: 'color-mix(in srgb, var(--blue) 35%, transparent)' }}>
               <h2 style={{ fontSize: 13, fontWeight: 700, color: 'var(--blue)', marginBottom: 12, marginTop: 0 }}>
-                ✏ Edit: {selectedExercise.name}
+                <Icon name="edit" size={16} /> Edit: {selectedExercise.name}
               </h2>
               <ExerciseForm
                 initial={selectedExercise}
@@ -374,7 +375,7 @@ export default function WorkoutPlanner() {
                 )}
                 {!libLoading && libError && (
                   <div role="alert" style={{ background: 'color-mix(in srgb, var(--red) 8%, transparent)', border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', borderRadius: 14, padding: 14, fontSize: 13, color: 'var(--red)', marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                    <span>⚠ {libError}</span>
+                    <span className="lib-alert"><Icon name="alert" size={15} /> {libError}</span>
                     <button
                       type="button"
                       onClick={() => void refetchLib()}

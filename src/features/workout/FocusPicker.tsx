@@ -1,4 +1,5 @@
 import { BUILD_FOCUSES, type BuildFocusId } from '../../lib/workoutBuilder'
+import Icon, { type IconName } from '../../components/Icon'
 
 interface FocusPickerProps {
   onPick:   (focus: BuildFocusId) => void
@@ -17,7 +18,7 @@ export default function FocusPicker({ onPick, disabled = false }: FocusPickerPro
           disabled={disabled}
           className="builder-focus-btn"
         >
-          <span aria-hidden="true" className="emoji">{focus.icon}</span> {focus.label}
+          <Icon name={focus.icon as IconName} size={17} /> {focus.label}
         </button>
       ))}
     </div>

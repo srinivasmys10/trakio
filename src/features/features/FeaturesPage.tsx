@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useToast } from '../../components/toastContext'
+import Icon from '../../components/Icon'
 import { CHANGELOG } from '../../data/changelog'
 import { formatDateMedium, localISO } from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
@@ -65,7 +66,7 @@ export default function FeaturesPage() {
     return () => { loadIdRef.current += 1 }
   }, [load])
 
-  // A request sent from the header user menu while this page is already open.
+  // A request sent from Settings while this page is already open.
   useEffect(() => subscribeFeatureRequestAdded(request => {
     setRequests(current => [request, ...(current ?? []).filter(item => item.id !== request.id)])
     setLoading(false)
@@ -101,7 +102,7 @@ export default function FeaturesPage() {
   return (
     <div className="ft-page">
       <section className="ft-hero" aria-labelledby={`${baseId}-title`}>
-        <span className="ft-eyebrow">What’s new &amp; what’s next</span>
+        <p className="ft-kicker">What’s new &amp; what’s next</p>
         <h2 id={`${baseId}-title`} className="ft-hero__title">Feature requests &amp; changelog</h2>
         <p className="ft-lede">
           Ask for something you want in Trakio, and catch up on every change shipped between releases.
@@ -145,7 +146,7 @@ export default function FeaturesPage() {
               className="ft-btn ft-btn--primary"
               onClick={() => setDialogOpen(true)}
             >
-              <span aria-hidden="true">💡</span> Request a feature
+              <Icon name="spark" size={17} /> Request a feature
             </button>
           </div>
 
@@ -174,7 +175,7 @@ export default function FeaturesPage() {
             </ul>
           ) : !error ? (
             <div className="ft-state">
-              <span className="ft-state__icon" aria-hidden="true">💡</span>
+              <span className="ft-state__icon" aria-hidden="true"><Icon name="spark" size={26} /></span>
               <strong>No feature requests yet</strong>
               Be the first to suggest something for Trakio.
               <br />

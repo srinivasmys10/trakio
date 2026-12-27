@@ -11,7 +11,7 @@ export const FINISH_COLOR = '#e0402b'
 const PROGRESS_SOURCE = 'route-progress'
 const POSITION_SOURCE = 'replay-position'
 
-export function addRouteLayers(map: MapLibreMap, lines: [number, number][][], options: { routeColor: string; dark: boolean; scale?: number; muted?: boolean }): void {
+export function addRouteLayers(map: MapLibreMap, lines: [number, number][][], options: { routeColor: string; dark: boolean; scale?: number; muted?: boolean; startColor?: string; finishColor?: string }): void {
   const coords = lines.flat()
   const k = options.scale ?? 1
   map.addSource('route', {
@@ -34,7 +34,7 @@ export function addRouteLayers(map: MapLibreMap, lines: [number, number][][], op
     id: 'route-ends', type: 'circle', source: 'ends',
     paint: {
       'circle-radius': 6 * k,
-      'circle-color': ['match', ['get', 'kind'], 'start', START_COLOR, FINISH_COLOR],
+      'circle-color': ['match', ['get', 'kind'], 'start', options.startColor ?? START_COLOR, options.finishColor ?? FINISH_COLOR],
       'circle-stroke-color': '#ffffff',
       'circle-stroke-width': 2 * k,
     },

@@ -3,12 +3,11 @@ import type { CardProps } from '../types'
 export default function Card({ children, style = {}, accent }: CardProps) {
   return (
     <div
+      className="rb-card"
       style={{
-        background: 'var(--surface)',
-        border: `1px solid ${accent ? `color-mix(in srgb, ${accent} 35%, transparent)` : 'var(--border)'}`,
-        borderRadius: 24,
-        padding: 18,
-        marginBottom: 14,
+        borderColor: accent
+          ? `color-mix(in srgb, ${accent} 35%, transparent)`
+          : undefined,
         ...style,
       }}
     >

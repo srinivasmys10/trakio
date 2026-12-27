@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { toErrorMessage } from '../../lib/errors'
+import Icon from '../../components/Icon'
 import {
   FEATURE_REQUEST_MAX_LENGTH, submitFeatureRequest, validateFeatureRequest,
   type FeatureRequest,
@@ -90,7 +91,7 @@ export default function RequestFeatureDialog({ open, onClose, onSubmitted }: Req
       <form className="ft-dialog__form" onSubmit={(event) => { void submit(event) }} noValidate>
         <div className="ft-dialog__head">
           <div>
-            <span className="ft-eyebrow">Ideas welcome</span>
+            <p className="ft-kicker">Ideas welcome</p>
             <h2 id={titleId} className="ft-dialog__title">Request a feature</h2>
           </div>
           <button
@@ -100,7 +101,7 @@ export default function RequestFeatureDialog({ open, onClose, onSubmitted }: Req
             onClick={close}
             disabled={submitting}
           >
-            ×
+            <Icon name="close" size={16} />
           </button>
         </div>
 
@@ -127,7 +128,7 @@ export default function RequestFeatureDialog({ open, onClose, onSubmitted }: Req
         />
 
         {error ? (
-          <p id={errorId} className="ft-form-error" role="alert">{error}</p>
+          <p id={errorId} className="ft-form-error" role="alert"><Icon name="alert" size={14} /> {error}</p>
         ) : null}
 
         <div className="ft-dialog__meta" aria-hidden="true">

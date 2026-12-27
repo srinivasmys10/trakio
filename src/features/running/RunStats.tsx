@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from 'react'
+import Icon from '../../components/Icon'
 import type { MarathonPlanDefinition } from '../../data/marathonPlan'
 import { formatDayMonth, formatWeekRange } from '../../lib/dates'
 import { LS_KEYS, readString, writeString } from '../../lib/localStore'
@@ -217,7 +218,7 @@ export default function RunStats({ history, today, plan = null, className }: Run
                           aria-label={`Details for week of ${formatWeekRange(week.weekStart)}`}
                           onClick={() => setDetailWeek(week.weekStart)}
                         >
-                          ›
+                          <Icon name="chevron-right" size={17} />
                         </button>
                       </td>
                     </tr>

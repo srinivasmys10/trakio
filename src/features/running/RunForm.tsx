@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { formatPace, paceSecondsPerKm, validateRunLogInput, type RunLog } from '../../lib/runLogs'
 import type { ActivityType } from '../../lib/running/activityRecord'
+import Icon from '../../components/Icon'
 
 export interface RunFormValue {
   activityType: ActivityType
@@ -36,8 +37,8 @@ const fieldStyle: React.CSSProperties = {
 }
 
 const labelStyle: React.CSSProperties = {
-  display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11, fontWeight: 700,
-  color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em',
+  display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, fontWeight: 700,
+  color: 'var(--text-secondary)',
 }
 
 /** Modal form for logging a run (free or plan session). Native <dialog> for focus and Escape. */
@@ -114,13 +115,13 @@ export default function RunForm({
                 aria-pressed={activityType === type}
                 onClick={() => setActivityType(type)}
                 style={{
-                  minHeight: 44, borderRadius: 999, border: 'none', fontWeight: 700, fontSize: 13,
+                  minHeight: 44, borderRadius: 14, border: 'none', fontWeight: 700, fontSize: 13, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7,
                   fontFamily: 'inherit', cursor: 'pointer',
                   background: activityType === type ? 'var(--green)' : 'var(--bg-input)',
                   color: activityType === type ? 'var(--on-accent)' : 'var(--text-primary)',
                 }}
               >
-                {type === 'run' ? '🏃 Run' : '🚶 Walk'}
+                <><Icon name={type === 'run' ? 'running' : 'walk'} size={16} /> {type === 'run' ? 'Run' : 'Walk'}</>
               </button>
             ))}
           </div>

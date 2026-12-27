@@ -4,6 +4,8 @@ import {
   type ExerciseLibraryItem, type NewExerciseLibraryItem, type ExerciseType,
 } from '../../types'
 import { toErrorMessage } from '../../lib/errors'
+import Icon from '../../components/Icon'
+import { exerciseTypeIcon } from '../../components/iconMap'
 
 const inputStyle: React.CSSProperties = {
   background: 'var(--bg-input)', border: '1px solid var(--border-input)',
@@ -64,7 +66,7 @@ export default function ExerciseForm({ initial, saving, onSave, onCancel }: Exer
     <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
       {/* Exercise type */}
       <div>
-        <div id={`${idPrefix}-type-label`} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4 }}>
+        <div id={`${idPrefix}-type-label`} style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6 }}>
           Exercise Type
         </div>
         <div role="group" aria-labelledby={`${idPrefix}-type-label`} style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
@@ -72,7 +74,7 @@ export default function ExerciseForm({ initial, saving, onSave, onCancel }: Exer
             const info = EXERCISE_TYPE_LABELS[et]
             return (
               <button key={et} type="button" aria-pressed={exType === et} onClick={() => setExType(et)} style={selBtn(exType === et, info.color)}>
-                <span aria-hidden="true" className="emoji">{info.icon}</span> {info.label}
+                <Icon name={exerciseTypeIcon(et)} size={16} /> {info.label}
               </button>
             )
           })}
@@ -81,43 +83,43 @@ export default function ExerciseForm({ initial, saving, onSave, onCancel }: Exer
 
       {/* Name */}
       <div>
-        <label htmlFor={`${idPrefix}-name`} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4, display: 'block' }}>Exercise Name *</label>
+        <label htmlFor={`${idPrefix}-name`} style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6, display: 'block' }}>Exercise Name *</label>
         <input id={`${idPrefix}-name`} type="text" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Barbell Back Squat" autoComplete="off" style={inputStyle} />
       </div>
 
       {/* Description */}
       <div>
-        <label htmlFor={`${idPrefix}-desc`} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4, display: 'block' }}>Description / Coaching Cue</label>
+        <label htmlFor={`${idPrefix}-desc`} style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6, display: 'block' }}>Description / Coaching Cue</label>
         <textarea id={`${idPrefix}-desc`} value={description} onChange={e => setDescription(e.target.value)} placeholder="Form tips, common mistakes, range of motion notes..." autoComplete="off" style={{ ...inputStyle, minHeight: 70, resize: 'vertical' }} />
       </div>
 
       {/* Sets + Reps */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <div>
-          <label htmlFor={`${idPrefix}-sets`} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4, display: 'block' }}>Default Sets</label>
+          <label htmlFor={`${idPrefix}-sets`} style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6, display: 'block' }}>Default Sets</label>
           <input id={`${idPrefix}-sets`} type="number" value={sets} onChange={e => setSets(e.target.value)} min={1} max={20} inputMode="numeric" style={inputStyle} />
         </div>
         <div>
-          <label htmlFor={`${idPrefix}-reps`} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4, display: 'block' }}>Default Reps / Duration</label>
+          <label htmlFor={`${idPrefix}-reps`} style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6, display: 'block' }}>Default Reps / Duration</label>
           <input id={`${idPrefix}-reps`} type="text" value={reps} onChange={e => setReps(e.target.value)} placeholder='e.g. "8-12" or "30 sec"' autoComplete="off" style={inputStyle} />
         </div>
       </div>
 
       {/* Impact areas */}
       <div>
-        <label htmlFor={`${idPrefix}-areas`} style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4, display: 'block' }}>
+        <label htmlFor={`${idPrefix}-areas`} style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 6, display: 'block' }}>
           Impact Areas <span style={{ textTransform: 'none', fontWeight: 400 }}>(comma-separated)</span>
         </label>
         <input id={`${idPrefix}-areas`} type="text" value={impactText} onChange={e => setImpactText(e.target.value)} placeholder="e.g. quads, glutes, hamstrings" autoComplete="off" style={inputStyle} />
       </div>
 
-      {err && <div role="alert" style={{ fontSize: 12, color: 'var(--red)' }}>⚠ {err}</div>}
+      {err && <div role="alert" className="exercise-alert"><Icon name="alert" size={15} /> {err}</div>}
 
       <div style={{ display: 'flex', gap: 8 }}>
-        <button type="submit" disabled={saving} style={{ flex: 1, minHeight: 44, padding: '10px 0', borderRadius: 12, fontSize: 13, fontWeight: 700, border: 'none', cursor: saving ? 'not-allowed' : 'pointer', background: saving ? 'color-mix(in srgb, var(--green) 20%, transparent)' : 'var(--green)', color: saving ? 'var(--text-muted)' : 'var(--on-accent)' }}>
+        <button type="submit" disabled={saving} style={{ flex: 1, minHeight: 44, padding: '10px 0', borderRadius: 14, fontSize: 13, fontWeight: 700, border: 'none', cursor: saving ? 'not-allowed' : 'pointer', background: saving ? 'color-mix(in srgb, var(--green) 20%, transparent)' : 'var(--green)', color: saving ? 'var(--text-muted)' : 'var(--on-accent)' }}>
           {saving ? 'Saving…' : initial ? 'Update Exercise' : 'Add to Library'}
         </button>
-        <button type="button" onClick={onCancel} style={{ minHeight: 44, padding: '10px 14px', borderRadius: 12, fontSize: 13, fontWeight: 600, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer' }}>
+        <button type="button" onClick={onCancel} style={{ minHeight: 44, padding: '10px 14px', borderRadius: 14, fontSize: 13, fontWeight: 600, border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer' }}>
           Cancel
         </button>
       </div>

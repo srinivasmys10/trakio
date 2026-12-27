@@ -10,6 +10,7 @@ import {
   splitBarModel, splitBarsSummary, type Problem,
 } from './recordModel'
 import type { BatteryWarning } from './oemGuidance'
+import Icon from '../../../components/Icon'
 
 const LiveRecordMap = lazy(() => import('./LiveRecordMap'))
 
@@ -189,7 +190,7 @@ export default function RecordView(props: RecordViewProps) {
           <p className="sr-only" aria-live="polite" aria-atomic="true">{s.announcement?.text ?? ''}</p>
           <header className="rec-live__top">
             <button type="button" className="rd-back rec-round-btn rec-live__back" onClick={props.onBack} aria-label="Back (keeps recording)">
-              <span aria-hidden="true">←</span>
+              <Icon name="arrow-left" size={20} />
             </button>
             <div className="rec-live__timer" role="timer" aria-label={`Elapsed ${formatClock(live.elapsedMs / 1000)}`}>
               {formatLiveClock(live.elapsedMs)}
@@ -385,7 +386,7 @@ export default function RecordView(props: RecordViewProps) {
       <div className="rd-page rec-page">
         <header className="rd-header">
           <button type="button" className="rd-back" onClick={props.onBack} aria-label="Back">
-            <span aria-hidden="true">←</span>
+            <Icon name="arrow-left" size={20} />
           </button>
           <div className="rd-header__text">
             <h1 className="rd-title">{s.phase === 'finished'
@@ -413,7 +414,7 @@ export default function RecordView(props: RecordViewProps) {
         <p className="sr-only" aria-live="polite" aria-atomic="true">{s.announcement?.text ?? ''}</p>
         <header className="rec-start__top">
           <button type="button" className="rd-back rec-round-btn rec-start__back" onClick={props.onBack} aria-label="Back">
-            <span aria-hidden="true">←</span>
+            <Icon name="arrow-left" size={20} />
           </button>
           <div className="rec-start__status">
             <span className={`rec-chip rec-chip--${chip.tone} rec-chip--float`} role="status">{chip.text}</span>
@@ -448,9 +449,9 @@ export default function RecordView(props: RecordViewProps) {
                 className={`rec-type__btn${props.activityType === type ? ' rec-type__btn--active' : ''}`}
                 onClick={() => props.onActivityType(type)}
               >
-                <span className="rec-type__icon" aria-hidden="true">{type === 'run' ? '🏃' : '🚶'}</span>
+                <span className="rec-type__icon" aria-hidden="true"><Icon name={type === 'run' ? 'running' : 'walk'} size={20} /></span>
                 <span>{type === 'run' ? 'Run' : 'Walk'}</span>
-                {props.activityType === type ? <span className="rec-type__check" aria-hidden="true">✓</span> : null}
+                {props.activityType === type ? <span className="rec-type__check" aria-hidden="true"><Icon name="check" size={12} /></span> : null}
               </button>
             ))}
           </div>

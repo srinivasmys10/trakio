@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useToast } from '../../components/toastContext'
+import Icon from '../../components/Icon'
 import { toErrorMessage } from '../../lib/errors'
 import { TrakioRunRecorder, nativeRecorderPlatform, type DiagnosticsState } from '../../lib/native/runRecorder'
 import { shareNativeFile } from '../../lib/native/shareFile'
@@ -64,7 +65,7 @@ export default function DiagnosticsPage() {
     <div className="rd-page">
       <header className="rd-header">
         <button type="button" className="rd-back" onClick={back} aria-label="Back">
-          <span aria-hidden="true">←</span>
+          <Icon name="arrow-left" size={20} />
         </button>
         <div className="rd-header__text">
           <h1 className="rd-title">Field-test diagnostics</h1>

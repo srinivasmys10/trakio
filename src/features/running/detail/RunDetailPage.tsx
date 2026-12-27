@@ -22,10 +22,12 @@ import ExportRunDialog from './ExportRunDialog'
 import { hasHealthConnect } from '../../../lib/native/healthConnect'
 import { linkText } from '../../health/healthModel'
 
-// The snapshot renderer (and the map capture it may load) only loads when asked for.
+// The snapshot and replay-clip renderers (and the map capture they may load) only load when asked for.
 const SnapshotDialog = lazy(() => import('../snapshot/SnapshotDialog'))
+const ShareReplayDialog = lazy(() => import('../replayShare/ShareReplayDialog'))
 import { chartSeries, pauseSummary, routeGeometry } from './runDetailModel'
 import { buildRouteReplay } from './routeReplay'
+import { REPLAY_DEFAULT_SPEED, type ReplaySpeed } from './useRouteReplay'
 import './runDetail.css'
 
 // ─── /runs/:activityId — one recorded or imported run (milestone M3) ────────
@@ -67,7 +69,10 @@ export default function RunDetailPage() {
 
   const [view, setView] = useState<RunActivityView | null>(null)
   const [stream, setStream] = useState<StreamState>({ status: 'loading' })
-  const [dialog, setDialog] = useState<'edit' | 'delete' | 'export' | 'snapshot' | null>(null)
+  const [dialog, setDialog] = useState<'edit' | 'delete' | 'export' | 'snapshot' | 'replayShare' | null>(null)
+  const [replayShare, setReplayShare] = useState<{ speed: ReplaySpeed; timeMs: number }>({
+    speed: REPLAY_DEFAULT_SPEED, timeMs: 0,
+  })
   const request = useRef(0)
   const [healthLine, setHealthLine] = useState<string | null>(null)
   useEffect(() => {
@@ -301,6 +306,10 @@ export default function RunDetailPage() {
         onDelete={() => setDialog('delete')}
         onExport={() => setDialog('export')}
         onSnapshot={() => setDialog('snapshot')}
+        onShareReplay={(info) => {
+          setReplayShare(info)
+          setDialog('replayShare')
+        }}
         healthLine={healthLine}
         terrain={terrainOffered ? { ...terrain, onRequest: requestTerrain } : undefined}
         onRetryRoute={() => { setStream({ status: 'loading' }); void load() }}
@@ -337,6 +346,29 @@ export default function RunDetailPage() {
             onDone={(result) => {
               setDialog(null)
               toast({ title: result === 'downloaded' ? 'Image downloaded' : result === 'copied' ? 'Summary copied' : 'Image ready', tone: 'success' })
+            }}
+          />
+        </Suspense>
+      ) : null}
+      {dialog === 'replayShare' ? (
+        <Suspense fallback={null}>
+          <ShareReplayDialog
+            activity={shown}
+            processed={processed}
+            replay={replay}
+            speed={replayShare.speed}
+            timeMs={replayShare.timeMs}
+            units={units}
+            dark={theme === 'dark'}
+            online={online}
+            onClose={() => setDialog(null)}
+            onDone={(result) => {
+              setDialog(null)
+              toast({
+                title: result === 'downloaded' ? 'Replay saved' : 'Replay shared',
+                description: activity.title,
+                tone: 'success',
+              })
             }}
           />
         </Suspense>

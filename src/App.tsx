@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useEffect, useRef } from 'react'
-import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
+import { Routes, Route, Navigate, useLocation, Link } from 'react-router-dom'
 import { useAuth } from './hooks/useAuth'
 import { useTheme } from './hooks/useTheme'
 import { signOut } from './lib/auth'
@@ -10,6 +10,8 @@ import ThemeToggle  from './components/ThemeToggle'
 import UserMenu     from './components/UserMenu'
 import ErrorBoundary from './components/ErrorBoundary'
 import ModesMenu from './components/ModesMenu'
+import SettingsMenu from './components/SettingsMenu'
+import Icon, { type IconName } from './components/Icon'
 import { ToastProvider } from './components/Toast'
 import OfflineStatusBar from './components/OfflineStatusBar'
 import RecordingPill from './components/RecordingPill'
@@ -73,18 +75,22 @@ interface FeatureDef extends NavItem {
   title: string
 }
 
-const FEATURES: FeatureDef[] = [
-  { id: 'workout',  label: 'Workout',  icon: '💪', path: '/workout',  title: 'Workout Planner' },
-  { id: 'running',  label: 'Running',  icon: '🏃', path: '/running',  title: 'Running' },
-  { id: 'features', label: 'Features', icon: '✨', path: '/features', title: 'Features & changelog' },
+// Primary navigation: shown in the header on desktop and the dock on mobile.
+const NAV_FEATURES: FeatureDef[] = [
+  { id: 'workout',  label: 'Workout',  icon: 'workout',  path: '/workout',  title: 'Workout Planner' },
+  { id: 'running',  label: 'Running',  icon: 'running',  path: '/running',  title: 'Running' },
 ]
 
-const AUTH_NAV: NavItem[] = FEATURES
-  .filter(feature => feature.id !== 'features')
-  .map(({ id, label, icon }) => ({ id, label, icon }))
+// Features & changelog is reached from Settings, not the primary navigation.
+const FEATURES_PAGE: FeatureDef = {
+  id: 'features', label: 'Features', icon: 'features', path: '/features', title: 'Features & changelog',
+}
+const ROUTE_FEATURES: FeatureDef[] = [...NAV_FEATURES, FEATURES_PAGE]
+
+const AUTH_NAV: NavItem[] = NAV_FEATURES.map(({ id, label, icon }) => ({ id, label, icon }))
 
 function featureForPath(pathname: string): FeatureDef {
-  return FEATURES.find(feature => pathname === feature.path || pathname.startsWith(`${feature.path}/`)) ?? FEATURES[0]
+  return ROUTE_FEATURES.find(feature => pathname === feature.path || pathname.startsWith(`${feature.path}/`)) ?? NAV_FEATURES[0]
 }
 
 // ─── Shared Shell ─────────────────────────────────────────────────────────────
@@ -105,90 +111,93 @@ interface HeaderProps {
 }
 
 const Header = memo(function Header({ active, theme, onToggle, user }: HeaderProps) {
+  const { pathname } = useLocation()
+  const recording = pathname.startsWith('/record')
   return (
-    <header style={{
-      background: 'var(--bg-header)',
-      padding: 'max(12px, env(safe-area-inset-top)) 16px 10px',
-      position: 'sticky', top: 0, zIndex: 100,
-      borderBottom: '1px solid var(--border)',
-    }}>
-      <div style={{ maxWidth: 1120, margin: '0 auto' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+    <header className="app-header">
+      <div className="app-header__inner">
+        <Link to="/running" className="app-brand" aria-label="Trakio home">
+          <span className="app-brand__mark" aria-hidden="true"><Icon name="route" size={20} /></span>
+          <span className="app-brand__word">Trakio</span>
+        </Link>
+        <span className="app-header__divider" aria-hidden="true" />
+        <span className="app-header__title">{active.title}</span>
 
-          {/* ── Branding ── */}
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <div aria-hidden="true" className="emoji" style={{
-                width: 42, height: 42, borderRadius: '50%', flexShrink: 0,
-                background: 'var(--green)', color: 'var(--on-accent)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 19,
-              }}>
-                {active.icon}
-              </div>
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <h1 className="display" style={{
-                  fontSize: 20, lineHeight: 1.1, color: 'var(--text-primary)',
-                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                }}>
-                  {active.title}
-                </h1>
-              </div>
-            </div>
-          </div>
+        <nav className="app-nav" aria-label="Primary">
+          {NAV_FEATURES.map((item) => {
+            const isActive = active.id === item.id
+            return (
+              <Link
+                key={item.id}
+                to={item.path}
+                className={`app-nav__item${isActive ? ' is-active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
+              >
+                <Icon name={item.icon as IconName} size={18} />
+                <span>{item.label}</span>
+              </Link>
+            )
+          })}
+        </nav>
 
-          {/* ── Right: controls ── */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            <ModesMenu />
-            <ThemeToggle theme={theme} onToggle={onToggle} />
-            <UserMenu user={user} onSignOut={() => signOutChecked(user.id)} />
-          </div>
+        <div className="app-header__controls">
+          <Link
+            to="/record"
+            className={`app-record-cta${recording ? ' is-active' : ''}`}
+            aria-current={recording ? 'page' : undefined}
+          >
+            <Icon name="record" size={18} />
+            <span>Record</span>
+          </Link>
+          <div className="app-header__modes"><ModesMenu /></div>
+          <SettingsMenu />
+          <ThemeToggle theme={theme} onToggle={onToggle} />
+          <UserMenu user={user} onSignOut={() => signOutChecked(user.id)} />
         </div>
       </div>
     </header>
   )
 })
 
-interface BottomNavProps {
+interface DockProps {
   nav:    NavItem[]
   active: FeatureDef
 }
 
-const BottomNav = memo(function BottomNav({ nav, active }: BottomNavProps) {
-  const navigate = useNavigate()
+const BottomNav = memo(function BottomNav({ nav, active }: DockProps) {
+  const { pathname } = useLocation()
+  const recording = pathname.startsWith('/record')
+  const left = nav.filter(item => item.id === 'workout' || item.id === 'running')
+  const right = nav.filter(item => item.id !== 'workout' && item.id !== 'running')
+  const dockLink = (item: NavItem) => {
+    const def = ROUTE_FEATURES.find(f => f.id === item.id)
+    const isActive = active.id === item.id
+    return (
+      <Link
+        key={item.id}
+        to={def?.path ?? '/workout'}
+        className={`app-dock__item${isActive ? ' is-active' : ''}`}
+        aria-current={isActive ? 'page' : undefined}
+      >
+        <Icon name={item.icon as IconName} size={21} />
+        <span>{item.label}</span>
+      </Link>
+    )
+  }
   return (
-    <nav aria-label="Primary" style={{
-      position: 'fixed', left: 12, right: 12,
-      bottom: 'max(12px, env(safe-area-inset-bottom))',
-      maxWidth: 480, margin: '0 auto',
-      background: 'var(--bg-nav)', border: '1px solid var(--border)',
-      borderRadius: 999, boxShadow: 'var(--shadow)',
-      display: 'flex', alignItems: 'center', gap: 4, padding: 5,
-      zIndex: 100, backdropFilter: 'blur(18px)', WebkitBackdropFilter: 'blur(18px)',
-    }}>
-      {nav.map((item) => {
-        const isActive = active.id === item.id
-        const def = FEATURES.find(f => f.id === item.id)
-        return (
-          <button
-            key={item.id}
-            type="button"
-            aria-current={isActive ? 'page' : undefined}
-            onClick={() => navigate(def?.path ?? '/workout')}
-            style={{
-              flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              gap: 5, padding: '11px 6px', minHeight: 44, borderRadius: 999,
-              background: isActive ? 'var(--green)' : 'transparent',
-              color: isActive ? 'var(--on-accent)' : 'var(--text-secondary)',
-              border: 'none', cursor: 'pointer', transition: 'background 0.2s, color 0.2s',
-              fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap',
-            }}
-          >
-            <span aria-hidden="true" className="emoji" style={{ fontSize: 17, lineHeight: 1 }}>{item.icon}</span>
-            <span>{item.label}</span>
-          </button>
-        )
-      })}
+    <nav aria-label="Primary" className="app-dock">
+      {left.map(dockLink)}
+      <Link
+        to="/record"
+        className={`app-dock__record${recording ? ' is-active' : ''}`}
+        aria-current={recording ? 'page' : undefined}
+        aria-label="Record a run or walk"
+      >
+        <span className="app-dock__record-circle" aria-hidden="true"><Icon name="record" size={24} /></span>
+        <span>Record</span>
+      </Link>
+      {right.map(dockLink)}
+      <div className="app-dock__modes"><ModesMenu variant="dock" /></div>
     </nav>
   )
 })
@@ -198,10 +207,10 @@ function Shell({ nav, theme, onToggle, user, children }: ShellProps) {
   const active    = featureForPath(pathname)
 
   return (
-    <div style={{ background: 'var(--bg)', minHeight: '100dvh', paddingBottom: 104 }}>
+    <div className="app-shell">
       <a href="#main-content" className="skip-link">Skip to content</a>
       <Header active={active} theme={theme} onToggle={onToggle} user={user} />
-      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1120, margin: '0 auto', padding: '20px 16px 8px' }}>
+      <main id="main-content" tabIndex={-1} className="app-main">
         {children}
       </main>
       <BottomNav nav={nav} active={active} />
@@ -344,8 +353,8 @@ export default function App() {
 
   // Show auth loading splash
   if (authLoading) return (
-    <div role="status" aria-live="polite" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100dvh', gap: 12, background: 'var(--bg)' }}>
-      <div aria-hidden="true" style={{ width: 44, height: 44, borderRadius: '50%', background: 'var(--green)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22 }}>🏃</div>
+    <div role="status" aria-live="polite" className="app-splash">
+      <div aria-hidden="true" className="app-brand__mark app-brand__mark--lg"><Icon name="route" size={26} /></div>
       <div style={{ fontSize: 14, color: 'var(--text-secondary)', fontWeight: 500 }}>Loading…</div>
     </div>
   )

@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom'
+import Icon from '../../components/Icon'
 import '../running/detail/runDetail.css'
 
 // ─── /help/recording — "Recording runs" (M11) ─────────────────────────────────
@@ -51,7 +52,7 @@ export default function RecordingHelpPage() {
   return (
     <div className="rd-page">
       <header className="rd-header">
-        <button type="button" className="rd-back" onClick={() => navigate(-1)} aria-label="Back"><span aria-hidden="true">←</span></button>
+        <button type="button" className="rd-back" onClick={() => navigate(-1)} aria-label="Back"><Icon name="arrow-left" size={20} /></button>
         <div className="rd-header__text"><h1 className="rd-title">Recording runs</h1></div>
       </header>
       <main id="main-content" tabIndex={-1} className="rd-main">

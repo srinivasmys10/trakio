@@ -63,13 +63,13 @@ export interface ExerciseTypeInfo {
 }
 
 export const EXERCISE_TYPE_LABELS: Record<ExerciseType, ExerciseTypeInfo> = {
-  upper_body: { label: 'Upper Body', icon: '💪', color: 'var(--blue)', border: 'color-mix(in srgb, var(--blue) 35%, transparent)', bg: 'color-mix(in srgb, var(--blue) 8%, transparent)' },
-  lower_body: { label: 'Lower Body', icon: '🦵', color: 'var(--purple)', border: 'color-mix(in srgb, var(--purple) 35%, transparent)', bg: 'color-mix(in srgb, var(--purple) 8%, transparent)' },
-  core: { label: 'Core', icon: '🎯', color: 'var(--amber)', border: 'color-mix(in srgb, var(--amber) 35%, transparent)', bg: 'color-mix(in srgb, var(--amber) 8%, transparent)' },
-  cardio: { label: 'Cardio', icon: '🏃', color: 'var(--red)', border: 'color-mix(in srgb, var(--red) 35%, transparent)', bg: 'color-mix(in srgb, var(--red) 8%, transparent)' },
-  full_body: { label: 'Full Body', icon: '⚡', color: 'var(--yellow)', border: 'color-mix(in srgb, var(--yellow) 35%, transparent)', bg: 'color-mix(in srgb, var(--yellow) 8%, transparent)' },
-  flexibility: { label: 'Flexibility', icon: '🧘', color: 'var(--green)', border: 'color-mix(in srgb, var(--green) 35%, transparent)', bg: 'color-mix(in srgb, var(--green) 8%, transparent)' },
-  other: { label: 'Other', icon: '🏅', color: 'var(--text-muted)', border: 'var(--border)', bg: 'var(--surface)' },
+  upper_body: { label: 'Upper Body', icon: 'workout', color: 'var(--blue)', border: 'color-mix(in srgb, var(--blue) 35%, transparent)', bg: 'color-mix(in srgb, var(--blue) 8%, transparent)' },
+  lower_body: { label: 'Lower Body', icon: 'running', color: 'var(--purple)', border: 'color-mix(in srgb, var(--purple) 35%, transparent)', bg: 'color-mix(in srgb, var(--purple) 8%, transparent)' },
+  core: { label: 'Core', icon: 'target', color: 'var(--amber)', border: 'color-mix(in srgb, var(--amber) 35%, transparent)', bg: 'color-mix(in srgb, var(--amber) 8%, transparent)' },
+  cardio: { label: 'Cardio', icon: 'running', color: 'var(--red)', border: 'color-mix(in srgb, var(--red) 35%, transparent)', bg: 'color-mix(in srgb, var(--red) 8%, transparent)' },
+  full_body: { label: 'Full Body', icon: 'spark', color: 'var(--yellow)', border: 'color-mix(in srgb, var(--yellow) 35%, transparent)', bg: 'color-mix(in srgb, var(--yellow) 8%, transparent)' },
+  flexibility: { label: 'Flexibility', icon: 'route', color: 'var(--green)', border: 'color-mix(in srgb, var(--green) 35%, transparent)', bg: 'color-mix(in srgb, var(--green) 8%, transparent)' },
+  other: { label: 'Other', icon: 'flag', color: 'var(--text-muted)', border: 'var(--border)', bg: 'var(--surface)' },
 }
 
 export function isExerciseType(v: unknown): v is ExerciseType {

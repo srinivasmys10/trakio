@@ -15,6 +15,8 @@ import { hasContent, styleAttribution } from './captureChecks'
 export interface MapCapture {
   image: HTMLCanvasElement
   attribution: string
+  /** Viewport bounds of the north-up capture, for projecting points onto the image. */
+  bounds?: { west: number; south: number; east: number; north: number }
 }
 
 export interface MapCaptureOptions {
@@ -25,6 +27,8 @@ export interface MapCaptureOptions {
   pixelRatio: number
   dark: boolean
   routeColor: string
+  /** Line/dot scale on the map; 1.5 fits the 1080-wide snapshot. */
+  routeScale?: number
   timeoutMs?: number
 }
 
@@ -58,7 +62,7 @@ export async function captureRouteMap(options: MapCaptureOptions): Promise<MapCa
       const timer = setTimeout(() => resolve(false), options.timeoutMs ?? 12_000)
       m.once('error', () => { clearTimeout(timer); resolve(false) })
       m.on('load', () => {
-        addRouteLayers(m, options.lines, { routeColor: options.routeColor, dark: options.dark, scale: 1.5 })
+        addRouteLayers(m, options.lines, { routeColor: options.routeColor, dark: options.dark, scale: options.routeScale ?? 1.5 })
         m.once('idle', () => { clearTimeout(timer); resolve(true) })
       })
     })
@@ -80,7 +84,14 @@ export async function captureRouteMap(options: MapCaptureOptions): Promise<MapCa
       }
     }
     if (!hasContent(sample)) return null
-    return { image, attribution: styleAttribution(m) }
+    let captureBounds: MapCapture['bounds']
+    try {
+      const b = m.getBounds()
+      captureBounds = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() }
+    } catch {
+      captureBounds = undefined
+    }
+    return { image, attribution: styleAttribution(m), bounds: captureBounds }
   } catch {
     return null
   } finally {

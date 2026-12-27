@@ -28,18 +28,18 @@ export interface BuildFocus {
 }
 
 export const BUILD_FOCUSES: readonly BuildFocus[] = [
-  { id: 'full_body',  label: 'Full Body',  icon: '⚡', limit: 5 },
-  { id: 'upper_body', label: 'Upper Body', icon: '💪', limit: 4 },
-  { id: 'lower_body', label: 'Lower Body', icon: '🦵', limit: 4 },
-  { id: 'biceps',     label: 'Biceps',     icon: '💪', limit: 3 },
-  { id: 'triceps',    label: 'Triceps',    icon: '💪', limit: 3 },
-  { id: 'chest',      label: 'Chest',      icon: '🫀', limit: 3 },
-  { id: 'back',       label: 'Back',       icon: '🔙', limit: 3 },
-  { id: 'shoulders',  label: 'Shoulders',  icon: '🏋', limit: 3 },
-  { id: 'core',       label: 'Core',       icon: '🎯', limit: 3 },
-  { id: 'cardio',     label: 'Cardio',     icon: '🏃', limit: 3 },
-  { id: 'push',       label: 'Push',       icon: '🏋', limit: 4 },
-  { id: 'pull',       label: 'Pull',       icon: '🧗', limit: 4 },
+  { id: 'full_body',  label: 'Full Body',  icon: 'spark', limit: 5 },
+  { id: 'upper_body', label: 'Upper Body', icon: 'workout', limit: 4 },
+  { id: 'lower_body', label: 'Lower Body', icon: 'running', limit: 4 },
+  { id: 'biceps',     label: 'Biceps',     icon: 'workout', limit: 3 },
+  { id: 'triceps',    label: 'Triceps',    icon: 'workout', limit: 3 },
+  { id: 'chest',      label: 'Chest',      icon: 'heart', limit: 3 },
+  { id: 'back',       label: 'Back',       icon: 'arrow-left', limit: 3 },
+  { id: 'shoulders',  label: 'Shoulders',  icon: 'workout', limit: 3 },
+  { id: 'core',       label: 'Core',       icon: 'target', limit: 3 },
+  { id: 'cardio',     label: 'Cardio',     icon: 'running', limit: 3 },
+  { id: 'push',       label: 'Push',       icon: 'workout', limit: 4 },
+  { id: 'pull',       label: 'Pull',       icon: 'swap', limit: 4 },
 ]
 
 const UPPER_AREAS = new Set([

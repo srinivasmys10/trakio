@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ToastContext, type ToastFn, type ToastInput, type ToastTone } from './toastContext'
+import Icon from './Icon'
 
 // ─── Toasts ──────────────────────────────────────────────────────────────────
 // Small, polite notifications with an optional action (used for Undo). Styled
@@ -64,7 +65,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               </button>
             ) : null}
             <button type="button" className="toast-close" aria-label="Dismiss notification" onClick={() => dismiss(item.id)}>
-              ×
+              <Icon name="close" size={16} />
             </button>
           </div>
         ))}

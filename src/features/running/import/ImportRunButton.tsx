@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState, type CSSProperties } from 'react'
 import { isNativeApp } from '../../../lib/native/platform'
 import { IMPORT_ACCEPT } from '../../../lib/running/files/importAccept'
+import Icon from '../../../components/Icon'
 
 // ─── "Import file" on the Running page (milestone M7) ────────────────────────
 // Pick a GPX, TCX or FIT file (or a .gz of one, as Strava's bulk export
@@ -11,7 +12,7 @@ import { IMPORT_ACCEPT } from '../../../lib/running/files/importAccept'
 
 const ImportRunFlow = lazy(() => import('./ImportRunFlow'))
 
-export default function ImportRunButton({ style, label = '📥 Import file' }: { style?: CSSProperties; label?: string }) {
+export default function ImportRunButton({ style, label = 'Import file' }: { style?: CSSProperties; label?: string }) {
   const input = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [key, setKey] = useState(0)
@@ -20,7 +21,7 @@ export default function ImportRunButton({ style, label = '📥 Import file' }: {
 
   return (
     <>
-      <button type="button" style={style} onClick={pick} aria-haspopup="dialog">{label}</button>
+      <button type="button" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7, ...style }} onClick={pick} aria-haspopup="dialog"><Icon name="import" size={17} /> {label}</button>
       <input
         ref={input}
         type="file"
