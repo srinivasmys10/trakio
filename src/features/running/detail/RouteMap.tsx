@@ -82,6 +82,15 @@ export default function RouteMap({ lines, dark, replayEnabled = false, progress 
     mapRef.current = map
     readyRef.current = false
     const timer = setTimeout(fail, MAP_LOAD_TIMEOUT_MS)
+    // The fixed-overlay fullscreen fallback resizes the container without a
+    // window resize, so keep MapLibre's canvas in step with the hero size.
+    let resizeObserver: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        try { map.resize() } catch { /* map is being removed */ }
+      })
+      resizeObserver.observe(element)
+    }
 
     map.on('load', () => {
       const routeColor = cssColor('--route', cssColor('--green', '#7890FF'))
@@ -106,6 +115,7 @@ export default function RouteMap({ lines, dark, replayEnabled = false, progress 
       settled = true
       readyRef.current = false
       clearTimeout(timer)
+      resizeObserver?.disconnect()
       if (mapRef.current === map) mapRef.current = null
       map.remove()
     }

@@ -1,0 +1,46 @@
+/* Replay share dialog: 9:16 preview, progress and privacy note. */
+.rclip-preview {
+  position: relative; margin: 0 auto 12px;
+  width: min(100%, calc(min(52dvh, 500px) * 0.5625));
+  aspect-ratio: 9 / 16;
+  display: grid; place-items: center;
+  overflow: hidden; border-radius: 20px;
+  border: 1px solid var(--border-input);
+  background: #0A1210;
+}
+.rclip-preview__media {
+  display: block; width: 100%; height: 100%;
+  object-fit: contain; background: #0A1210;
+}
+.rclip-preview > p { padding: 20px; text-align: center; }
+.rclip-meta {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  gap: 4px 8px; margin: 0 0 10px;
+  font-size: 12px; font-weight: 600; color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.rclip-note { margin: 8px 0 0; }
+.rclip-progress { display: grid; gap: 6px; margin: 10px 0 12px; }
+.rclip-progress__head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 13px; font-weight: 600; color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.rclip-progress__track {
+  height: 8px; border-radius: 999px; overflow: hidden;
+  background: var(--bg-track, var(--bg-input));
+}
+.rclip-progress__track > span {
+  display: block; height: 100%; border-radius: inherit;
+  background: var(--green); transition: width 0.12s linear;
+}
+.rclip-privacy {
+  display: flex; align-items: flex-start; gap: 8px;
+  margin: 12px 0 0; padding: 10px 12px; border-radius: 14px;
+  background: var(--bg-input); color: var(--text-secondary);
+  font-size: 12px; line-height: 1.5;
+}
+.rclip-privacy .icon { flex-shrink: 0; margin-top: 1px; color: var(--text-muted); }
+@media (prefers-reduced-motion: reduce) {
+  .rclip-progress__track > span { transition: none; }
+}

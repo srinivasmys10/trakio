@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   advanceReplayClock, replayFrameAt, replayPaintBucket, replayProgress, replayRate, shouldPaintReplayFrame,
   type ReplayFrame, type ReplayProgress, type RouteReplay,
@@ -8,8 +8,10 @@ import {
 // Plays the route back at a comfortable pace rather than real time. The replay
 // clock lives here; RouteDiagram and RouteMap draw the frame it produces.
 
-export const REPLAY_SPEEDS = [1, 2, 4] as const
+export const REPLAY_SPEEDS = [1, 2, 4, 8] as const
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number]
+/** The default pace: a 30 s moving timeline plays in ~7.5 s. */
+export const REPLAY_DEFAULT_SPEED: ReplaySpeed = 4
 /** Timeline slider resolution (100 steps: 1% per arrow key, Home/End supported natively). */
 export const REPLAY_SCRUB_STEPS = 100
 
@@ -25,6 +27,8 @@ export interface RouteReplayState {
   toggle: () => void
   seek: (timeMs: number) => void
   changeSpeed: (speed: ReplaySpeed) => void
+  play: () => void
+  pause: () => void
 }
 
 /**
@@ -35,7 +39,7 @@ export function useRouteReplay(replay: RouteReplay | null): RouteReplayState {
   const [timeMs, setTimeMs] = useState(0)
   const timeRef = useRef(0)
   const [playing, setPlaying] = useState(false)
-  const [speed, setSpeed] = useState<ReplaySpeed>(1)
+  const [speed, setSpeed] = useState<ReplaySpeed>(REPLAY_DEFAULT_SPEED)
   const durationMs = replay?.durationMs ?? 0
 
   useEffect(() => {
@@ -78,29 +82,36 @@ export function useRouteReplay(replay: RouteReplay | null): RouteReplayState {
     }
   }, [playing, replay, speed])
 
-  const toggle = () => {
+  const play = useCallback(() => {
     if (!replay) return
-    if (playing) {
-      // Reduced-motion painting can lag the internal clock by one bucket; settle on pause.
-      setTimeMs(timeRef.current)
-      setPlaying(false)
-      return
-    }
     if (timeRef.current >= replay.durationMs) {
       timeRef.current = 0
       setTimeMs(0)
     }
     setPlaying(true)
-  }
+  }, [replay])
 
-  const seek = (nextMs: number) => {
+  const pause = useCallback(() => {
+    if (!replay) return
+    // Reduced-motion painting can lag the internal clock by one bucket; settle on pause.
+    setTimeMs(timeRef.current)
+    setPlaying(false)
+  }, [replay])
+
+  const toggle = useCallback(() => {
+    if (!replay) return
+    if (playing) pause()
+    else play()
+  }, [replay, playing, play, pause])
+
+  const seek = useCallback((nextMs: number) => {
     if (!replay) return
     const clamped = Number.isFinite(nextMs) ? Math.max(0, Math.min(replay.durationMs, nextMs)) : 0
     timeRef.current = clamped
     setTimeMs(clamped)
-  }
+  }, [replay])
 
-  const changeSpeed = (next: ReplaySpeed) => setSpeed(next)
+  const changeSpeed = useCallback((next: ReplaySpeed) => setSpeed(next), [])
   const frame = useMemo(() => (replay ? replayFrameAt(replay, timeMs) : null), [replay, timeMs])
   const progress = useMemo(() => (replay && frame ? replayProgress(replay, frame) : null), [replay, frame])
   return {
@@ -115,5 +126,7 @@ export function useRouteReplay(replay: RouteReplay | null): RouteReplayState {
     toggle,
     seek,
     changeSpeed,
+    play,
+    pause,
   }
 }

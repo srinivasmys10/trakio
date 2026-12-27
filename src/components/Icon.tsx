@@ -12,6 +12,7 @@ export type IconName =
   | 'share' | 'download' | 'flag' | 'map' | 'clock' | 'help' | 'spark' | 'search'
   | 'filter' | 'swap' | 'alert' | 'camera' | 'image' | 'eye-off' | 'info' | 'copy'
   | 'shuffle' | 'target' | 'repeat' | 'arrow-right' | 'minus' | 'refresh' | 'cloud-off'
+  | 'settings' | 'fullscreen' | 'fullscreen-exit'
 
 const PATHS: Record<IconName, React.ReactNode> = {
   route: (
@@ -230,6 +231,14 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M4 4l16 16" />
     </>
   ),
+  settings: (
+    <>
+      <circle cx="12" cy="12" r="3.1" />
+      <path d="M19.4 14.6a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.08A1.7 1.7 0 0 0 10 4.59V4a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.08a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z" />
+    </>
+  ),
+  fullscreen: <path d="M8.5 4H5a1 1 0 0 0-1 1v3.5M15.5 4H19a1 1 0 0 1 1 1v3.5M8.5 20H5a1 1 0 0 1-1-1v-3.5M15.5 20H19a1 1 0 0 0 1-1v-3.5" />,
+  'fullscreen-exit': <path d="M4 8.5h3.5a1 1 0 0 0 1-1V4M20 8.5h-3.5a1 1 0 0 1-1-1V4M4 15.5h3.5a1 1 0 0 1 1 1V20M20 15.5h-3.5a1 1 0 0 0-1 1V20" />,
 
   swap: <path d="M7 7h11l-3-3M17 17H6l3 3" />,
 }

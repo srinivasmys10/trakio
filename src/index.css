@@ -953,6 +953,69 @@ select:focus-visible { border-color: var(--focus-ring); }
 .modes-menu__icon { font-size: 18px; line-height: 1.2; }
 @media (max-width: 420px) { .modes-menu__label { display: none; } .modes-menu__button { padding: 0 12px; } }
 
+/* ─── Settings menu (header, device-local preferences) ───────────────────── */
+.settings-menu { position: relative; flex-shrink: 0; }
+.settings-menu__button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; border-radius: 14px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-primary);
+  cursor: pointer; transition: background 0.15s, border-color 0.15s;
+}
+.settings-menu__button:hover, .settings-menu__button[aria-expanded="true"] {
+  background: var(--surface-hover); border-color: var(--border-input);
+}
+.settings-menu__button:focus-visible,
+.settings-menu__close:focus-visible,
+.settings-menu__switch:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.settings-menu__panel {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 160;
+  width: min(340px, calc(100vw - 24px)); padding: 16px;
+  border-radius: 20px; border: 1px solid var(--border-input);
+  background: var(--bg-dropdown); box-shadow: var(--shadow);
+  animation: fadeIn 0.15s ease;
+}
+.settings-menu__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-menu__title {
+  font-family: var(--font-display); font-size: 19px; font-weight: 800;
+  letter-spacing: -0.01em; margin: 0;
+}
+.settings-menu__close {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 44px; height: 44px; border-radius: 12px; border: 0;
+  background: transparent; color: var(--text-secondary); cursor: pointer;
+}
+.settings-menu__close:hover { background: var(--surface-hover); color: var(--text-primary); }
+.settings-menu__section { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 12px; }
+.settings-menu__section-title {
+  margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--text-muted);
+}
+.settings-menu__row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+  min-height: 64px; padding: 10px 0; cursor: pointer;
+}
+.settings-menu__row-text { display: grid; gap: 4px; min-width: 0; }
+.settings-menu__row-title { font-size: 14px; font-weight: 700; color: var(--text-primary); line-height: 1.3; }
+.settings-menu__row-desc { font-size: 12px; line-height: 1.45; color: var(--text-muted); }
+.settings-menu__switch {
+  appearance: none; -webkit-appearance: none; flex-shrink: 0; position: relative;
+  width: 48px; height: 28px; margin: 2px 0 0; border-radius: 999px;
+  border: 1px solid var(--border-input); background: var(--bg-input);
+  cursor: pointer; transition: background 0.15s, border-color 0.15s;
+}
+.settings-menu__switch::after {
+  content: ''; position: absolute; top: 3px; left: 3px;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: var(--text-muted); transition: transform 0.15s, background 0.15s;
+}
+.settings-menu__switch:checked { background: var(--green); border-color: var(--green); }
+.settings-menu__switch:checked::after { transform: translateX(20px); background: var(--on-accent); }
+.settings-menu__note { margin: 6px 0 0; font-size: 11px; color: var(--text-muted); }
+@media (prefers-reduced-motion: reduce) {
+  .settings-menu__panel { animation: none; }
+  .settings-menu__button, .settings-menu__switch, .settings-menu__switch::after { transition: none; }
+}
+
 /* ─── Offline status pill (standard app; modes restyle below) ─────────────── */
 .offline-status {
   position: fixed;
@@ -1191,7 +1254,7 @@ select:focus-visible { border-color: var(--focus-ring); }
   .toast-region { bottom: calc(max(10px, env(safe-area-inset-bottom)) + 84px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .app-nav__item, .app-record-cta, .app-icon-button, .rb-btn, .modes-menu__button { transition: none; }
+  .app-nav__item, .app-record-cta, .app-icon-button, .rb-btn, .modes-menu__button, .settings-menu__button { transition: none; }
 }
 
 /* ═══ Phase 3: standard pages — Race Roadbook treatment ═══════════════════ */

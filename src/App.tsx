@@ -10,6 +10,7 @@ import ThemeToggle  from './components/ThemeToggle'
 import UserMenu     from './components/UserMenu'
 import ErrorBoundary from './components/ErrorBoundary'
 import ModesMenu from './components/ModesMenu'
+import SettingsMenu from './components/SettingsMenu'
 import Icon, { type IconName } from './components/Icon'
 import { ToastProvider } from './components/Toast'
 import OfflineStatusBar from './components/OfflineStatusBar'
@@ -143,6 +144,7 @@ const Header = memo(function Header({ active, theme, onToggle, user }: HeaderPro
             <span>Record</span>
           </Link>
           <div className="app-header__modes"><ModesMenu /></div>
+          <SettingsMenu />
           <ThemeToggle theme={theme} onToggle={onToggle} />
           <UserMenu user={user} onSignOut={() => signOutChecked(user.id)} />
         </div>

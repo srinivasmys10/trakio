@@ -10,7 +10,7 @@ import { RouteReplayControls } from './RouteReplayControls'
 import RunDetailView from './RunDetailView'
 import { routeGeometry } from './runDetailModel'
 import { buildRouteReplay, replayFrameAt, replayProgress } from './routeReplay'
-import type { RouteReplayState } from './useRouteReplay'
+import { REPLAY_DEFAULT_SPEED, REPLAY_SPEEDS, type RouteReplayState } from './useRouteReplay'
 
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e'
 const START = Date.UTC(2026, 11, 26, 19, 30, 0)
@@ -33,7 +33,7 @@ function replayState(replay: ReturnType<typeof setup>['replay'], timeMs: number,
   return {
     timeMs,
     playing: false,
-    speed: 1,
+    speed: 4,
     frame,
     progress: replayProgress(replay, frame),
     durationMs: replay.durationMs,
@@ -42,11 +42,18 @@ function replayState(replay: ReturnType<typeof setup>['replay'], timeMs: number,
     toggle: () => {},
     seek: () => {},
     changeSpeed: () => {},
+    play: () => {},
+    pause: () => {},
     ...overrides,
   }
 }
 
 describe('RouteReplayControls', () => {
+  it('offers 1×/2×/4×/8× speeds with 4× as the default', () => {
+    expect(REPLAY_SPEEDS).toEqual([1, 2, 4, 8])
+    expect(REPLAY_DEFAULT_SPEED).toBe(4)
+  })
+
   it('renders an accessible play button, timeline, moving time and speed options', () => {
     const { replay } = setup()
     const html = renderToString(createElement(RouteReplayControls, { replay, state: replayState(replay, 0) }))
@@ -58,9 +65,11 @@ describe('RouteReplayControls', () => {
     expect(html).toContain('aria-label="Replay timeline"')
     expect(html).toContain('aria-label="Replay speed"')
     expect(html).toContain('aria-label="1× replay speed"')
-    expect(html).toContain('aria-pressed="true"')
-    expect(html).toContain('2×')
-    expect(html).toContain('4×')
+    expect(html).toContain('aria-label="2× replay speed"')
+    expect(html).toContain('aria-label="8× replay speed"')
+    expect(html).toContain('aria-pressed="true" aria-label="4× replay speed"')
+    expect(html).toContain('aria-label="Share replay"')
+    expect(html).toContain('aria-label="Full screen replay"')
     expect(html).toContain('0.00 km')
     expect(html).not.toContain('Pauses and signal gaps are skipped.')
   })
@@ -122,6 +131,8 @@ describe('RunDetailView replay integration', () => {
     }))
     expect(html).toContain('aria-label="Route replay"')
     expect(html).toContain('rd-route--replay')
+    expect(html).toContain('aria-label="Share replay"')
+    expect(html).toContain('aria-label="Full screen replay"')
     expect(html).toContain('Offline: the route is shown without the map.')
   })
 

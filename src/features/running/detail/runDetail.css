@@ -125,9 +125,17 @@
   display: inline-flex; align-items: center; justify-content: center;
   background: var(--green); color: var(--on-accent); cursor: pointer;
 }
-.rd-replay__play:focus-visible, .rd-replay__speeds button:focus-visible, .rd-replay__range:focus-visible {
+.rd-replay__play:focus-visible, .rd-replay__speeds button:focus-visible, .rd-replay__range:focus-visible,
+.rd-replay__action:focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: 2px;
 }
+.rd-replay__action {
+  flex-shrink: 0; width: 44px; height: 44px; border-radius: 14px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-primary);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.rd-replay__action:hover { background: var(--surface-hover); }
+.rd-replay__action.is-on { background: var(--green); border-color: var(--green); color: var(--on-accent); }
 .rd-replay__range { flex: 1; min-width: 0; height: 44px; accent-color: var(--green); cursor: pointer; }
 .rd-replay__meta { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; padding: 0 2px; }
 .rd-replay__distance {
@@ -142,11 +150,41 @@
 }
 .rd-replay__speeds button {
   border: none; background: transparent; color: var(--text-secondary); font: inherit;
-  font-size: 12px; font-weight: 700; padding: 5px 11px; min-height: 40px; min-width: 44px;
+  font-size: 12px; font-weight: 700; padding: 5px 11px; min-height: 44px; min-width: 44px;
   border-radius: 10px; cursor: pointer;
 }
 .rd-replay__speeds button.is-on { background: var(--green); color: var(--on-accent); }
 .rd-replay__note { margin: 0 2px; font-size: 11px; color: var(--text-muted); }
+
+/* Full-screen replay: native Fullscreen API or the CSS fixed-overlay fallback
+   used on iOS Safari / WebViews. The map/route fills the screen; the dock
+   respects the safe areas. */
+.rd-map:fullscreen,
+.rd-map:-webkit-full-screen,
+.rd-map--fullscreen {
+  position: fixed; inset: 0;
+  width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none;
+  border-radius: 0; border: 0; background: var(--bg-input);
+}
+.rd-map--fullscreen { position: fixed; inset: 0; z-index: 200; margin: 0; }
+.rd-map:fullscreen::backdrop,
+.rd-map:-webkit-full-screen::backdrop { background: var(--bg-input); }
+.rd-map:fullscreen .rd-replay-dock,
+.rd-map:-webkit-full-screen .rd-replay-dock,
+.rd-map--fullscreen .rd-replay-dock {
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  width: auto; max-width: 720px;
+}
+.rd-map:fullscreen .rd-route,
+.rd-map:-webkit-full-screen .rd-route,
+.rd-map--fullscreen .rd-route {
+  padding-top: max(36px, env(safe-area-inset-top));
+  padding-right: max(28px, env(safe-area-inset-right));
+  padding-bottom: max(190px, calc(env(safe-area-inset-bottom) + 180px));
+  padding-left: max(28px, env(safe-area-inset-left));
+}
 @media (prefers-reduced-motion: reduce) {
   .rd-map__canvas { transition: none; }
 }
@@ -232,7 +270,7 @@
 
 /* Dialogs */
 .rd-dialog {
-  width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px);
+  width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; overflow: auto;
   border: 1px solid var(--border-input); border-radius: 28px; padding: 0;
   background: var(--bg-card); color: var(--text-primary); box-shadow: var(--shadow);
 }
