@@ -66,7 +66,7 @@ export default function FeaturesPage() {
     return () => { loadIdRef.current += 1 }
   }, [load])
 
-  // A request sent from the header user menu while this page is already open.
+  // A request sent from Settings while this page is already open.
   useEffect(() => subscribeFeatureRequestAdded(request => {
     setRequests(current => [request, ...(current ?? []).filter(item => item.id !== request.id)])
     setLoading(false)

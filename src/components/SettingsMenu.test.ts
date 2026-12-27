@@ -12,6 +12,8 @@ describe('SettingsMenu', () => {
     expect(html).toContain('aria-haspopup="dialog"')
     expect(html).toContain('aria-expanded="false"')
     expect(html).not.toContain('Play replay full screen')
+    expect(html).toContain('Request a feature')
+    expect(html).toContain('Submit request')
   })
 
   it('contains the Replay section switch and dialog keyboard/outside handling', () => {
@@ -26,11 +28,26 @@ describe('SettingsMenu', () => {
     expect(settingsSource).toContain('Saved on this device.')
   })
 
-  it('links to Features & changelog from inside the Settings panel', () => {
+  it('opens feature requests and links to Features & changelog from inside the Settings panel', () => {
     expect(settingsSource).toContain('to="/features"')
     expect(settingsSource).toContain('Features & changelog')
-    expect(settingsSource).toContain('Request features and catch up on every Trakio release.')
+    expect(settingsSource).toContain('See what’s shipped and what others have asked for.')
     expect(settingsSource).toContain('className="settings-menu__link"')
+    expect(settingsSource).toContain('Request a feature')
+    expect(settingsSource).toContain('Tell us what you’d like Trakio to do next.')
+    expect(settingsSource).toContain('className="settings-menu__action"')
+    expect(settingsSource).toContain('aria-haspopup="dialog"')
+    expect(settingsSource).toContain('onClick={openRequestFeature}')
+  })
+
+  it('closes Settings to show the request dialog, restores focus and toasts on submit', () => {
+    expect(settingsSource).toContain('const openRequestFeature = () => {')
+    expect(settingsSource).toContain('close(false)')
+    expect(settingsSource).toContain('setRequestOpen(true)')
+    expect(settingsSource).toContain('requestAnimationFrame(() => buttonRef.current?.focus())')
+    expect(settingsSource).toContain("title: 'Feature request sent'")
+    expect(settingsSource).toContain('RequestFeatureDialog')
+    expect(settingsSource).toContain("from './toastContext'")
   })
 
   it('keeps Features out of the primary navigation while preserving its route', () => {

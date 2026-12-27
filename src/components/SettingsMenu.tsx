@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
+import type { FeatureRequest } from '../lib/featureRequests'
 import { readReplayFullscreen, writeReplayFullscreen } from '../lib/deviceSettings'
+import RequestFeatureDialog from '../features/features/RequestFeatureDialog'
+import { useToast } from './toastContext'
 import Icon from './Icon'
 
 // ─── Settings menu (header) ──────────────────────────────────────────────────
@@ -11,7 +14,9 @@ import Icon from './Icon'
 // and an outside click closes it without stealing focus.
 
 export default function SettingsMenu() {
+  const toast = useToast()
   const [open, setOpen] = useState(false)
+  const [requestOpen, setRequestOpen] = useState(false)
   const [replayFullscreen, setReplayFullscreen] = useState(readReplayFullscreen)
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -63,6 +68,25 @@ export default function SettingsMenu() {
     const next = event.target.checked
     setReplayFullscreen(next)
     writeReplayFullscreen(next)
+  }
+
+  const openRequestFeature = () => {
+    close(false)
+    setRequestOpen(true)
+  }
+
+  const returnToSettings = () => {
+    setRequestOpen(false)
+    requestAnimationFrame(() => buttonRef.current?.focus())
+  }
+
+  const handleRequestSubmitted = (request: FeatureRequest) => {
+    returnToSettings()
+    toast({
+      title: 'Feature request sent',
+      description: `“${request.body.length > 60 ? `${request.body.slice(0, 57)}…` : request.body}” is now listed on the Features page.`,
+      tone: 'success',
+    })
   }
 
   return (
@@ -125,12 +149,26 @@ export default function SettingsMenu() {
           </section>
           <section className="settings-menu__section" aria-labelledby={featuresHeadingId}>
             <h3 id={featuresHeadingId} className="settings-menu__section-title">Features</h3>
+            <button
+              type="button"
+              className="settings-menu__action"
+              aria-haspopup="dialog"
+              onClick={openRequestFeature}
+            >
+              <Icon name="spark" size={18} />
+              <span className="settings-menu__row-text">
+                <span className="settings-menu__row-title">Request a feature</span>
+                <span className="settings-menu__row-desc">
+                  Tell us what you’d like Trakio to do next.
+                </span>
+              </span>
+            </button>
             <Link to="/features" className="settings-menu__link" onClick={() => close(false)}>
               <Icon name="features" size={18} />
               <span className="settings-menu__row-text">
                 <span className="settings-menu__row-title">{'Features & changelog'}</span>
                 <span className="settings-menu__row-desc">
-                  Request features and catch up on every Trakio release.
+                  See what’s shipped and what others have asked for.
                 </span>
               </span>
               <Icon name="chevron-right" size={16} />
@@ -139,6 +177,11 @@ export default function SettingsMenu() {
           <p className="settings-menu__note">Saved on this device.</p>
         </div>
       ) : null}
+      <RequestFeatureDialog
+        open={requestOpen}
+        onClose={returnToSettings}
+        onSubmitted={handleRequestSubmitted}
+      />
     </div>
   )
 }

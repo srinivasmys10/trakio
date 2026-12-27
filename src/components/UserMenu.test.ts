@@ -9,7 +9,7 @@ import userMenuSource from './UserMenu.tsx?raw'
 const user = { id: 'user-1', email: 'runner@example.com', provider: 'email' }
 
 describe('UserMenu', () => {
-  it('offers Request Feature in the dropdown and renders the request dialog', () => {
+  it('keeps account actions only and no longer offers or renders feature requests', () => {
     const html = renderToString(
       createElement(ToastProvider, null,
         createElement(MemoryRouter, null,
@@ -17,10 +17,13 @@ describe('UserMenu', () => {
         ),
       ),
     )
-    expect(userMenuSource).toContain('Request Feature')
-    expect(userMenuSource).toContain('openRequestFeature')
+    expect(userMenuSource).not.toContain('Request Feature')
+    expect(userMenuSource).not.toContain('RequestFeatureDialog')
+    expect(userMenuSource).not.toContain('openRequestFeature')
+    expect(userMenuSource).toContain('signOutRef.current?.focus()')
+    expect(userMenuSource).toContain('Sign out')
     expect(html).toContain('User menu')
-    expect(html).toContain('Request a feature')
-    expect(html).toContain('Submit request')
+    expect(html).not.toContain('Request a feature')
+    expect(html).not.toContain('Submit request')
   })
 })

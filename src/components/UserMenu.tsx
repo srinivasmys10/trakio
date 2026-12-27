@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { UserMenuProps } from '../types'
 import { safeAvatarUrl } from '../lib/mappers'
-import type { FeatureRequest } from '../lib/featureRequests'
-import { useToast } from './toastContext'
-import RequestFeatureDialog from '../features/features/RequestFeatureDialog'
 import Icon from './Icon'
 
 /** Renders the first letter of a name or email as a fallback avatar */
@@ -47,14 +44,11 @@ function Avatar({ user }: { user: UserMenuProps['user'] }) {
 }
 
 export default function UserMenu({ user, onSignOut }: UserMenuProps) {
-  const toast        = useToast()
   const [open,          setOpen]          = useState(false)
   const [signingOut,    setSigningOut]    = useState(false)
   const [signOutError,  setSignOutError]  = useState<string | null>(null)
-  const [requestOpen,   setRequestOpen]   = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const buttonRef    = useRef<HTMLButtonElement>(null)
-  const requestRef   = useRef<HTMLButtonElement>(null)
   const signOutRef   = useRef<HTMLButtonElement>(null)
 
   // Close on outside click or Escape; focus returns to the trigger on Escape.
@@ -73,32 +67,12 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKey)
-    requestRef.current?.focus()
+    signOutRef.current?.focus()
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKey)
     }
   }, [open])
-
-  const openRequestFeature = () => {
-    setOpen(false)
-    setRequestOpen(true)
-  }
-
-  const closeRequestFeature = () => {
-    setRequestOpen(false)
-    requestAnimationFrame(() => buttonRef.current?.focus())
-  }
-
-  const handleRequestSubmitted = (request: FeatureRequest) => {
-    setRequestOpen(false)
-    requestAnimationFrame(() => buttonRef.current?.focus())
-    toast({
-      title: 'Feature request sent',
-      description: `“${request.body.length > 60 ? `${request.body.slice(0, 57)}…` : request.body}” is now listed on the Features page.`,
-      tone: 'success',
-    })
-  }
 
   const handleSignOut = async () => {
     setSigningOut(true)
@@ -196,30 +170,6 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
             </div>
           )}
 
-          {/* Request feature */}
-          <button
-            ref={requestRef}
-            type="button"
-            role="menuitem"
-            aria-haspopup="dialog"
-            onClick={openRequestFeature}
-            style={{
-              width: '100%', minHeight: 44, padding: '12px 16px',
-              background: 'transparent',
-              border: 'none',
-              borderBottom: '1px solid var(--border)',
-              color: 'var(--text-primary)',
-              fontSize: 13, fontWeight: 600,
-              cursor: 'pointer',
-              textAlign: 'left',
-              display: 'flex', alignItems: 'center', gap: 8,
-              fontFamily: 'inherit',
-            }}
-          >
-            <Icon name="spark" size={16} />
-            Request Feature
-          </button>
-
           {/* Sign out */}
           <button
             ref={signOutRef}
@@ -244,12 +194,6 @@ export default function UserMenu({ user, onSignOut }: UserMenuProps) {
           </button>
         </div>
       )}
-
-      <RequestFeatureDialog
-        open={requestOpen}
-        onClose={closeRequestFeature}
-        onSubmitted={handleRequestSubmitted}
-      />
     </div>
   )
 }
