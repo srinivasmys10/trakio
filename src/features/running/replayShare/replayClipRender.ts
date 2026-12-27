@@ -136,8 +136,8 @@ export interface ReplayClipLayout {
   ruleY: number | null
   metrics: { labelY: number; valueY: number; columns: ReplayClipMetricColumn[] } | null
   progressY: number | null
-  footerRuleY: number
-  footerY: number
+  footerRuleY: number | null
+  footerY: number | null
 }
 
 function cleanTitle(model: ReplayClipModel): string {
@@ -201,8 +201,8 @@ export function layoutReplayClip(ctx: SnapshotCtx, model: ReplayClipModel): Repl
     ruleY,
     metrics,
     progressY: parts.progress ? 1704 : null,
-    footerRuleY: 1788,
-    footerY: 1844,
+    footerRuleY: parts.footer ? 1788 : null,
+    footerY: parts.footer ? 1844 : null,
   }
 }
 
@@ -222,16 +222,17 @@ export interface ReplayClipSummaryLayout {
   sourceY: number | null
   ruleY: number
   cells: ReplayClipSummaryCell[]
-  footerRuleY: number
-  footerY: number
+  footerRuleY: number | null
+  footerY: number | null
 }
 
 /** Layout of the activity-summary end card, respecting the selected parts. */
 export function layoutReplaySummary(ctx: SnapshotCtx, model: ReplayClipModel): ReplayClipSummaryLayout {
   const { parts } = model
   ctx.font = clipFont(800, SUMMARY_TITLE_SIZE, REPLAY_CLIP_FONTS.display)
-  const eyebrowY = 206
-  let cursor = 292
+  // Without the top Trakio bar the summary starts closer to the top edge.
+  const eyebrowY = parts.header ? 206 : 84
+  let cursor = eyebrowY + 86
   let title: ReplayClipTextBlock | null = null
   if (parts.title) {
     const lines = wrapText(ctx, cleanTitle(model), INNER, 2)
@@ -251,7 +252,7 @@ export function layoutReplaySummary(ctx: SnapshotCtx, model: ReplayClipModel): R
     cursor = sourceY + 44
   }
   const hasHeader = parts.title || parts.date || parts.source
-  const ruleY = hasHeader ? cursor + 12 : 264
+  const ruleY = hasHeader ? cursor + 12 : eyebrowY + 58
 
   const metrics = model.summaryMetrics
   const columns = 2
@@ -259,7 +260,8 @@ export function layoutReplaySummary(ctx: SnapshotCtx, model: ReplayClipModel): R
   const colWidth = (INNER - gapX) / columns
   const rows = Math.max(1, Math.ceil(metrics.length / columns))
   const metricsTop = ruleY + 56
-  const available = SUMMARY_FOOTER_RULE_Y - 48 - metricsTop
+  const bottomLimit = parts.footer ? SUMMARY_FOOTER_RULE_Y - 48 : H - 96
+  const available = bottomLimit - metricsTop
   const rowStep = Math.max(96, Math.min(210, available / rows))
   const valueSize = rows <= 2 ? 76 : 60
   const cells: ReplayClipSummaryCell[] = metrics.map((metric, index) => {
@@ -283,8 +285,8 @@ export function layoutReplaySummary(ctx: SnapshotCtx, model: ReplayClipModel): R
     sourceY,
     ruleY,
     cells,
-    footerRuleY: SUMMARY_FOOTER_RULE_Y,
-    footerY: SUMMARY_FOOTER_Y,
+    footerRuleY: parts.footer ? SUMMARY_FOOTER_RULE_Y : null,
+    footerY: parts.footer ? SUMMARY_FOOTER_Y : null,
   }
 }
 
@@ -376,7 +378,8 @@ function drawFallbackRoute(ctx: SnapshotCtx, theme: ReplayClipTheme, model: Repl
   drawGrid(ctx, theme)
   const route = model.route
   if (!route) return
-  const box = { x: PAD, y: TOP_BAR_H + 48, w: INNER, h: MAP_H - TOP_BAR_H - 48 - 70 }
+  const topInset = model.parts.header ? TOP_BAR_H + 48 : 48
+  const box = { x: PAD, y: topInset, w: INNER, h: MAP_H - topInset - 70 }
   const scale = Math.min(box.w / route.width, box.h / route.height)
   const offsetX = box.x + (box.w - route.width * scale) / 2
   const offsetY = box.y + (box.h - route.height * scale) / 2
@@ -581,14 +584,16 @@ function drawLedger(ctx: SnapshotCtx, theme: ReplayClipTheme, model: ReplayClipM
     ctx.fill()
   }
 
-  ctx.fillStyle = theme.rule
-  ctx.fillRect(PAD, layout.footerRuleY, INNER, 2)
-  clipText(ctx, 'Made with Trakio', PAD, layout.footerY, {
-    font: clipFont(700, 30, REPLAY_CLIP_FONTS.display), color: theme.accent,
-  })
-  clipText(ctx, 'Route replay', W - PAD, layout.footerY, {
-    font: clipFont(500, 24, REPLAY_CLIP_FONTS.body), color: theme.muted, align: 'right',
-  })
+  if (layout.footerRuleY !== null && layout.footerY !== null) {
+    ctx.fillStyle = theme.rule
+    ctx.fillRect(PAD, layout.footerRuleY, INNER, 2)
+    clipText(ctx, 'Made with Trakio', PAD, layout.footerY, {
+      font: clipFont(700, 30, REPLAY_CLIP_FONTS.display), color: theme.accent,
+    })
+    clipText(ctx, 'Route replay', W - PAD, layout.footerY, {
+      font: clipFont(500, 24, REPLAY_CLIP_FONTS.body), color: theme.muted, align: 'right',
+    })
+  }
 }
 
 function drawSummaryCard(
@@ -640,14 +645,16 @@ function drawSummaryCard(
     )
   }
 
-  ctx.fillStyle = theme.rule
-  ctx.fillRect(PAD, layout.footerRuleY, INNER, 2)
-  clipText(ctx, 'Made with Trakio', PAD, layout.footerY, {
-    font: clipFont(700, 30, REPLAY_CLIP_FONTS.display), color: theme.accent,
-  })
-  clipText(ctx, 'Activity summary', W - PAD, layout.footerY, {
-    font: clipFont(500, 24, REPLAY_CLIP_FONTS.body), color: theme.muted, align: 'right',
-  })
+  if (layout.footerRuleY !== null && layout.footerY !== null) {
+    ctx.fillStyle = theme.rule
+    ctx.fillRect(PAD, layout.footerRuleY, INNER, 2)
+    clipText(ctx, 'Made with Trakio', PAD, layout.footerY, {
+      font: clipFont(700, 30, REPLAY_CLIP_FONTS.display), color: theme.accent,
+    })
+    clipText(ctx, 'Activity summary', W - PAD, layout.footerY, {
+      font: clipFont(500, 24, REPLAY_CLIP_FONTS.body), color: theme.muted, align: 'right',
+    })
+  }
   ctx.globalAlpha = previousAlpha
 }
 
@@ -662,12 +669,12 @@ export function drawReplayClip(
   const theme = clipTheme(model.dark)
   if (frame.phase === 'summary' && model.summaryDurationMs > 0) {
     drawSummaryCard(ctx, theme, model, layoutReplaySummary(ctx, model), frame)
-    drawTopBar(ctx, theme, model, true)
+    if (model.parts.header) drawTopBar(ctx, theme, model, true)
     return
   }
   ctx.fillStyle = theme.bg
   ctx.fillRect(0, 0, W, H)
   drawMapBand(ctx, theme, model, frame, map)
-  drawTopBar(ctx, theme, model)
+  if (model.parts.header) drawTopBar(ctx, theme, model)
   drawLedger(ctx, theme, model, layout, frame)
 }

@@ -115,6 +115,9 @@ describe('ShareReplayDialog', () => {
     expect(dialogSource).toContain('option.group === \'summary\'')
     expect(modelSource).toContain('Activity summary at the end')
     expect(modelSource).toContain('Extra summary stats')
+    expect(modelSource).toContain('Trakio header')
+    expect(modelSource).toContain('Made with Trakio footer')
+    expect(modelSource).toContain('Recorded in browser text')
   })
 
   it('is lazily loaded by the run detail page and wired through the view', () => {

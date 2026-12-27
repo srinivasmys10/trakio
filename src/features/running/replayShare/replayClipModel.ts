@@ -32,7 +32,7 @@ export interface MapBounds {
 // ─── Editable clip parts ─────────────────────────────────────────────────────
 
 export const REPLAY_CLIP_PART_IDS = [
-  'title', 'date', 'source', 'distance', 'time', 'pace', 'progress', 'summary', 'extras',
+  'header', 'title', 'date', 'source', 'distance', 'time', 'pace', 'progress', 'footer', 'summary', 'extras',
 ] as const
 
 export type ReplayClipPartId = (typeof REPLAY_CLIP_PART_IDS)[number]
@@ -48,18 +48,21 @@ export interface ReplayClipPartOption {
 
 /** Parts the user can show or hide in the shared replay clip. */
 export const REPLAY_CLIP_PART_OPTIONS: readonly ReplayClipPartOption[] = [
+  { id: 'header', label: 'Trakio header', description: 'Trakio bar and replay speed at the top of the clip.', group: 'replay' },
   { id: 'title', label: 'Title', description: 'Run title on the replay and summary.', group: 'replay' },
   { id: 'date', label: 'Date', description: 'Date and time of the run.', group: 'replay' },
-  { id: 'source', label: 'Source', description: 'Where the run was recorded.', group: 'replay' },
+  { id: 'source', label: 'Recorded in browser text', description: 'The line under the title, such as “Recorded in the browser”.', group: 'replay' },
   { id: 'distance', label: 'Distance', description: 'Live distance and summary total.', group: 'replay' },
   { id: 'time', label: 'Moving time', description: 'Live moving time and summary total.', group: 'replay' },
   { id: 'pace', label: 'Pace', description: 'Live pace and summary average pace.', group: 'replay' },
   { id: 'progress', label: 'Progress bar', description: 'Progress line below the live stats.', group: 'replay' },
+  { id: 'footer', label: 'Made with Trakio footer', description: '“Made with Trakio” and the clip label at the bottom.', group: 'replay' },
   { id: 'summary', label: 'Activity summary at the end', description: 'End card with totals after the replay finishes.', group: 'summary' },
   { id: 'extras', label: 'Extra summary stats', description: 'Elapsed time, elevation, heart rate and calories when recorded.', group: 'summary' },
 ]
 
 export const DEFAULT_REPLAY_CLIP_PARTS: ReplayClipParts = {
+  header: true,
   title: true,
   date: true,
   source: true,
@@ -67,6 +70,7 @@ export const DEFAULT_REPLAY_CLIP_PARTS: ReplayClipParts = {
   time: true,
   pace: true,
   progress: true,
+  footer: true,
   summary: true,
   extras: true,
 }

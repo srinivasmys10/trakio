@@ -38,6 +38,13 @@ describe('remembered replay clip parts', () => {
     expect(readReplayClipParts()).toEqual({
       ...DEFAULT_REPLAY_CLIP_PARTS, title: false, pace: false,
     })
+    // Parts saved before header/footer existed default to visible.
+    expect(readReplayClipParts().header).toBe(true)
+    expect(readReplayClipParts().footer).toBe(true)
+    localStorage.setItem(LS_KEYS.replayClipParts, JSON.stringify({ header: false, footer: false, source: false }))
+    expect(readReplayClipParts()).toEqual({
+      ...DEFAULT_REPLAY_CLIP_PARTS, header: false, footer: false, source: false,
+    })
     localStorage.setItem(LS_KEYS.replayClipParts, '{not json')
     expect(readReplayClipParts()).toEqual(DEFAULT_REPLAY_CLIP_PARTS)
     localStorage.setItem(LS_KEYS.replayClipParts, JSON.stringify({ title: 'nope', progress: false }))

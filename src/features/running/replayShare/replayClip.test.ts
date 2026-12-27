@@ -81,13 +81,19 @@ describe('replay clip model', () => {
 
   it('exposes editable parts, defaults everything on and normalises stored values', () => {
     expect(REPLAY_CLIP_PART_IDS).toEqual([
-      'title', 'date', 'source', 'distance', 'time', 'pace', 'progress', 'summary', 'extras',
+      'header', 'title', 'date', 'source', 'distance', 'time', 'pace', 'progress', 'footer', 'summary', 'extras',
     ])
     expect(REPLAY_CLIP_PART_OPTIONS.map(option => option.id)).toEqual([...REPLAY_CLIP_PART_IDS])
     expect(REPLAY_CLIP_PART_OPTIONS.filter(option => option.group === 'replay').map(option => option.id))
-      .toEqual(['title', 'date', 'source', 'distance', 'time', 'pace', 'progress'])
+      .toEqual(['header', 'title', 'date', 'source', 'distance', 'time', 'pace', 'progress', 'footer'])
     expect(REPLAY_CLIP_PART_OPTIONS.filter(option => option.group === 'summary').map(option => option.id))
       .toEqual(['summary', 'extras'])
+    for (const id of ['header', 'footer', 'source'] as const) {
+      expect(DEFAULT_REPLAY_CLIP_PARTS[id]).toBe(true)
+    }
+    expect(REPLAY_CLIP_PART_OPTIONS.find(option => option.id === 'header')?.label).toBe('Trakio header')
+    expect(REPLAY_CLIP_PART_OPTIONS.find(option => option.id === 'footer')?.label).toBe('Made with Trakio footer')
+    expect(REPLAY_CLIP_PART_OPTIONS.find(option => option.id === 'source')?.label).toBe('Recorded in browser text')
     expect(normalizeReplayClipParts(null)).toEqual(DEFAULT_REPLAY_CLIP_PARTS)
     expect(normalizeReplayClipParts('{bad json')).toEqual(DEFAULT_REPLAY_CLIP_PARTS)
     expect(normalizeReplayClipParts({ summary: false, extras: 'nope' })).toEqual({
@@ -95,6 +101,13 @@ describe('replay clip model', () => {
     })
     expect(normalizeReplayClipParts(JSON.stringify({ title: false, pace: true }))).toEqual({
       ...DEFAULT_REPLAY_CLIP_PARTS, title: false,
+    })
+    // Older stored preferences without header/footer keep showing both.
+    expect(normalizeReplayClipParts({ title: false })).toEqual({
+      ...DEFAULT_REPLAY_CLIP_PARTS, title: false,
+    })
+    expect(normalizeReplayClipParts({ header: false, footer: false, source: false })).toEqual({
+      ...DEFAULT_REPLAY_CLIP_PARTS, header: false, footer: false, source: false,
     })
     const normalized = normalizeReplayClipParts({})
     normalized.summary = false
@@ -246,9 +259,9 @@ describe('replay clip renderer', () => {
     expect(last.x + last.maxWidth).toBe(REPLAY_CLIP_WIDTH - 72)
     const progress = layout.progressY!
     expect(progress).toBeGreaterThan(metrics.valueY)
-    expect(progress).toBeLessThan(layout.footerRuleY)
-    expect(layout.footerRuleY).toBeLessThan(layout.footerY)
-    expect(layout.footerY).toBeLessThan(layout.height)
+    expect(progress).toBeLessThan(layout.footerRuleY!)
+    expect(layout.footerRuleY!).toBeLessThan(layout.footerY!)
+    expect(layout.footerY!).toBeLessThan(layout.height)
   })
 
   it('reflows and hides live parts chosen by the editor', () => {
@@ -289,7 +302,7 @@ describe('replay clip renderer', () => {
       expect(cell.x).toBeGreaterThanOrEqual(72)
       expect(cell.x + cell.maxWidth).toBeLessThanOrEqual(REPLAY_CLIP_WIDTH - 72)
       expect(cell.valueY).toBeGreaterThan(cell.labelY)
-      expect(cell.valueY).toBeLessThan(layout.footerRuleY)
+      expect(cell.valueY).toBeLessThan(layout.footerRuleY!)
       expect(cell.x + cell.maxWidth).toBeLessThanOrEqual(REPLAY_CLIP_WIDTH - 72)
     }
     // Two-column cells in the same row do not overlap.
@@ -297,9 +310,9 @@ describe('replay clip renderer', () => {
     // Rows stay above the footer.
     const last = layout.cells[layout.cells.length - 1]
     expect(last.labelY).toBeGreaterThan(layout.ruleY)
-    expect(last.valueY).toBeLessThan(layout.footerRuleY)
-    expect(layout.footerRuleY).toBeLessThan(layout.footerY)
-    expect(layout.footerY).toBeLessThan(REPLAY_CLIP_HEIGHT)
+    expect(last.valueY).toBeLessThan(layout.footerRuleY!)
+    expect(layout.footerRuleY!).toBeLessThan(layout.footerY!)
+    expect(layout.footerY!).toBeLessThan(REPLAY_CLIP_HEIGHT)
   })
 
   it('omits hidden parts from the end-of-replay summary layout', () => {
@@ -451,6 +464,58 @@ describe('replay clip renderer', () => {
     expect(texts).not.toContain('Avg heart rate')
     expect(texts).toContain('Moving time')
     expect(texts).toContain('Average pace')
+  })
+
+  it('hides the Trakio header, recorded-in text and Made with Trakio footer on the live replay', () => {
+    const { run, model } = clipFixture(3.2, true, 'metric', {
+      header: false, source: false, footer: false,
+    })
+    const measure = fakeCanvas()
+    const layout = layoutReplayClip(measure.ctx, model)
+    expect(layout.footerRuleY).toBeNull()
+    expect(layout.footerY).toBeNull()
+    const canvas = fakeCanvas(REPLAY_CLIP_WIDTH, REPLAY_CLIP_HEIGHT)
+    const frame = replayClipFrameAt(model, model.replayDurationMs / 2)
+    drawReplayClip(canvas.ctx, model, layout, frame, null)
+    expect(canvas.bad).toEqual([])
+    const texts = canvas.texts.map(t => t.text)
+    expect(texts).not.toContain('T')
+    expect(texts).not.toContain('Trakio')
+    expect(texts).not.toContain('4×')
+    expect(texts).not.toContain(sourceLabel(run.activity.source, run.activity.recordingPlatform))
+    expect(texts).not.toContain('Made with Trakio')
+    expect(texts).not.toContain('Route replay')
+    // The rest of the ledger still draws.
+    expect(texts).toContain(model.title)
+    expect(texts).toContain(formatRunDateTime(run.activity.startedAt, run.activity.timezone))
+    expect(texts).toContain('Distance')
+    expect(texts).toContain(frame.distanceLabel)
+  })
+
+  it('hides the Trakio header, recorded-in text and Made with Trakio footer on the summary card', () => {
+    const { run, model } = clipFixture(3.2, true, 'metric', {
+      header: false, source: false, footer: false,
+    })
+    const measure = fakeCanvas()
+    const layout = layoutReplaySummary(measure.ctx, model)
+    const withHeader = layoutReplaySummary(measure.ctx, clipFixture().model)
+    expect(layout.eyebrowY).toBeLessThan(withHeader.eyebrowY)
+    expect(layout.footerRuleY).toBeNull()
+    expect(layout.footerY).toBeNull()
+    const canvas = fakeCanvas(REPLAY_CLIP_WIDTH, REPLAY_CLIP_HEIGHT)
+    const frame = replayClipFrameAt(model, model.durationMs)
+    drawReplayClip(canvas.ctx, model, layoutReplayClip(measure.ctx, model), frame, null)
+    expect(canvas.bad).toEqual([])
+    const texts = canvas.texts.map(t => t.text)
+    expect(texts).not.toContain('T')
+    expect(texts).not.toContain('Trakio')
+    expect(texts).not.toContain('4×')
+    expect(texts).not.toContain(sourceLabel(run.activity.source, run.activity.recordingPlatform))
+    expect(texts).not.toContain('Made with Trakio')
+    // Only the eyebrow remains; the right-hand footer label is gone too.
+    expect(texts.filter(text => text === 'Activity summary')).toHaveLength(1)
+    expect(texts).toContain(model.title)
+    for (const metric of model.summaryMetrics) expect(texts).toContain(metric.value)
   })
 
   it('does not show a summary card when the end summary is turned off', () => {

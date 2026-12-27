@@ -422,7 +422,7 @@ export default function ShareReplayDialog({
             <div id={editPanelId} className="rclip-edit__panel">
               <p className="rclip-edit__hint">Choose what appears in the replay clip. The route map always stays; changes update the preview and the next clip.</p>
               <fieldset className="rclip-edit__group" disabled={recording || busy}>
-                <legend className="rclip-edit__legend">During the replay</legend>
+                <legend className="rclip-edit__legend">Replay and summary</legend>
                 {replayParts.map(option => (
                   <label key={option.id} className="rclip-edit__option">
                     <input
