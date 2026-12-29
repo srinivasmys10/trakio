@@ -1,11 +1,9 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ModeModal } from './uiModal'
+import { useId, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import BodyDiagram from '../features/library/BodyDiagram'
 import { useExerciseLibrary } from '../hooks/useExerciseLibrary'
 import { BUILD_FOCUSES, buildWorkout, daysAgo, newBuildSeed, type BuildFocusId } from '../lib/workoutBuilder'
 import { useRecentlyDone } from '../hooks/useRecentlyDone'
-import { deleteExercise, discardLibraryDraft, publishLibraryDraft, restoreExercise } from '../lib/exerciseLibrary'
-import { hideExercise, unhideExercise } from '../lib/hiddenExercises'
 import WeekBuilder from '../features/workout/WeekBuilder'
 import ExerciseScanPanel from '../components/ExerciseScanPanel'
 import type { Weekday } from '../types'
@@ -13,321 +11,15 @@ import { formatPace, paceSecondsPerKm, validateRunLogInput } from '../lib/runLog
 import { toErrorMessage } from '../lib/errors'
 import { useToast } from '../components/toastContext'
 import { useMode } from './ModeContext'
-import { entryLine, toModeExercise, type ModeExercise, type RunPlan, type WeekPlan } from './data'
+import { entryLine, toModeExercise, type RunPlan, type WeekPlan } from './data'
 import { runDetailPath } from '../features/running/history'
 import { withModeQuery } from '../features/running/modeQuery'
 import { startOptions, type RunningPlanTemplate } from '../data/runningPlans'
 import { useStartChooser } from '../features/running/useStartChooser'
 import RunStats from '../features/running/RunStats'
 import type { FreeRun } from '../lib/running'
-import { muscleName } from './muscles'
 import { sessionTargets, type ModeRunSession } from './marathon'
 import { cx, fmt, plural } from './format'
-
-// ─── Mode dialog ─────────────────────────────────────────────────────────────
-// A native <dialog> opened with showModal(): focus is trapped, Escape closes it
-// and it stays inside the mode's root element, so the mode's scoped styles apply.
-// Colours, fonts and shape come from the --md-* variables each mode sets.
-
-export function ModeModal({
-  open, onOpenChange, eyebrow, title, description, children, footer, size = 'md',
-}: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  eyebrow?: string
-  title: ReactNode
-  description?: ReactNode
-  children?: ReactNode
-  footer?: ReactNode
-  size?: 'sm' | 'md' | 'lg'
-}) {
-  if (!open) return null
-  return (
-    <OpenModal onClose={() => onOpenChange(false)} eyebrow={eyebrow} title={title} description={description} footer={footer} size={size}>
-      {children}
-    </OpenModal>
-  )
-}
-
-function OpenModal({
-  onClose, eyebrow, title, description, children, footer, size,
-}: {
-  onClose: () => void
-  eyebrow?: string
-  title: ReactNode
-  description?: ReactNode
-  children?: ReactNode
-  footer?: ReactNode
-  size: 'sm' | 'md' | 'lg'
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
-  const titleId = useId()
-  const descId = useId()
-  const closeRef = useRef(onClose)
-  useEffect(() => { closeRef.current = onClose }, [onClose])
-
-  useEffect(() => {
-    const dialog = ref.current
-    if (dialog && !dialog.open) dialog.showModal()
-    return () => { if (dialog?.open) dialog.close() }
-  }, [])
-
-  return (
-    <dialog
-      ref={ref}
-      className={cx('md-panel', `md-panel--${size}`)}
-      aria-labelledby={titleId}
-      aria-describedby={description ? descId : undefined}
-      onCancel={(event) => { event.preventDefault(); closeRef.current() }}
-      onClick={(event) => { if (event.target === event.currentTarget) closeRef.current() }}
-    >
-      <div className="md-inner">
-        <div className="md-head">
-          <div className="md-head__text">
-            {eyebrow ? <span className="md-eyebrow">{eyebrow}</span> : null}
-            <h2 id={titleId} className="md-title">{title}</h2>
-            {description ? <p id={descId} className="md-desc">{description}</p> : null}
-          </div>
-          <button type="button" className="md-close" aria-label="Close dialog" onClick={() => closeRef.current()}>
-            ×
-          </button>
-        </div>
-        <div className="md-body">{children}</div>
-        {footer ? <div className="md-foot">{footer}</div> : null}
-      </div>
-    </dialog>
-  )
-}
-
-// ─── Exercise sheet ──────────────────────────────────────────────────────────
-
-export function ExerciseDetailDialog({ exercise, onClose }: { exercise: ModeExercise | null; onClose: () => void }) {
-  const { favourites, toggleFavourite } = useMode()
-  const toast = useToast()
-  const [deleting, setDeleting] = useState(false)
-  const [confirmPublish, setConfirmPublish] = useState(false)
-  const [publishing, setPublishing] = useState(false)
-  const [publishError, setPublishError] = useState<string | null>(null)
-  if (!exercise) return null
-  const isFavourite = favourites.has(exercise.id)
-  const isDraft = exercise.isDraft
-
-  const publish = async () => {
-    setPublishing(true)
-    setPublishError(null)
-    try {
-      const published = await publishLibraryDraft(exercise.id)
-      setConfirmPublish(false)
-      onClose()
-      toast({
-        title: `Published “${published.name}”`,
-        description: 'Everyone using trakio can now see it in the shared library.',
-        tone: 'success',
-      })
-    } catch (e) {
-      setPublishError(toErrorMessage(e, 'Could not publish this exercise.'))
-    } finally {
-      setPublishing(false)
-    }
-  }
-
-  const discard = async () => {
-    setDeleting(true)
-    setPublishError(null)
-    try {
-      await discardLibraryDraft(exercise.id)
-      onClose()
-      toast({ title: `Discarded “${exercise.name}”`, description: 'The local draft was removed; the shared library was not changed.', tone: 'info' })
-    } catch (e) {
-      setPublishError(toErrorMessage(e, 'Could not discard this draft.'))
-    } finally {
-      setDeleting(false)
-    }
-  }
-
-  // Only exercises you created can be deleted. Every library screen reloads on
-  // its own; Undo puts the exercise back.
-  const remove = async () => {
-    setDeleting(true)
-    try {
-      await deleteExercise(exercise.id)
-      onClose()
-      toast({
-        title: `Deleted “${exercise.name}”`,
-        description: 'Removed from the library. Plans that already use it keep it.',
-        tone: 'info',
-        action: {
-          label: 'Undo',
-          onAction: () => {
-            restoreExercise(exercise.id)
-              .then(() => toast({ title: `Restored “${exercise.name}”`, tone: 'success' }))
-              .catch(e => toast({ title: 'Could not restore that exercise', description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
-          },
-        },
-      })
-    } catch (e) {
-      toast({ title: 'Could not delete that exercise', description: toErrorMessage(e, 'Please try again.'), tone: 'error' })
-    } finally {
-      setDeleting(false)
-    }
-  }
-
-  // Exercises someone else created can be hidden from your library only.
-  const hide = async () => {
-    setDeleting(true)
-    try {
-      await hideExercise(exercise.id)
-      onClose()
-      toast({
-        title: `Hid “${exercise.name}”`,
-        description: 'Hidden from your library only. Others still see it.',
-        tone: 'info',
-        action: {
-          label: 'Undo',
-          onAction: () => {
-            unhideExercise(exercise.id)
-              .catch(e => toast({ title: 'Could not show that exercise again', description: toErrorMessage(e, 'Please try again.'), tone: 'error' }))
-          },
-        },
-      })
-    } catch (e) {
-      toast({ title: 'Could not hide that exercise', description: toErrorMessage(e, 'Please try again.'), tone: 'error' })
-    } finally {
-      setDeleting(false)
-    }
-  }
-  return (
-    <ModeModal
-      open
-      onOpenChange={(next) => { if (!next) onClose() }}
-      eyebrow={exercise.typeLabel}
-      title={exercise.name}
-      description={exercise.muscleAreas.length ? exercise.muscleAreas.map(muscleName).join(' · ') : 'No impact areas tagged yet'}
-      size="lg"
-      footer={
-        <>
-          {isDraft ? (
-            <button
-              type="button"
-              className="md-btn md-btn--ghost"
-              onClick={() => void discard()}
-              disabled={deleting || publishing}
-              aria-label={`Discard draft ${exercise.name}`}
-              data-testid="mode-draft-discard"
-            >
-              {deleting ? 'Discarding…' : 'Discard draft'}
-            </button>
-          ) : exercise.isOwner ? (
-            <button
-              type="button"
-              className="md-btn md-btn--ghost"
-              onClick={() => void remove()}
-              disabled={deleting}
-              aria-label={`Delete ${exercise.name} from the library`}
-              data-testid="mode-exercise-delete"
-            >
-              {deleting ? 'Deleting…' : 'Delete'}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="md-btn md-btn--ghost"
-              onClick={() => void hide()}
-              disabled={deleting}
-              aria-label={`Hide ${exercise.name} from my library`}
-              data-testid="mode-exercise-hide"
-            >
-              {deleting ? 'Hiding…' : 'Hide from my library'}
-            </button>
-          )}
-          {isDraft && (
-            <button
-              type="button"
-              className="md-btn"
-              onClick={() => { setConfirmPublish(true); setPublishError(null) }}
-              disabled={deleting || publishing}
-              aria-haspopup="dialog"
-              aria-expanded={confirmPublish}
-              data-testid="mode-draft-publish-open"
-            >
-              Publish
-            </button>
-          )}
-          <button
-            type="button"
-            className="md-btn md-btn--ghost"
-            aria-pressed={isFavourite}
-            onClick={() => toggleFavourite(exercise.id)}
-          >
-            {isFavourite ? '★ Favourite' : '☆ Add to favourites'}
-          </button>
-          <button type="button" className="md-btn" onClick={onClose}>Close</button>
-        </>
-      }
-    >
-      {isDraft && (
-        <div className="md-draft-banner" role="note">
-          <b>Local draft</b> — saved only on this device. Publish it to the shared library when you’re online; everyone will be able to see and plan it.
-        </div>
-      )}
-      {confirmPublish && isDraft && (
-        <div
-          className="md-draft-confirm"
-          role="alertdialog"
-          aria-labelledby="md-draft-confirm-title"
-          aria-describedby="md-draft-confirm-desc"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') {
-              event.preventDefault()
-              setConfirmPublish(false)
-            }
-          }}
-        >
-          <h3 id="md-draft-confirm-title" className="md-subtitle">Publish “{exercise.name}” to the shared library?</h3>
-          <p id="md-draft-confirm-desc" className="md-note">
-            This needs an internet connection. Once published, everyone using trakio can see and plan this exercise.
-          </p>
-          {publishError ? <p className="md-error" role="alert">⚠ {publishError}</p> : null}
-          <div className="md-draft-confirm__actions">
-            <button
-              type="button"
-              className="md-btn"
-              onClick={() => void publish()}
-              disabled={publishing}
-              data-testid="mode-draft-publish-confirm"
-            >
-              {publishing ? 'Publishing…' : 'Yes, publish'}
-            </button>
-            <button
-              type="button"
-              className="md-btn md-btn--ghost"
-              onClick={() => setConfirmPublish(false)}
-              disabled={publishing}
-            >
-              Not now
-            </button>
-          </div>
-        </div>
-      )}
-      <div className="md-detail">
-        <div className="md-detail__figure">
-          <BodyDiagram areas={exercise.muscleAreas} />
-        </div>
-        <div>
-          <p className="md-detail__dose">
-            Default {exercise.defaultSets} × {exercise.defaultReps}
-          </p>
-          <h3 className="md-subtitle">How to do it</h3>
-          <ol className="md-steps">
-            {exercise.steps.map((step, index) => (
-              <li key={`${index}-${step.slice(0, 20)}`}>{step}</li>
-            ))}
-          </ol>
-        </div>
-      </div>
-    </ModeModal>
-  )
-}
 
 // ─── Build a day ─────────────────────────────────────────────────────────────
 
@@ -627,23 +319,6 @@ function RunLogContent({ runs, session, onClose, eyebrow }: { runs: RunPlan; ses
       </label>
       {error ? <p className="md-error" role="alert">{error}</p> : null}
     </ModeModal>
-  )
-}
-
-// ─── Small shared controls ───────────────────────────────────────────────────
-
-export function ThemeButton({ className }: { className?: string }) {
-  const { theme, toggleTheme } = useMode()
-  return (
-    <button
-      type="button"
-      className={className}
-      onClick={toggleTheme}
-      aria-label={theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
-      title={theme === 'dark' ? 'Light reading' : 'Dark reading'}
-    >
-      {theme === 'dark' ? '☀' : '☾'}
-    </button>
   )
 }
 
@@ -978,3 +653,7 @@ export function RunningPanel({ runs, showCatalogue = true, showStats = true, his
     </div>
   )
 }
+
+export { ModeModal } from './uiModal'
+export { ThemeButton } from './uiModal'
+export { ExerciseDetailDialog } from './uiExercise'

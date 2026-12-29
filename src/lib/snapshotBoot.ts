@@ -54,6 +54,46 @@ export const SNAPSHOT_BOOT_SCRIPT = `(function (w, d) {
     if (typeof t.expires_at !== 'number' || t.expires_at * 1000 <= w.Date.now()) return
     var root = d.getElementById('root')
     if (!root) return
-    root.innerHTML = '<div data-snapshot="" inert="" aria-busy="true">' + s.html + '</div>'
+    // The copy lives in localStorage and is therefore untrusted input. Parse it
+    // into an inert template, strip active content and unsafe attributes, then
+    // mount only the sanitized nodes (never assigned through innerHTML).
+    var tpl = d.createElement('template')
+    if (!tpl || !tpl.content) return
+    tpl.innerHTML = s.html
+    var blocked = /^(script|iframe|frame|frameset|object|embed|applet|link|meta|base|form|style|template|noscript|foreignobject|animate|animatetransform|animatemotion|set|math|audio|video|source|track|canvas|use)$/i
+    var allowed = /^(div|section|main|header|footer|nav|aside|article|h1|h2|h3|h4|h5|h6|p|span|button|label|input|select|option|textarea|ul|ol|li|a|img|svg|g|path|circle|rect|line|polyline|polygon|title|br|hr|strong|em|small|time|details|summary|table|thead|tbody|tr|th|td|dl|dt|dd)$/i
+    var nodes = tpl.content.querySelectorAll('*')
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i]
+      var tag = String(el.tagName || '').toLowerCase()
+      if (!allowed.test(tag) || blocked.test(tag)) {
+        if (el.parentNode) el.parentNode.removeChild(el)
+        continue
+      }
+      var attrs = Array.prototype.slice.call(el.attributes || [])
+      for (var j = 0; j < attrs.length; j++) {
+        var attr = attrs[j]
+        var name = String(attr.name || '').toLowerCase()
+        var value = String(attr.value || '')
+        var lower = value.replace(/[\\u0000-\\u0020]+/g, '').toLowerCase()
+        var drop =
+          name.indexOf('on') === 0 ||
+          name === 'srcdoc' || name === 'formaction' || name === 'action' || name === 'srcset' ||
+          name === 'background' || name === 'poster' || name === 'xmlns' || name === 'xlink:href' ||
+          name === 'href' && !/^(#|\\/(?!\\/)|https?:\\/\\/)/i.test(value.trim()) ||
+          name === 'src' && !/^(\\/(?!\\/)|https?:\\/\\/)/i.test(value.trim()) ||
+          lower.indexOf('javascript:') >= 0 || lower.indexOf('vbscript:') >= 0 ||
+          lower.indexOf('data:text/html') >= 0 ||
+          name === 'style' && /(url\\s*\\(|expression\\s*\\(|@import|javascript:)/i.test(value)
+        if (drop) el.removeAttribute(attr.name)
+      }
+    }
+    var wrap = d.createElement('div')
+    wrap.setAttribute('data-snapshot', '')
+    wrap.setAttribute('inert', '')
+    wrap.setAttribute('aria-busy', 'true')
+    wrap.appendChild(tpl.content.cloneNode(true))
+    root.textContent = ''
+    root.appendChild(wrap)
   } catch (e) { /* never block the app */ }
 })(window, document)`

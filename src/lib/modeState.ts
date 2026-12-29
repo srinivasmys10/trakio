@@ -3,20 +3,29 @@ import { runDb } from './db'
 import { appError, isQueueableError } from './errors'
 import { enqueueMutation } from './offline/queue'
 import {
-  isBrowserOffline, readThroughCache, setCachedValue,
+  getCachedValue, isBrowserOffline, readThroughCache, removeCachedValue, setCachedValue,
 } from './offline/readCache'
 import {
   MUTATION_TYPES, type ModeStateDeletePayload, type ModeStateSavePayload,
 } from './offline/mutationTypes'
 import type { Json } from '../types/json'
-import type { UserModeStateRow } from '../types/rows'
 import type { ModeId } from './modeIds'
 
 // ─── Per-account mode state ──────────────────────────────────────────────────
-// Owner-scoped JSON in `user_mode_state` (one row per user + mode). Modes keep
-// a local cache for offline/fast reads; these helpers are the server copy.
+// Owner-scoped JSON in `user_mode_state` (one row per user + mode). Writes go
+// through versioned RPCs so a stale device copy reports a conflict instead of
+// silently overwriting a newer write. Modes keep a local cache for offline/fast
+// reads; these helpers are the server copy.
 
 export const MAX_MODE_STATE_BYTES = 65_536
+const CONFLICT_MESSAGE = 'Your saved mode data changed on another device. Reload it and try again.'
+
+interface ModeStateRpcResult {
+  status?: string
+  revision?: number | null
+  payload?: Json | null
+  updated_at?: string | null
+}
 
 function isPlainObject(value: unknown): value is Record<string, Json> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -30,22 +39,38 @@ function modeCacheKey(modeId: ModeId): string {
   return `mode:${modeId}`
 }
 
+function modeRevisionKey(modeId: ModeId): string {
+  return `mode:${modeId}:revision`
+}
+
+export async function cachedModeRevision(userId: string, modeId: ModeId): Promise<number | null> {
+  const revision = await getCachedValue<number>(userId, modeRevisionKey(modeId))
+  return typeof revision === 'number' && Number.isFinite(revision) ? revision : null
+}
+
+export async function rememberModeRevision(userId: string, modeId: ModeId, revision: number | null): Promise<void> {
+  if (revision === null) await removeCachedValue(userId, modeRevisionKey(modeId))
+  else await setCachedValue(userId, modeRevisionKey(modeId), revision)
+}
+
 /** The saved payload for one mode, or null when nothing is stored yet. */
 export async function loadModeState(userId: string, modeId: ModeId): Promise<Json | null> {
   const key = modeCacheKey(modeId)
   const payload = await readThroughCache<Json | null>(userId, key, async () => {
-    const row = await runDb<Pick<UserModeStateRow, 'payload'> | null>(
+    type ModeStateRow = { payload: Json; revision: number | null }
+    const row = await runDb<ModeStateRow | null>(
       async () => {
         const { data, error } = await supabase
           .from('user_mode_state')
-          .select('payload')
+          .select('payload, revision')
           .eq('user_id', userId)
           .eq('mode_id', modeId)
           .maybeSingle()
-        return { data: (data as Pick<UserModeStateRow, 'payload'> | null) ?? null, error }
+        return { data: (data as ModeStateRow | null) ?? null, error }
       },
       { fallback: 'Could not load your saved mode data.' },
     )
+    await rememberModeRevision(userId, modeId, row ? Number(row.revision) : null)
     return isPlainObject(row?.payload) ? row.payload : null
   })
   return isPlainObject(payload) ? payload : null
@@ -57,37 +82,37 @@ export async function saveModeState(userId: string, modeId: ModeId, payload: Jso
     throw appError('validation', 'That mode data could not be saved because it is too large.')
   }
   const key = modeCacheKey(modeId)
-  const queue = async () => {
-    const data: ModeStateSavePayload = { modeId, payload }
+  const queue = async (expectedRevision: number | null) => {
+    const data: ModeStateSavePayload = { modeId, payload, expectedRevision }
     await enqueueMutation(userId, MUTATION_TYPES.modeStateSave, data)
     await setCachedValue(userId, key, payload)
   }
+  const expectedRevision = await cachedModeRevision(userId, modeId)
   if (isBrowserOffline()) {
-    await queue()
+    await queue(expectedRevision)
     return
   }
   try {
-    await runDb<null>(
+    const result = await runDb<ModeStateRpcResult>(
       async () => {
-        const { error } = await supabase
-          .from('user_mode_state')
-          .upsert(
-            {
-              user_id: userId,
-              mode_id: modeId,
-              payload,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'user_id,mode_id' },
-          )
-        return { data: null, error }
+        const { data, error } = await supabase.rpc('save_user_mode_state', {
+          p_mode_id: modeId,
+          p_payload: payload,
+          p_expected_revision: expectedRevision,
+        })
+        return { data: (data as ModeStateRpcResult | null) ?? {}, error }
       },
       { fallback: 'Could not save your mode data.' },
     )
+    if (result.status === 'conflict') {
+      await rememberModeRevision(userId, modeId, typeof result.revision === 'number' ? result.revision : null)
+      throw appError('conflict', CONFLICT_MESSAGE)
+    }
+    if (typeof result.revision === 'number') await rememberModeRevision(userId, modeId, result.revision)
     await setCachedValue(userId, key, payload)
   } catch (error) {
     if (isQueueableError(error)) {
-      await queue()
+      await queue(expectedRevision)
       return
     }
     throw error
@@ -97,31 +122,36 @@ export async function saveModeState(userId: string, modeId: ModeId, payload: Jso
 /** Removes one mode's saved payload for the user (other modes are untouched). */
 export async function deleteModeState(userId: string, modeId: ModeId): Promise<void> {
   const key = modeCacheKey(modeId)
-  const queue = async () => {
-    const data: ModeStateDeletePayload = { modeId }
+  const queue = async (expectedRevision: number | null) => {
+    const data: ModeStateDeletePayload = { modeId, expectedRevision }
     await enqueueMutation(userId, MUTATION_TYPES.modeStateDelete, data)
     await setCachedValue<Json | null>(userId, key, null)
   }
+  const expectedRevision = await cachedModeRevision(userId, modeId)
   if (isBrowserOffline()) {
-    await queue()
+    await queue(expectedRevision)
     return
   }
   try {
-    await runDb<null>(
+    const result = await runDb<ModeStateRpcResult>(
       async () => {
-        const { error } = await supabase
-          .from('user_mode_state')
-          .delete()
-          .eq('user_id', userId)
-          .eq('mode_id', modeId)
-        return { data: null, error }
+        const { data, error } = await supabase.rpc('delete_user_mode_state', {
+          p_mode_id: modeId,
+          p_expected_revision: expectedRevision,
+        })
+        return { data: (data as ModeStateRpcResult | null) ?? {}, error }
       },
       { fallback: 'Could not delete your saved mode data.' },
     )
+    if (result.status === 'conflict') {
+      await rememberModeRevision(userId, modeId, typeof result.revision === 'number' ? result.revision : null)
+      throw appError('conflict', CONFLICT_MESSAGE)
+    }
+    await rememberModeRevision(userId, modeId, null)
     await setCachedValue<Json | null>(userId, key, null)
   } catch (error) {
     if (isQueueableError(error)) {
-      await queue()
+      await queue(expectedRevision)
       return
     }
     throw error

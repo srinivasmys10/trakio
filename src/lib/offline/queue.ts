@@ -7,6 +7,9 @@ import { getOfflineStorage, userScopedKey } from './storage'
 
 export type MutationStatus = 'pending' | 'failed'
 
+/** Bump when the persisted mutation envelope or payload contracts change. */
+export const OFFLINE_MUTATION_SCHEMA_VERSION = 1
+
 export interface OfflineMutation<T = unknown> {
   id: string
   userId: string
@@ -16,6 +19,7 @@ export interface OfflineMutation<T = unknown> {
   attempts: number
   status: MutationStatus
   lastError?: string
+  schemaVersion?: number
 }
 
 type QueueEvent = 'added' | 'changed'
@@ -63,6 +67,7 @@ export async function enqueueMutation<T>(
     createdAt,
     attempts: 0,
     status: 'pending',
+    schemaVersion: OFFLINE_MUTATION_SCHEMA_VERSION,
   }
   await storage.put('meta', orderKey, createdAt)
   await storage.put('mutations', mutationKey(userId, mutation.id), mutation)
@@ -70,11 +75,24 @@ export async function enqueueMutation<T>(
   return mutation
 }
 
+function isOfflineMutation(value: unknown): value is OfflineMutation {
+  if (!value || typeof value !== 'object') return false
+  const mutation = value as Record<string, unknown>
+  return typeof mutation.id === 'string' && mutation.id.length > 0
+    && typeof mutation.userId === 'string' && mutation.userId.length > 0
+    && typeof mutation.type === 'string' && mutation.type.length > 0
+    && typeof mutation.createdAt === 'number' && Number.isFinite(mutation.createdAt)
+    && typeof mutation.attempts === 'number' && Number.isFinite(mutation.attempts) && mutation.attempts >= 0
+    && (mutation.status === 'pending' || mutation.status === 'failed')
+    && (mutation.lastError === undefined || typeof mutation.lastError === 'string')
+    && (mutation.schemaVersion === undefined || (typeof mutation.schemaVersion === 'number' && Number.isInteger(mutation.schemaVersion)))
+}
+
 export async function listMutations(userId: string): Promise<OfflineMutation[]> {
   const entries = await getOfflineStorage().entries<OfflineMutation>('mutations', `${userId}::`)
   return entries
     .map(entry => entry.value)
-    .filter(mutation => mutation.userId === userId)
+    .filter((mutation): mutation is OfflineMutation => isOfflineMutation(mutation) && mutation.userId === userId)
     .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
 }
 

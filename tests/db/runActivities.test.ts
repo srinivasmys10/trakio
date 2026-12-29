@@ -241,6 +241,18 @@ describe('update_run_activity_details', () => {
     expect(await update('After delete', null, null, '2026-12-28T00:00:00Z')).toBe('deleted')
   })
 
+  it('rejects edits more than five minutes in the future', async () => {
+    await signInAs(db, USER_A)
+    await save(activity(RUN_1))
+    await expectRejected(db.query(
+      `select public.update_run_activity_details($1, 'Future', null, null, now() + interval '10 minutes')`,
+      [RUN_1],
+    ))
+    const future = new Date(Date.now() + 10 * 60_000).toISOString()
+    await expectRejected(save(activity(RUN_2, { client_updated_at: future })))
+    expect(await count('run_activities')).toBe(1)
+  })
+
   it('cannot change measured values directly', async () => {
     await signInAs(db, USER_A)
     await save(activity(RUN_1))

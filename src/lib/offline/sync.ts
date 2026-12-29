@@ -34,6 +34,8 @@ export interface SyncLockEnv {
   now?: () => number
   owner?: string
   leaseMs?: number
+  /** Time to wait before re-reading the fallback lease so simultaneous writers settle. */
+  settleMs?: number
 }
 
 const SYNC_LOCK_NAME = 'trakio-offline-sync'
@@ -92,30 +94,34 @@ export async function withSyncLock<T>(
 
   const now = env.now ?? Date.now
   const owner = env.owner ?? `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  const nonce = Math.random().toString(36).slice(2, 12)
   const leaseMs = env.leaseMs ?? 15_000
-  const readLock = (): { owner?: string; expires?: number } | null => {
+  const settleMs = env.settleMs ?? 25
+  const readLock = (): { owner?: string; nonce?: string; expires?: number } | null => {
     try {
       const raw = storage.getItem(SYNC_LOCK_KEY)
       if (!raw) return null
-      const parsed = JSON.parse(raw) as { owner?: string; expires?: number }
+      const parsed = JSON.parse(raw) as { owner?: string; nonce?: string; expires?: number }
       return parsed && typeof parsed === 'object' ? parsed : null
     } catch {
       return null
     }
   }
+  const isOurs = (lock: { owner?: string; nonce?: string } | null): boolean =>
+    !!lock && lock.owner === owner && lock.nonce === nonce
   const writeLock = (expires: number): void => {
     try {
-      storage.setItem(SYNC_LOCK_KEY, JSON.stringify({ owner, expires }))
+      storage.setItem(SYNC_LOCK_KEY, JSON.stringify({ owner, nonce, expires }))
     } catch {
       /* a failed renewal cannot unlock; release still checks ownership */
     }
   }
+  const validOther = (lock: { owner?: string; nonce?: string; expires?: number } | null): boolean =>
+    !!lock && typeof lock.expires === 'number' && lock.expires > now() && lock.owner !== owner
   const existing = readLock()
-  if (existing && typeof existing.expires === 'number' && existing.expires > now() && existing.owner !== owner) {
-    return { acquired: false }
-  }
+  if (validOther(existing)) return { acquired: false }
   try {
-    storage.setItem(SYNC_LOCK_KEY, JSON.stringify({ owner, expires: now() + leaseMs }))
+    storage.setItem(SYNC_LOCK_KEY, JSON.stringify({ owner, nonce, expires: now() + leaseMs }))
   } catch {
     if (memoryLockHeld) return { acquired: false }
     memoryLockHeld = true
@@ -125,14 +131,19 @@ export async function withSyncLock<T>(
       memoryLockHeld = false
     }
   }
-  // Verify we won a near-simultaneous race.
+  // localStorage has no compare-and-swap. Wait for near-simultaneous writers to
+  // settle, then confirm our exact nonce still owns the lease before running.
+  if (settleMs > 0) await new Promise(resolve => setTimeout(resolve, settleMs))
   const confirmed = readLock()
-  if (confirmed && confirmed.owner !== owner) return { acquired: false }
+  if (!isOurs(confirmed)) {
+    // Another tab overwrote us while settling. Do not remove its lease.
+    return { acquired: false }
+  }
   // Keep a long sync's lease alive so another tab cannot take over midway.
   const heartbeatMs = Math.max(1000, Math.floor(leaseMs / 3))
   const heartbeat = setInterval(() => {
     const current = readLock()
-    if (current && current.owner !== owner) {
+    if (!isOurs(current)) {
       clearInterval(heartbeat)
       return
     }
@@ -143,7 +154,7 @@ export async function withSyncLock<T>(
   } finally {
     clearInterval(heartbeat)
     const current = readLock()
-    if (current && current.owner === owner) {
+    if (isOurs(current)) {
       try { storage.removeItem(SYNC_LOCK_KEY) } catch { /* ignore */ }
     }
   }
@@ -265,17 +276,17 @@ export interface SyncResult {
 }
 
 function mutationCreatesLocalId(mutation: OfflineMutation, entity: string, localId: number): boolean {
+  const payload = mutation.payload as Record<string, unknown> | null
+  if (!payload || typeof payload !== 'object') return false
   if (entity === 'slot' && mutation.type === MUTATION_TYPES.slotAdd) {
-    const data = mutation.payload as SlotAddManyPayload
-    return data.entries.some(entry => entry.localId === localId)
+    const entries = (payload as unknown as SlotAddManyPayload).entries
+    return Array.isArray(entries) && entries.some(entry => entry && entry.localId === localId)
   }
   if (entity === 'run' && mutation.type === MUTATION_TYPES.freeRunAdd) {
-    const data = mutation.payload as FreeRunAddPayload
-    return data.localId === localId
+    return (payload as unknown as FreeRunAddPayload).localId === localId
   }
   if (entity === 'run' && mutation.type === MUTATION_TYPES.runActivitySave) {
-    const data = mutation.payload as RunActivitySavePayload
-    return data.freeRunLocalId === localId
+    return (payload as unknown as RunActivitySavePayload).freeRunLocalId === localId
   }
   return false
 }

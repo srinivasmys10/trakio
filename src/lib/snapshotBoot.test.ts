@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { parseHTML } from 'linkedom'
 vi.mock('./supabase', () => ({ supabase: {}, supabaseUrl: 'https://project.supabase.co' }))
 vi.mock('./auth', () => ({ getStoredSessionUser: () => null }))
 import { SNAPSHOT_BOOT_SCRIPT, THEME_BOOT_SCRIPT } from './snapshotBoot'
@@ -64,15 +65,16 @@ function runBoot(c: Case): string {
     key: (i: number) => keys[i] ?? null,
     get length() { return keys.length },
   }
-  const root = { innerHTML: '' }
+  const { window: domWindow, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>')
+  const root = document.getElementById('root')!
   const window = {
     localStorage,
     location: { pathname: c.pathname ?? '/', search: c.search ?? '' },
     URLSearchParams,
     Date: fixedDate(c.nowMs ?? NOW),
   }
-  const document = { getElementById: (id: string) => (id === 'root' ? root : null) }
   new Function('window', 'document', SNAPSHOT_BOOT_SCRIPT)(window, document)
+  void domWindow
   return root.innerHTML
 }
 
@@ -96,11 +98,45 @@ describe('snapshot boot script', () => {
     })
     expect(expected !== null).toBe(c.shows)
     const html = runBoot(c)
-    expect(html).toBe(expected === null ? '' : `<div data-snapshot="" inert="" aria-busy="true">${expected}</div>`)
+    if (expected === null) {
+      expect(html).toBe('')
+    } else {
+      const { document } = parseHTML(`<!doctype html><html><body><div id="r">${html}</div></body></html>`)
+      const wrap = document.querySelector('[data-snapshot]')
+      expect(wrap?.getAttribute('inert')).toBe('')
+      expect(wrap?.getAttribute('aria-busy')).toBe('true')
+      expect(wrap?.innerHTML).toBe(expected)
+    }
   })
 
   it('never throws, even without localStorage', () => {
     expect(() => new Function('window', 'document', SNAPSHOT_BOOT_SCRIPT)({}, {})).not.toThrow()
+  })
+
+  it('strips active content and unsafe attributes from a tampered snapshot', () => {
+    const html = runBoot({
+      name: 'tampered',
+      store: {
+        ...BASE,
+        trakio_screen_v1: snapshot({
+          html: '<main class="ok"><script>alert(1)</script><img src="x" onerror="alert(2)">'
+            + '<a href="javascript:alert(3)">bad</a><a href="https://example.com">good</a>'
+            + '<iframe src="https://evil.example"></iframe>'
+            + '<div style="background:url(https://evil.example/track)">styled</div>'
+            + '<svg viewBox="0 0 10 10"><path d="M0 0" onload="alert(4)"></path></svg></main>',
+        }),
+      },
+      shows: true,
+    })
+    expect(html).toContain('<main class="ok">')
+    expect(html).toContain('href="https://example.com"')
+    expect(html).not.toContain('<script')
+    expect(html).not.toContain('alert(')
+    expect(html).not.toContain('onerror')
+    expect(html).not.toContain('onload')
+    expect(html).not.toContain('javascript:')
+    expect(html).not.toContain('<iframe')
+    expect(html).not.toContain('evil.example')
   })
 })
 

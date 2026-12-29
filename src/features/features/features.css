@@ -393,3 +393,9 @@
 @media (prefers-reduced-motion: reduce) {
   .ft-btn, .ft-tab { transition: none; }
 }
+
+.ft-more {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 8px;
+}

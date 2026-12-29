@@ -61,6 +61,7 @@ export function toErrorMessage(e: unknown, fallback: string): string {
   if (isAppError(e)) return e.message
   if (isTimeoutError(e)) return TIMEOUT_MESSAGE
   if (isNetworkError(e)) return NETWORK_MESSAGE
+  if (e && typeof e === 'object' && (e as { code?: unknown }).code === '42901') return RATE_LIMIT_MESSAGE
   if (getErrorStatus(e) === 429) return RATE_LIMIT_MESSAGE
   if (getErrorStatus(e) === 401) return SESSION_MESSAGE
   if (e instanceof Error && e.message && !isUnsafeErrorMessage(e, e.message)) return e.message

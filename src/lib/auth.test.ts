@@ -280,14 +280,35 @@ describe('signOut', () => {
     }
   }
 
-  it('clears local user data even if the network sign-out fails', async () => {
+  it('clears local user data and the persisted session even if the network sign-out fails', async () => {
     vi.stubGlobal('localStorage', makeStorage())
+    const future = Math.floor(Date.now() / 1000) + 3600
+    localStorage.setItem('sb-project-auth-token', JSON.stringify({
+      access_token: 'a', refresh_token: 'r', expires_at: future, user: { id: 'stored-1' },
+    }))
     localStorage.setItem('trakio_exercise_favourites_v1', '[1]')
-    const { signOut } = await loadAuth()
+    const { signOut, getStoredSessionUser } = await loadAuth()
+    expect(getStoredSessionUser()).toMatchObject({ id: 'stored-1' })
     authMock.signOut.mockRejectedValueOnce(new TypeError('Failed to fetch'))
 
     await expect(signOut()).rejects.toThrow('Something went wrong. Please try again.')
     expect(localStorage.getItem('trakio_exercise_favourites_v1')).toBeNull()
+    expect(localStorage.getItem('sb-project-auth-token')).toBeNull()
+    expect(getStoredSessionUser()).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it('clears the persisted session after a successful network sign-out too', async () => {
+    vi.stubGlobal('localStorage', makeStorage())
+    const future = Math.floor(Date.now() / 1000) + 3600
+    localStorage.setItem('sb-project-auth-token', JSON.stringify({
+      access_token: 'a', refresh_token: 'r', expires_at: future, user: { id: 'stored-1' },
+    }))
+    const { signOut, getStoredSessionUser } = await loadAuth()
+    authMock.signOut.mockResolvedValueOnce({ error: null })
+    await signOut()
+    expect(localStorage.getItem('sb-project-auth-token')).toBeNull()
+    expect(getStoredSessionUser()).toBeNull()
     vi.unstubAllGlobals()
   })
 })

@@ -121,12 +121,12 @@ authentication and Postgres data.
 
 | Layer | Choice |
 |---|---|
-| UI | React 19, React Router 6 |
+| UI | React 19, React Router 7 |
 | Language | TypeScript 5.9 (strict) |
 | Build | Vite 8, React Compiler |
 | Backend | Supabase: Postgres, Auth |
 | Styling | Plain CSS custom properties and inline styles |
-| Tests | Vitest |
+| Tests | Vitest, Playwright (browser E2E), PGlite (database) |
 | Lint | ESLint 9 flat config + `typescript-eslint` |
 
 ---
@@ -169,7 +169,7 @@ file.
 
 ### 3. Set up Supabase
 
-Apply the SQL migrations in `supabase/migrations/` **in filename order**:
+Apply the SQL migrations in `supabase/migrations/` **in filename order** (25 files):
 
 1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS policies and
    signup trigger (the historical baseline also created the legacy
@@ -223,6 +223,30 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order**:
 15. `20261226000001_remove_exercise_audio.sql` — removes the unused audio
     schema: drops `exercise_library.audio_url`, deletes legacy objects from the
     `exercise-audio` bucket, removes the bucket and drops its storage policies.
+16. `20261227000000_run_activities.sql` — rich run activities and splits/streams/
+    tombstones with owner-only RLS and write RPCs (see ARCHITECTURE.md).
+17. `20261228000000_run_activity_import_dedupe.sql` — replaces
+    `save_run_activity` so duplicate file/Health Connect imports return
+    `duplicate` instead of failing.
+18. `20261229000000_activity_type.sql` — adds `run`/`walk` activity type to
+    rich activities and mirrored free runs.
+19. `20261230000000_feature_requests.sql` — adds the Feature requests table
+    with owner-scoped insert/read policies.
+20. `20261231000000_validate_legacy_constraints.sql` — cleans legacy rows and
+    validates the NOT VALID constraints from migration 4.
+21. `20261231000001_exercise_library_limits.sql` — length/cardinality bounds
+    and a per-user insert rate limit on the shared exercise library.
+22. `20261231000002_feature_requests_hardening.sql` — hides creator UUIDs via a
+    `list_feature_requests` cursor RPC, adds submit rate limits, owner delete
+    and service-role moderation.
+23. `20261231000003_mode_state_versions.sql` — adds revisioned
+    `save_user_mode_state`/`delete_user_mode_state` RPCs with optimistic
+    conflict detection.
+24. `20261231000004_run_activity_timestamps.sql` — rejects far-future client
+    edit timestamps and returns `stale` for older edits.
+25. `20261231000005_account_deletion.sql` — security-definer
+    `delete_my_account()` RPC (deletes only `auth.uid()`; cascades remove all
+    user-owned rows).
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -287,6 +311,8 @@ Vite prints the local URL (normally `http://localhost:5173`).
 | `npm test` | Run the Vitest suite once |
 | `npm run test:db` | Apply all migrations to embedded Postgres (PGlite) and run schema/RLS tests — no Docker needed |
 | `npm run test:restore` | Export/restore dry run of all `public` tables between fresh migrated PGlite databases |
+| `npm run test:load` | Synthetic large-table load check (5k exercises, 50k slots, 5k runs, 2k requests) in PGlite |
+| `npm run test:e2e` | Playwright browser smoke suite against a local fake Supabase + Vite dev server |
 | `npm run test:integration` | Run the two-user RLS suite against the local Supabase stack (`db:start` + `db:reset` first) |
 | `npm run db:start` / `db:stop` / `db:reset` | Start / stop the local Supabase stack, re-apply migrations |
 | `npm run db:types` | Generate TypeScript database types from the local schema |
@@ -489,7 +515,16 @@ and auth verification.
 3. Deploy `dist/` to any static host. `public/_redirects` provides the SPA
    fallback (`/* /index.html 200`) for hosts that support it; configure an
    equivalent rewrite on other hosts.
-4. Add the production origin to Supabase Auth's Site URL and Redirect URLs.
+4. Serve the headers in `public/_headers` (CSP with hashed inline boot scripts,
+   HSTS, frame denial, nosniff, COOP, Referrer-Policy, Permissions-Policy).
+   Hosts that read `_headers` apply them automatically; configure the same
+   headers elsewhere. `vite.config.ts` keeps the boot-script hashes in sync at
+   build time and `node scripts/check-built-headers.mjs` verifies the built
+   `dist/_headers`.
+5. Add the production origin to Supabase Auth's Site URL and Redirect URLs.
+6. Optional crash telemetry: set `VITE_TELEMETRY_ENDPOINT` at build time to a
+   collector URL. Reports are off when unset and are scrubbed of routes,
+   identifiers, emails and tokens before sending (`src/lib/telemetry.ts`).
 
 Environment variables are read at build time, so changing them requires a new
 build.
@@ -510,7 +545,7 @@ off on a device.
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all sixteen migrations in order and confirm they succeed.
+- [ ] Apply all 25 migrations in order and confirm they succeed (see `docs/runbook.md` for backup and rollback).
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.
@@ -541,6 +576,13 @@ Run this once against the target Supabase project and deployment:
       or the library form, confirm it appears as a local draft, then publish it
       explicitly when online; confirm cancelling/discarding a draft leaves the
       shared library untouched.
+- [ ] Submit a feature request, confirm pagination/load older and that other
+      users cannot see creator UUIDs or delete someone else's request.
+- [ ] In **Settings → Delete account**, confirm the confirmation dialog, delete a
+      disposable account and verify its rows are gone and the app returns to
+      sign-in.
+- [ ] Confirm the deployed response carries the security headers from
+      `public/_headers` (CSP, HSTS, X-Frame-Options, nosniff, COOP).
 - [ ] Check light/dark themes, keyboard-only navigation, focus visibility and a
       narrow mobile viewport.
 
@@ -594,6 +636,10 @@ See `docs/release-checklist.md` and `docs/store-and-privacy.md`.
   contract, security policies, design system and local persistence keys.
 - [docs/decoupling.md](./docs/decoupling.md) — backend seam invariants, auth
   gateway, authorization checklist and export/restore runbook.
+- [docs/runbook.md](./docs/runbook.md) — backup/restore, incident response,
+  observability/alerting, account deletion and RPO/RTO.
+- [docs/observability.md](./docs/observability.md) — client error telemetry
+  contract and Supabase/CI operational signals.
 - [docs/native.md](./docs/native.md) — Capacitor Android/iOS Phase 1 setup,
   native runtime behaviour, build requirements, verification evidence and
   device checklist.

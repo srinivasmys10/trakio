@@ -169,3 +169,40 @@ describe('library drafts', () => {
       .toEqual({ default_sets: 3, default_reps: '10', name: 'n' })
   })
 })
+
+describe('offline mutation validation', () => {
+  it('ignores corrupted stored entries and keeps schema version on new mutations', async () => {
+    const { getOfflineStorage } = await import('./storage')
+    const good = await enqueueMutation('user-1', 'slot.remove', { id: 7 })
+    expect(good.schemaVersion).toBe(1)
+    await getOfflineStorage().put('mutations', 'user-1::broken', {
+      id: 'broken', userId: 'user-1', type: 'slot.remove', payload: null,
+      createdAt: 'not-a-number', attempts: 0, status: 'pending',
+    })
+    const list = await listMutations('user-1')
+    expect(list.map(item => item.id)).toEqual([good.id])
+  })
+
+  it('validates persisted payload shapes before replay', async () => {
+    const { validateMutationPayload } = await import('./mutationValidation')
+    const { replayMutation } = await import('./replay')
+    expect(validateMutationPayload('slot.remove', { id: 1 })).toBeNull()
+    expect(validateMutationPayload('slot.remove', { id: '1' })).toMatch(/slot id/)
+    expect(validateMutationPayload('day.complete', { weekStart: '2026-12-21', weekday: 'Funday', completed: true }))
+      .toMatch(/day completion/)
+    expect(validateMutationPayload('modeState.save', { modeId: 'gauge', payload: [] })).toMatch(/mode state/)
+    expect(validateMutationPayload('runActivity.update', {
+      activityId: 'a', title: 'Run', notes: null, rpe: null, clientUpdatedAt: '2026-12-21T00:00:00Z',
+    })).toBeNull()
+
+    await expect(replayMutation('user-1', {
+      id: 'm1', userId: 'user-1', type: 'slot.remove', payload: { id: 'bad' },
+      createdAt: 1, attempts: 0, status: 'pending', schemaVersion: 1,
+    })).rejects.toMatchObject({ code: 'validation', message: expect.stringMatching(/Invalid saved offline change/) })
+
+    await expect(replayMutation('user-1', {
+      id: 'm2', userId: 'user-1', type: 'slot.remove', payload: { id: 1 },
+      createdAt: 1, attempts: 0, status: 'pending', schemaVersion: 99,
+    })).rejects.toMatchObject({ code: 'validation', message: expect.stringMatching(/Unsupported saved offline change version/) })
+  })
+})

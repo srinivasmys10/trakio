@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import Icon from './Icon'
+import { reportError } from '../lib/telemetry'
 
 interface Props { children: ReactNode }
 interface State { hasError: boolean }
@@ -13,7 +14,11 @@ export default class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error('Render error caught by ErrorBoundary:', error, info)
+    reportError(error, {
+      source: 'react-error-boundary',
+      route: typeof location !== 'undefined' ? location.pathname : '/',
+      componentStack: info.componentStack ?? undefined,
+    })
   }
 
   render() {

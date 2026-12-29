@@ -11,6 +11,7 @@ import {
 } from './src/lib/offline/serviceWorkerSource'
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url))
+const appVersion = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version as string
 
 /** Self-hosted tesseract.js OCR assets, served from /ocr in dev and emitted on build. */
 const OCR_ASSET_FILES: Record<string, string> = {
@@ -143,10 +144,37 @@ function bootScripts(): Plugin {
   }
 }
 
+/** Keeps the built `_headers` CSP hashes in sync with the inline boot scripts. */
+function securityHeaders(): Plugin {
+  let outDir = path.resolve(projectRoot, 'dist')
+  return {
+    name: 'trakio-security-headers',
+    apply: 'build',
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir)
+    },
+    closeBundle() {
+      const headersPath = path.join(outDir, '_headers')
+      if (!existsSync(headersPath)) return
+      const hashes = [THEME_BOOT_SCRIPT, SNAPSHOT_BOOT_SCRIPT]
+        .map(source => `'sha256-${createHash('sha256').update(source).digest('base64')}'`)
+        .join(' ')
+      const html = readFileSync(headersPath, 'utf8')
+      const next = html.replace(
+        /script-src 'self'[^;]*;/,
+        `script-src 'self' ${hashes} 'wasm-unsafe-eval';`,
+      )
+      if (next !== html) writeFileSync(headersPath, next)
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(appVersion) },
   plugins: [
     bootScripts(),
+    securityHeaders(),
     ocrAssets(),
     serviceWorker(),
     react(),

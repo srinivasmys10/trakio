@@ -3,7 +3,7 @@
 import http from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { applyQuery, matches, parseFilters } from './postgrest.mjs'
-import { benchSession, benchUser, buildFixtures } from './fixtures.mjs'
+import { BENCH_USER_ID, benchSession, benchUser, buildFixtures } from './fixtures.mjs'
 
 const NUMERIC_ID_TABLES = new Set(['exercise_library', 'workout_plans', 'workout_day_completions', 'running_enrollments', 'free_runs'])
 
@@ -61,6 +61,27 @@ export function startMockSupabase({ port = 54399, latencyMs = 0 } = {}) {
 
     // ── RPC ──
     if (path === '/rest/v1/rpc/get_exercise_last_performed') return send(200, lastPerformed)
+    if (path === '/rest/v1/rpc/list_feature_requests') {
+      const body = (await readBody(req)) ?? {}
+      const limit = Math.min(100, Math.max(1, Number(body.p_limit) || 20))
+      let rows = [...(tables.feature_requests ?? [])]
+      if (body.p_before_created_at && body.p_before_id) {
+        rows = rows.filter(row =>
+          row.created_at < body.p_before_created_at
+          || (row.created_at === body.p_before_created_at && row.id < body.p_before_id))
+      }
+      rows = rows
+        .sort((a, b) => (a.created_at === b.created_at ? (a.id < b.id ? 1 : -1) : (a.created_at < b.created_at ? 1 : -1)))
+        .slice(0, limit)
+      return send(200, rows.map(row => ({
+        id: row.id,
+        body: row.body,
+        created_at: row.created_at,
+        mine: row.created_by === BENCH_USER_ID,
+      })))
+    }
+    if (path === '/rest/v1/rpc/save_user_mode_state') return send(200, { revision: 1, updated_at: new Date().toISOString() })
+    if (path === '/rest/v1/rpc/delete_user_mode_state') return send(200, null)
     if (path.startsWith('/rest/v1/rpc/')) return send(200, [])
 
     // ── Tables ──

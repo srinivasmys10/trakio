@@ -76,7 +76,7 @@ describe('cross-tab sync locking', () => {
 
     // The lease is written before the callback finishes.
     await Promise.resolve()
-    expect(JSON.parse(storage.getItem('trakio_offline_sync_lock_v1')!)).toEqual({ owner: 'tab-a', expires: 6000 })
+    expect(JSON.parse(storage.getItem('trakio_offline_sync_lock_v1')!)).toEqual({ owner: 'tab-a', nonce: expect.any(String), expires: 6000 })
 
     await expect(withSyncLock(async () => 'second', {
       locks: null, storage, now: () => 1000, owner: 'tab-b',
@@ -85,6 +85,31 @@ describe('cross-tab sync locking', () => {
     gate.resolve()
     await expect(first).resolves.toEqual({ acquired: true, value: 'done' })
     expect(storage.getItem('trakio_offline_sync_lock_v1')).toBeNull()
+  })
+
+  it('loses the fallback lock if another writer overwrites it before the settle check', async () => {
+    const store = new Map<string, string>()
+    let writes = 0
+    const storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = {
+      getItem: key => store.get(key) ?? null,
+      setItem: (key, value) => {
+        store.set(key, value)
+        writes += 1
+        if (writes === 1) {
+          // Simulate tab B racing in with its own lease before tab A re-reads.
+          store.set(key, JSON.stringify({ owner: 'tab-b', nonce: 'other', expires: 9000 }))
+        }
+      },
+      removeItem: key => { store.delete(key) },
+    }
+    const ran = vi.fn(async () => 'should not run')
+    await expect(withSyncLock(ran, {
+      locks: null, storage, now: () => 1000, owner: 'tab-a', leaseMs: 5000, settleMs: 5,
+    })).resolves.toEqual({ acquired: false })
+    expect(ran).not.toHaveBeenCalled()
+    expect(JSON.parse(storage.getItem('trakio_offline_sync_lock_v1')!)).toEqual({
+      owner: 'tab-b', nonce: 'other', expires: 9000,
+    })
   })
 
   it('takes over an expired lease and allows the same owner to continue', async () => {

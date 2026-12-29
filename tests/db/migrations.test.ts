@@ -43,6 +43,12 @@ describe('migrations', () => {
       '20261228000000_run_activity_import_dedupe.sql',
       '20261229000000_activity_type.sql',
       '20261230000000_feature_requests.sql',
+      '20261231000000_validate_legacy_constraints.sql',
+      '20261231000001_exercise_library_limits.sql',
+      '20261231000002_feature_requests_hardening.sql',
+      '20261231000003_mode_state_versions.sql',
+      '20261231000004_run_activity_timestamps.sql',
+      '20261231000005_account_deletion.sql',
     ])
   })
 
@@ -68,6 +74,29 @@ describe('migrations', () => {
       'marathon_completions.user_id': 'uuid',
       'exercise_favourites.user_id': 'uuid',
     })
+  })
+
+  it('validates the legacy expand/contract constraints', async () => {
+    const rows = await queryAsSuperuser<{ conname: string; convalidated: boolean }>(
+      db,
+      `select conname, convalidated from pg_constraint
+        where conname in (
+          'exercise_library_name_not_blank',
+          'exercise_library_default_sets_positive',
+          'exercise_library_sort_order_nonnegative',
+          'workout_plans_custom_sets_positive',
+          'workout_plans_notes_length'
+        )
+        order by conname`,
+    )
+    expect(rows.map(row => row.conname)).toEqual([
+      'exercise_library_default_sets_positive',
+      'exercise_library_name_not_blank',
+      'exercise_library_sort_order_nonnegative',
+      'workout_plans_custom_sets_positive',
+      'workout_plans_notes_length',
+    ])
+    expect(rows.every(row => row.convalidated === true)).toBe(true)
   })
 
   it('drop the legacy completed boolean after the contract migration', async () => {
@@ -718,46 +747,62 @@ describe('mode-native state migration', () => {
     }
   })
 
-  it('stores mode state per user and per mode, privately', async () => {
+  it('stores versioned mode state per user and per mode, privately', async () => {
     await signInAs(db, USER_A)
-    await db.query(
-      `insert into public.user_mode_state (mode_id, payload) values ('fieldlab', $1)`,
-      [JSON.stringify(payload)],
-    )
-    await db.query(
-      `insert into public.user_mode_state (mode_id, payload) values ('gauge', $1)`,
-      [JSON.stringify({ checkIns: { '2026-12-25': { date: '2026-12-25', sleep: 2, energy: 2, freshness: 3 } } })],
-    )
-    const own = await db.query<{ mode_id: string; payload: unknown }>(
-      'select mode_id, payload from public.user_mode_state order by mode_id',
+    const saved = async (mode: string, value: unknown, expected: number | null = null) =>
+      (await db.query<{ r: Record<string, unknown> }>(
+        'select public.save_user_mode_state($1, $2::jsonb, $3::bigint) as r',
+        [mode, JSON.stringify(value), expected],
+      )).rows[0]!.r
+
+    const first = await saved('fieldlab', payload)
+    expect(first.status).toBe('saved')
+    expect(first.revision).toBe(1)
+    const gauge = await saved('gauge', { checkIns: { '2026-12-25': { date: '2026-12-25', sleep: 2, energy: 2, freshness: 3 } } })
+    expect(gauge.revision).toBe(1)
+
+    const own = await db.query<{ mode_id: string; payload: unknown; revision: number }>(
+      'select mode_id, payload, revision from public.user_mode_state order by mode_id',
     )
     expect(own.rows.map(row => row.mode_id)).toEqual(['fieldlab', 'gauge'])
     expect(own.rows[0]?.payload).toEqual(payload)
+    expect(own.rows[0]?.revision).toBe(1)
 
-    // Upsert on the composite key replaces only that mode's payload.
-    await db.query(
-      `insert into public.user_mode_state (mode_id, payload) values ('fieldlab', $1)
-       on conflict (user_id, mode_id) do update set payload = excluded.payload, updated_at = now()`,
-      [JSON.stringify({ experiments: [] })],
+    // Stale writes get a conflict with the current server copy instead of clobbering it.
+    const stale = await saved('fieldlab', { experiments: [] }, 0)
+    expect(stale.status).toBe('conflict')
+    expect(stale.payload).toEqual(payload)
+    expect(stale.revision).toBe(1)
+
+    // Valid expected revision replaces only that mode's payload and bumps revision.
+    const second = await saved('fieldlab', { experiments: [] }, 1)
+    expect(second.status).toBe('saved')
+    expect(second.revision).toBe(2)
+    const after = await db.query<{ payload: unknown; mode_id: string }>(
+      `select mode_id, payload from public.user_mode_state where mode_id = 'fieldlab'`,
     )
-    const afterUpsert = await db.query<{ payload: unknown }>(
-      `select payload from public.user_mode_state where mode_id = 'fieldlab'`,
-    )
-    expect(afterUpsert.rows).toEqual([{ payload: { experiments: [] } }])
+    expect(after.rows).toEqual([{ mode_id: 'fieldlab', payload: { experiments: [] } }])
 
     // Invalid payload shapes and unknown modes are refused.
     await expectRejected(db.query(
-      `insert into public.user_mode_state (mode_id, payload) values ('fieldlab', '[]')`,
+      `select public.save_user_mode_state('fieldlab', '[]'::jsonb, null)`,
     ))
     await expectRejected(db.query(
-      `insert into public.user_mode_state (mode_id, payload) values ('not-a-mode', $1)`,
+      `select public.save_user_mode_state('not-a-mode', $1::jsonb, null)`,
       [JSON.stringify(payload)],
     ))
 
-    // Another user cannot read or touch A's rows, and cannot write on A's behalf.
+    // Direct table writes are revoked; another user cannot read or touch A's rows.
+    await expectRejected(db.query(
+      `insert into public.user_mode_state (mode_id, payload) values ('gauge', $1)`,
+      [JSON.stringify(payload)],
+    ))
     await signInAs(db, USER_B)
     expect((await db.query('select * from public.user_mode_state')).rows).toEqual([])
-    await db.query(`delete from public.user_mode_state`)
+    const bDelete = await db.query<{ r: Record<string, unknown> }>(
+      `select public.delete_user_mode_state('fieldlab', 2) as r`,
+    )
+    expect(bDelete.rows[0]!.r).toEqual({ status: 'deleted' })
     const remaining = await queryAsSuperuser<{ user_id: string; mode_id: string }>(
       db, 'select user_id, mode_id from public.user_mode_state order by mode_id',
     )
@@ -765,17 +810,20 @@ describe('mode-native state migration', () => {
       { user_id: USER_A, mode_id: 'fieldlab' },
       { user_id: USER_A, mode_id: 'gauge' },
     ])
-    await expectRejected(db.query(
-      `insert into public.user_mode_state (user_id, mode_id, payload) values ($1, 'gauge', $2)`,
-      [USER_A, JSON.stringify(payload)],
-    ))
 
-    // Each user can remove a single mode without affecting the others.
+    // Stale delete conflicts; matching revision removes one mode without affecting others.
     await signInAs(db, USER_A)
-    await db.query(`delete from public.user_mode_state where mode_id = 'fieldlab'`)
+    const staleDelete = await db.query<{ r: Record<string, unknown> }>(
+      `select public.delete_user_mode_state('fieldlab', 1) as r`,
+    )
+    expect(staleDelete.rows[0]!.r.status).toBe('conflict')
+    const deleted = await db.query<{ r: Record<string, unknown> }>(
+      `select public.delete_user_mode_state('fieldlab', 2) as r`,
+    )
+    expect(deleted.rows[0]!.r).toEqual({ status: 'deleted' })
     const left = await db.query<{ mode_id: string }>('select mode_id from public.user_mode_state')
     expect(left.rows).toEqual([{ mode_id: 'gauge' }])
-    await db.query(`delete from public.user_mode_state`)
+    await queryAsSuperuser(db, 'delete from public.user_mode_state')
   })
 })
 

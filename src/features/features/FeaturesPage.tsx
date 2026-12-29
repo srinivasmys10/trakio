@@ -31,7 +31,9 @@ export default function FeaturesPage() {
   const tab: Tab = searchParams.get('tab') === 'changelog' ? 'changelog' : 'requests'
 
   const [requests, setRequests] = useState<FeatureRequest[] | null>(null)
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const loadIdRef = useRef(0)
@@ -50,8 +52,11 @@ export default function FeaturesPage() {
     setLoading(true)
     setError(null)
     try {
-      const items = await loadFeatureRequests()
-      if (loadIdRef.current === loadId) setRequests(items)
+      const page = await loadFeatureRequests()
+      if (loadIdRef.current === loadId) {
+        setRequests(page.items)
+        setNextCursor(page.nextCursor)
+      }
     } catch (e: unknown) {
       if (loadIdRef.current === loadId) {
         setError(toErrorMessage(e, 'Could not load feature requests. Please try again.'))
@@ -65,6 +70,28 @@ export default function FeaturesPage() {
     void load()
     return () => { loadIdRef.current += 1 }
   }, [load])
+
+  const loadMore = useCallback(async () => {
+    if (!nextCursor || loadingMore) return
+    const loadId = loadIdRef.current
+    setLoadingMore(true)
+    setError(null)
+    try {
+      const page = await loadFeatureRequests(nextCursor)
+      if (loadIdRef.current !== loadId) return
+      setRequests(current => [
+        ...(current ?? []),
+        ...page.items.filter(item => !(current ?? []).some(existing => existing.id === item.id)),
+      ])
+      setNextCursor(page.nextCursor)
+    } catch (e: unknown) {
+      if (loadIdRef.current === loadId) {
+        setError(toErrorMessage(e, 'Could not load more feature requests. Please try again.'))
+      }
+    } finally {
+      if (loadIdRef.current === loadId) setLoadingMore(false)
+    }
+  }, [nextCursor, loadingMore])
 
   // A request sent from Settings while this page is already open.
   useEffect(() => subscribeFeatureRequestAdded(request => {
@@ -162,17 +189,31 @@ export default function FeaturesPage() {
           {loading && requests === null ? (
             <div className="ft-state" role="status">Loading feature requests…</div>
           ) : requests !== null && requests.length > 0 ? (
-            <ul className="ft-request-list">
-              {requests.map(request => (
-                <li key={request.id} className="ft-request">
-                  <p className="ft-request__body">{request.body}</p>
-                  <div className="ft-request__meta">
-                    <time dateTime={request.createdAt}>{requestDate(request.createdAt)}</time>
-                    {request.mine ? <span className="ft-chip">You</span> : null}
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="ft-request-list">
+                {requests.map(request => (
+                  <li key={request.id} className="ft-request">
+                    <p className="ft-request__body">{request.body}</p>
+                    <div className="ft-request__meta">
+                      <time dateTime={request.createdAt}>{requestDate(request.createdAt)}</time>
+                      {request.mine ? <span className="ft-chip">You</span> : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {nextCursor ? (
+                <div className="ft-more">
+                  <button
+                    type="button"
+                    className="ft-btn"
+                    disabled={loadingMore}
+                    onClick={() => { void loadMore() }}
+                  >
+                    {loadingMore ? 'Loading older requests…' : 'Load older requests'}
+                  </button>
+                </div>
+              ) : null}
+            </>
           ) : !error ? (
             <div className="ft-state">
               <span className="ft-state__icon" aria-hidden="true"><Icon name="spark" size={26} /></span>

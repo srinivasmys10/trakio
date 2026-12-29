@@ -257,6 +257,18 @@ describe('editing details', () => {
     })
   })
 
+  it('reports a conflict when the server has a newer edit', async () => {
+    const { activity, stream } = sample()
+    await saveRunActivity({ activity, stream })
+    await updateRunActivityDetails(ID_1, { title: 'Tempo' })
+    const edit = (await queued())[1]
+    supabaseMock.rpc.mockResolvedValueOnce({ data: { status: 'stale' }, error: null })
+    await expect(replayMutation(USER, edit)).rejects.toMatchObject({
+      code: 'conflict',
+      message: expect.stringMatching(/changed on another device/),
+    })
+  })
+
   it('rejects invalid details and unknown runs', async () => {
     const { activity, stream } = sample()
     await saveRunActivity({ activity, stream })

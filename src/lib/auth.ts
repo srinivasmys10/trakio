@@ -120,8 +120,10 @@ export async function signOut(): Promise<void> {
   } catch (e: unknown) {
     resultError = e
   } finally {
-    // Always wipe device-local data even if the network sign-out request fails,
-    // so the next account on a shared device cannot see the previous user.
+    // Always wipe the persisted auth session and device-local data even if the
+    // network sign-out request fails, so the next account on a shared device
+    // cannot see the previous user and the app does not rehydrate this one.
+    supabaseAuthGateway.clearStoredSession()
     clearLocalUserData()
     cachedUserId = null
     try {

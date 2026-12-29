@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { appError, isAppError } from '../errors'
 
 const { supabaseMock } = vi.hoisted(() => ({
-  supabaseMock: { from: vi.fn() },
+  supabaseMock: { from: vi.fn(), rpc: vi.fn() },
 }))
 
 vi.mock('../supabase', () => ({ supabase: supabaseMock }))
@@ -83,6 +83,7 @@ beforeEach(() => {
   resetOfflineStorageForTests()
   calls = []
   responses.length = 0
+  supabaseMock.rpc.mockResolvedValue({ data: { status: 'saved', revision: 1 }, error: null })
   mockSupabase()
 })
 
@@ -315,21 +316,31 @@ describe('queued preferences and mode state replay', () => {
     expect(opsFor(callsFor('hidden_exercises', 'delete')[0], 'eq')[1]).toEqual(['exercise_id', 31])
   })
 
-  it('upserts mode state with last-write-wins and deletes only the requested mode', async () => {
+  it('saves versioned mode state via RPC, reports conflicts and deletes only the requested mode', async () => {
+    supabaseMock.rpc.mockResolvedValueOnce({ data: { status: 'saved', revision: 2 }, error: null })
     await replayMutation('user-1', await mutation(MUTATION_TYPES.modeStateSave, {
-      modeId: 'gauge', payload: { v: 2, checkIns: { monday: true } },
+      modeId: 'gauge', payload: { v: 2, checkIns: { monday: true } }, expectedRevision: 1,
     }))
-    const saveCall = callsFor('user_mode_state', 'upsert')[0]
-    const [row, options] = opsFor(saveCall, 'upsert')[0] as [Record<string, unknown>, Record<string, unknown>]
-    expect(options).toEqual({ onConflict: 'user_id,mode_id' })
-    expect(row).toMatchObject({
-      user_id: 'user-1', mode_id: 'gauge', payload: { v: 2, checkIns: { monday: true } },
+    expect(supabaseMock.rpc).toHaveBeenCalledWith('save_user_mode_state', {
+      p_mode_id: 'gauge', p_payload: { v: 2, checkIns: { monday: true } }, p_expected_revision: 1,
     })
 
-    await replayMutation('user-1', await mutation(MUTATION_TYPES.modeStateDelete, { modeId: 'gauge' }))
-    const deleteCall = callsFor('user_mode_state', 'delete')[0]
-    expect(opsFor(deleteCall, 'eq')[0]).toEqual(['user_id', 'user-1'])
-    expect(opsFor(deleteCall, 'eq')[1]).toEqual(['mode_id', 'gauge'])
+    supabaseMock.rpc.mockResolvedValueOnce({
+      data: { status: 'conflict', revision: 3, payload: { v: 3 } }, error: null,
+    })
+    const conflict = await replayMutation('user-1', await mutation(MUTATION_TYPES.modeStateSave, {
+      modeId: 'gauge', payload: { v: 2 }, expectedRevision: 1,
+    }, 'mutation-2')).catch((error: unknown) => error)
+    expect(isAppError(conflict)).toBe(true)
+    expect((conflict as Error).message).toMatch(/changed on another device/)
+
+    supabaseMock.rpc.mockResolvedValueOnce({ data: { status: 'deleted' }, error: null })
+    await replayMutation('user-1', await mutation(MUTATION_TYPES.modeStateDelete, {
+      modeId: 'gauge', expectedRevision: 3,
+    }, 'mutation-3').then(m => m))
+    expect(supabaseMock.rpc).toHaveBeenLastCalledWith('delete_user_mode_state', {
+      p_mode_id: 'gauge', p_expected_revision: 3,
+    })
   })
 
   it('rejects oversized mode payloads without touching the network or unknown mutation types', async () => {

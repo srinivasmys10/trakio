@@ -11,6 +11,9 @@ import { startNativeRuntime, hideNativeSplash } from './lib/native/runtime'
 import { isNativeApp, shouldRegisterServiceWorker } from './lib/native/platform'
 import { registerNativeBackHandler } from './lib/native/navigation'
 import NativeBackHandler from './components/NativeBackHandler'
+import { initTelemetry } from './lib/telemetry'
+
+initTelemetry()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Root element not found')
