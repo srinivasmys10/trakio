@@ -25,10 +25,30 @@ function toBackendSession(
   }
 }
 
+function storedSessionKey(): string {
+  return `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token`
+}
+
+function clearStoredAuthToken(): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    const key = storedSessionKey()
+    localStorage.removeItem(key)
+    // Newer supabase-js versions can split large sessions into key.0, key.1, …
+    for (let i = 0; i < 16; i++) {
+      const chunk = `${key}.${i}`
+      if (localStorage.getItem(chunk) === null) break
+      localStorage.removeItem(chunk)
+    }
+  } catch {
+    /* localStorage can be unavailable (private mode / native shell) */
+  }
+}
+
 function readStoredSession(): BackendAuthSession | null {
   try {
     if (typeof localStorage === 'undefined') return null
-    const key = `sb-${new URL(supabaseUrl).hostname.split('.')[0]}-auth-token`
+    const key = storedSessionKey()
     const raw = localStorage.getItem(key)
     if (!raw) return null
     const parsed = JSON.parse(raw) as {
@@ -88,9 +108,25 @@ export const supabaseAuthGateway: AuthGateway = {
   },
 
   async signOut() {
-    const { error } = await supabase.auth.signOut()
+    let error: unknown = null
+    try {
+      const result = await supabase.auth.signOut()
+      error = result.error
+    } catch (e: unknown) {
+      error = e
+    }
+    if (error) {
+      // Network/revoke failure must still sign this device out. `local` clears
+      // supabase-js's in-memory session and storage without another request.
+      try {
+        await supabase.auth.signOut({ scope: 'local' })
+      } catch { /* storage removal below is the final fallback */ }
+      clearStoredAuthToken()
+    }
     return { error }
   },
+
+  clearStoredSession: clearStoredAuthToken,
 
   async getUser() {
     const { data, error } = await supabase.auth.getUser()

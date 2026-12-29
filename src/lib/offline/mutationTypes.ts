@@ -106,10 +106,13 @@ export interface HiddenSetPayload {
 export interface ModeStateSavePayload {
   modeId: string
   payload: unknown
+  /** Server revision the offline edit was based on; null when unknown. */
+  expectedRevision?: number | null
 }
 
 export interface ModeStateDeletePayload {
   modeId: string
+  expectedRevision?: number | null
 }
 
 /** Upload a locally saved rich run. The activity and stream are read from local storage at replay time. */

@@ -24,7 +24,7 @@ removed.
 
 | Layer | Choice |
 |---|---|
-| UI | React 19 (function components + hooks), React Router 6 |
+| UI | React 19 (function components + hooks), React Router 7 |
 | Language | TypeScript 5.9 (strict project references) |
 | Build | Vite 8 + `@vitejs/plugin-react` + React Compiler (Babel preset) |
 | Styling | Plain CSS custom properties + inline style objects (no CSS framework) |
@@ -47,11 +47,13 @@ trakio/
 ├── spikes/                    # throwaway M0 spike kit (not built, linted or shipped)
 ├── docs/
 │   ├── SSR_PLAN.md            # server-rendering plan
-│   └── decoupling.md          # backend boundary invariants + export/restore runbook
+│   ├── decoupling.md          # backend boundary invariants + export/restore runbook
+│   ├── runbook.md             # backup/restore, incident, observability, RPO/RTO
+│   └── observability.md       # privacy-scrubbed telemetry + alerts
 ├── scripts/db/
 │   └── export-restore-dry-run.mjs  # PGlite export/restore verification
 ├── supabase/
-│   └── migrations/            # schema/RLS/triggers/RPC, 16 migrations in order
+│   └── migrations/            # schema/RLS/triggers/RPC, 25 migrations in order
 ├── src/
 │   ├── main.tsx               # StrictMode > BrowserRouter > App
 │   ├── App.tsx                # auth gate, shell, routes, feature registry
@@ -84,7 +86,13 @@ trakio/
 │   │   ├── marathonProgress.ts# server per-plan, date-keyed progress + legacy import
 │   │   ├── exerciseLibrary.ts # exercise_library CRUD + offline drafts
 │   │   ├── workoutBuilder.ts  # focus-based day/week exercise selection
-│   │   ├── workoutPlan.ts     # workout slots, day completions, heatmap
+│   │   ├── workoutPlan.ts     # workout slots and day completions (re-exports activity/last-performed)
+│   │   ├── workoutPlanCache.ts # offline read-cache helpers for planner weeks
+│   │   ├── workoutSlotMutations.ts # update/remove slot with offline queueing
+│   │   ├── workoutActivity.ts # heatmap activity range + cache
+│   │   ├── workoutLastPerformed.ts # last-performed cache + listener
+│   │   ├── telemetry.ts       # opt-in privacy-scrubbed client error reporting
+│   │   ├── deleteAccount.ts   # delete_my_account RPC + local cleanup
 │   │   ├── running/           # GPS track engine (pure): accuracy rules, splits, auto-pause, stream codec
 │   │   └── offline/           # IndexedDB cache/queue/drafts, replay, sync, SW source
 │   ├── hooks/
@@ -688,6 +696,30 @@ Apply in filename order:
     immutable; and `free_runs` triggers so the existing run form can only
     edit a mirrored run's notes and deleting it deletes the activity. See
     "Rich run activities" below.
+17. `20261228000000_run_activity_import_dedupe.sql` — replaces
+    `save_run_activity` to return `duplicate` for a second import of the same
+    source/file under a different id.
+18. `20261229000000_activity_type.sql` — additive: `activity_type`
+    (`run`/`walk`) on rich activities and mirrored free runs.
+19. `20261230000000_feature_requests.sql` — additive: `feature_requests` table
+    with authenticated insert/read and cascade on account deletion.
+20. `20261231000000_validate_legacy_constraints.sql` — cleans legacy offender
+    rows and validates the constraints added NOT VALID in migration 4.
+21. `20261231000001_exercise_library_limits.sql` — server-side length and
+    cardinality limits plus a per-user insert rate limit on the shared library.
+22. `20261231000002_feature_requests_hardening.sql` — hides creator UUIDs
+    (column grants + `list_feature_requests` cursor RPC with a 50-row cap),
+    adds 5/hour + 20/day submit limits, owner delete and a service-role
+    moderation RPC.
+23. `20261231000003_mode_state_versions.sql` — adds `revision` to
+    `user_mode_state`; direct writes are revoked and writes go through
+    `save_user_mode_state`/`delete_user_mode_state` RPCs with optimistic
+    conflict detection.
+24. `20261231000004_run_activity_timestamps.sql` — rejects client edit
+    timestamps more than 5 minutes ahead and reports older edits as `stale`.
+25. `20261231000005_account_deletion.sql` — security-definer
+    `delete_my_account()` RPC that deletes only the caller's `auth.users` row;
+    existing cascades/set-nulls remove all owned data.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -1007,7 +1039,8 @@ re-implement local-time arithmetic.
   fails. In-flight last-performed loads are invalidated so a late response
   cannot repopulate a cache for the next account.
 - `ErrorBoundary` catches render errors in route content; lazy routes show a
-  polite loading fallback.
+  polite loading fallback. Uncaught errors and rejections are reported through
+  the opt-in, privacy-scrubbed telemetry module (`src/lib/telemetry.ts`).
 
 ### Offline support and sync
 
@@ -1038,8 +1071,11 @@ re-implement local-time arithmetic.
 - **Sync triggers and locking.** `lib/offline/sync.ts` runs on app start, on
   `online`, on focus/visibility, and debounced after writes. It does not rely
   on Background Sync. `navigator.locks` (with an `ifAvailable` lock) prevents
-  concurrent replay across tabs, falling back to a localStorage lease with
-  expiry and then an in-memory lock.
+  concurrent replay across tabs, falling back to a localStorage lease owned by
+  an owner+nonce with a settle re-read, heartbeat renewal and ownership-checked
+  release, then an in-memory lock. Persisted mutations are validated against
+  their schema and version (`lib/offline/mutationValidation.ts`, schema version
+  1); malformed or unsupported records are dropped before replay.
 - **Drafts and explicit publishing.** New shared library exercises created
   offline or after an ambiguous network failure become local drafts with
   negative IDs and `is_draft: true`; they are never queued for silent
@@ -1074,7 +1110,17 @@ npm test          # vitest run
   missing. Use `.env.example` as the template. Never put a service-role key in
   the client.
 - `npm run test:db` runs migration/RLS checks in PGlite; `npm run test:restore`
-  performs the export/restore dry run documented in `docs/decoupling.md`.
+  performs the export/restore dry run documented in `docs/decoupling.md`;
+  `npm run test:load` runs the synthetic large-table load check;
+  `npm run test:e2e` runs the Playwright browser smoke suite against the fake
+  Supabase mock (`e2e/`).
+- `public/_headers` carries the production CSP and security headers. The CSP
+  hashes for the inline snapshot boot script are synchronised by
+  `vite.config.ts`; `tests/unit/securityHeaders.test.ts` and
+  `scripts/check-built-headers.mjs` fail on drift.
+- Crash telemetry is opt-in via `VITE_TELEMETRY_ENDPOINT`; payloads are rebuilt
+  from an allowlist and scrubbed (`src/lib/telemetry.ts`). See
+  `docs/observability.md`.
 - Deploy the static `dist/` output. `public/_redirects` provides the SPA
   fallback; other hosts need an equivalent rewrite to `index.html`.
 - Environment variables are injected at build time.

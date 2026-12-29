@@ -1,11 +1,19 @@
 import { supabase } from '../supabase'
 import { runDb } from '../db'
 import { appError } from '../errors'
-import { MAX_MODE_STATE_BYTES } from '../modeState'
+import { MAX_MODE_STATE_BYTES, rememberModeRevision } from '../modeState'
 import type { Json } from '../../types/json'
 import type { Weekday } from '../../types'
 import type { WorkoutPlanRowWithExercise } from '../../types/rows'
-import type { OfflineMutation } from './queue'
+import { OFFLINE_MUTATION_SCHEMA_VERSION, type OfflineMutation } from './queue'
+import { validateMutationPayload } from './mutationValidation'
+import type { ModeId } from '../modeIds'
+
+interface ModeStateRpcResult {
+  status?: string
+  revision?: number | null
+  payload?: Json | null
+}
 import {
   MUTATION_TYPES,
   type DayClearPayload,
@@ -178,6 +186,12 @@ async function applyRunActivitySave(userId: string, payload: RunActivitySavePayl
 }
 
 export async function replayMutation(userId: string, mutation: OfflineMutation): Promise<void> {
+  if (mutation.schemaVersion !== undefined && mutation.schemaVersion !== OFFLINE_MUTATION_SCHEMA_VERSION) {
+    throw appError('validation', `Unsupported saved offline change version: ${mutation.schemaVersion}`)
+  }
+  const validation = validateMutationPayload(mutation.type, mutation.payload)
+  if (validation === 'unknown-type') throw appError('validation', `Unknown offline change: ${mutation.type}`)
+  if (validation) throw appError('validation', `Invalid saved offline change (${mutation.type}): ${validation}`)
   const payload = mutation.payload as Record<string, unknown>
   switch (mutation.type) {
     case MUTATION_TYPES.slotAdd:
@@ -554,39 +568,42 @@ export async function replayMutation(userId: string, mutation: OfflineMutation):
       if (!isPlainObject(data.payload) || byteLength(JSON.stringify(data.payload)) > MAX_MODE_STATE_BYTES) {
         throw appError('validation', 'That mode data could not be saved because it is too large.')
       }
-      await runDb<null>(
+      const result = await runDb<ModeStateRpcResult>(
         async () => {
-          const { error } = await supabase
-            .from('user_mode_state')
-            .upsert(
-              {
-                user_id: userId,
-                mode_id: data.modeId,
-                payload: data.payload as Json,
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: 'user_id,mode_id' },
-            )
-          return { data: null, error }
+          const { data: rpcData, error } = await supabase.rpc('save_user_mode_state', {
+            p_mode_id: data.modeId,
+            p_payload: data.payload as Json,
+            p_expected_revision: data.expectedRevision ?? null,
+          })
+          return { data: (rpcData as ModeStateRpcResult | null) ?? {}, error }
         },
         { fallback: 'Could not sync your mode data. Please try again.' },
       )
+      if (result.status === 'conflict') {
+        await rememberModeRevision(userId, data.modeId as ModeId, typeof result.revision === 'number' ? result.revision : null)
+        throw appError('conflict', 'Your saved mode data changed on another device. Reload it and try again.')
+      }
+      if (typeof result.revision === 'number') await rememberModeRevision(userId, data.modeId as ModeId, result.revision)
       return
     }
 
     case MUTATION_TYPES.modeStateDelete: {
       const data = payload as unknown as ModeStateDeletePayload
-      await runDb<null>(
+      const result = await runDb<ModeStateRpcResult>(
         async () => {
-          const { error } = await supabase
-            .from('user_mode_state')
-            .delete()
-            .eq('user_id', userId)
-            .eq('mode_id', data.modeId)
-          return { data: null, error }
+          const { data: rpcData, error } = await supabase.rpc('delete_user_mode_state', {
+            p_mode_id: data.modeId,
+            p_expected_revision: data.expectedRevision ?? null,
+          })
+          return { data: (rpcData as ModeStateRpcResult | null) ?? {}, error }
         },
         { fallback: 'Could not sync your mode data. Please try again.' },
       )
+      if (result.status === 'conflict') {
+        await rememberModeRevision(userId, data.modeId as ModeId, typeof result.revision === 'number' ? result.revision : null)
+        throw appError('conflict', 'Your saved mode data changed on another device. Reload it and try again.')
+      }
+      await rememberModeRevision(userId, data.modeId as ModeId, null)
       return
     }
 
@@ -609,6 +626,9 @@ export async function replayMutation(userId: string, mutation: OfflineMutation):
         { fallback: 'Could not sync that run update. Please try again.' },
       )
       if (result?.status === 'deleted') await forgetDeletedRun(userId, data.activityId)
+      if (result?.status === 'stale') {
+        throw appError('conflict', 'That run was changed on another device. Reload it and try again.')
+      }
       return
     }
 

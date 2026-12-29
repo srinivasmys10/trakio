@@ -84,6 +84,12 @@ export function buildFixtures(now = new Date()) {
       free_runs: [],
       arcade_xp_events: [],
       saved_week_splits: [],
+      feature_requests: Array.from({ length: 25 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+        body: `Feature request ${i + 1}`,
+        created_by: BENCH_USER_ID,
+        created_at: new Date(Date.UTC(2026, 0, 25 - i, 12, 0, 0)).toISOString(),
+      })),
     },
     lastPerformed: [...lastDone].map(([exercise_id, last_performed]) => ({ exercise_id, last_performed })),
   }

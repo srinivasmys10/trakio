@@ -10,8 +10,12 @@ npx tsc -b
 npm test -- --run            # unit + field-trace replay
 npm run lint
 npm run build
-npm run test:db              # migrations, RLS (two users), save/dedupe RPCs
-npm run test:restore
+npm run test:db              # 25 migrations, RLS (two users), RPCs/triggers/limits
+npm run test:restore         # export/restore dry run (25 migrations)
+npm run test:load            # synthetic large-table query budget check
+npm run test:e2e             # Playwright browser smoke (needs Chrome/Chromium)
+node scripts/check-built-headers.mjs
+npm audit --omit=dev --audit-level=high
 npm run test:integration     # RLS through PostgREST, local Supabase stack
 npm run android:sync && (cd android && ./gradlew assembleRelease lint)
 npm run ios:sync             # then Product → Archive in Xcode
@@ -35,10 +39,13 @@ npm run ios:sync             # then Product → Archive in Xcode
 
 ## 3. Security review
 
-- [ ] RLS: every new table (`run_activities`, splits, streams, tombstones) — covered by `tests/db/runActivities.test.ts` cross-user cases; re-run against the production schema.
-- [ ] RPCs are `security invoker` and check `auth.uid()`; `save_run_activity` refuses another user's id.
-- [ ] No route data in logs, analytics or crash reports.
+- [ ] RLS: every new table (`run_activities`, splits, streams, tombstones, `feature_requests`, `user_mode_state` revisions) — covered by DB tests; re-run against the production schema.
+- [ ] RPCs check `auth.uid()`; owner-limited security-definer RPCs (`delete_my_account`, `list_feature_requests`, `save_user_mode_state`, `delete_user_mode_state`, `save_run_activity`, `moderate_delete_feature_request`) are tested for cross-user denial. `moderate_delete_feature_request` is executable only by `service_role`.
+- [ ] Feature requests expose `mine` instead of creator UUIDs through `list_feature_requests`; direct selects are limited to `id, body, created_at`.
+- [ ] Production response includes the `public/_headers` CSP/security headers; inline boot-script hashes match `snapshotBoot.ts` (`tests/unit/securityHeaders.test.ts` + `scripts/check-built-headers.mjs`).
+- [ ] Error telemetry is off unless `VITE_TELEMETRY_ENDPOINT` is intentionally set; payload scrubbing tests pass and no route/user/token data is sent.
 - [ ] Field-test diagnostics off by default; exported traces only via the user's share sheet.
+- [ ] Backup/PITR and Supabase alerts configured per `docs/runbook.md` and `docs/observability.md`; RPO/RTO acknowledged.
 
 ## 4. Field validation sign-off
 
@@ -50,6 +57,8 @@ npm run ios:sync             # then Product → Archive in Xcode
 ## 5. Store submissions
 
 - [ ] Privacy policy published with the sections in `docs/store-and-privacy.md`; URL in `trakio_privacy_url`.
+- [ ] In-app account deletion (`Settings → Delete account`) tested on a disposable account; confirm rows are removed and the app returns to the auth gate.
+- [ ] Shared exercise-library retention after account deletion matches the privacy policy.
 - [ ] Play: Data safety, foreground-service (location) declaration with video, Health Connect declaration (R2).
 - [ ] Play: internal testing → closed testing (≥ 2 weeks, 12+ testers if the account requires it) → staged production rollout 10% → 50% → 100%, watching crash-free rate and ANRs.
 - [ ] App Store: privacy labels, review notes, TestFlight external testing, phased release.
@@ -58,4 +67,4 @@ npm run ios:sync             # then Product → Archive in Xcode
 
 - Web: redeploy the previous build (the service worker updates on next load).
 - Mobile: halt the staged rollout; recording data stays on the device until the next good build syncs it.
-- Database: migrations are additive; the M7 dedupe migration only replaces a function and can be reverted by re-applying the earlier definition.
+- Database: take a backup/PITR checkpoint before migrating. Prefer forward fixes over downgrades; never edit applied migrations. The M7 dedupe migration only replaces a function and can be reverted by re-applying the earlier definition. See `docs/runbook.md` for restore and incident steps.

@@ -5,6 +5,7 @@ import { readReplayFullscreen, writeReplayFullscreen } from '../lib/deviceSettin
 import RequestFeatureDialog from '../features/features/RequestFeatureDialog'
 import { useToast } from './toastContext'
 import Icon from './Icon'
+import DeleteAccountDialog from './DeleteAccountDialog'
 
 // ─── Settings menu (header) ──────────────────────────────────────────────────
 // A reusable, accessible place for device-local settings and the Features &
@@ -17,6 +18,7 @@ export default function SettingsMenu() {
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [requestOpen, setRequestOpen] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
   const [replayFullscreen, setReplayFullscreen] = useState(readReplayFullscreen)
   const rootRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -24,6 +26,7 @@ export default function SettingsMenu() {
   const panelId = useId()
   const replayHeadingId = useId()
   const featuresHeadingId = useId()
+  const accountHeadingId = useId()
   const toggleDescId = useId()
 
   const close = useCallback((restoreFocus: boolean) => {
@@ -78,6 +81,11 @@ export default function SettingsMenu() {
   const returnToSettings = () => {
     setRequestOpen(false)
     requestAnimationFrame(() => buttonRef.current?.focus())
+  }
+
+  const openDeleteAccount = () => {
+    close(false)
+    setDeleteOpen(true)
   }
 
   const handleRequestSubmitted = (request: FeatureRequest) => {
@@ -174,6 +182,23 @@ export default function SettingsMenu() {
               <Icon name="chevron-right" size={16} />
             </Link>
           </section>
+          <section className="settings-menu__section" aria-labelledby={accountHeadingId}>
+            <h3 id={accountHeadingId} className="settings-menu__section-title">Account</h3>
+            <button
+              type="button"
+              className="settings-menu__action settings-menu__action--danger"
+              aria-haspopup="dialog"
+              onClick={openDeleteAccount}
+            >
+              <Icon name="trash" size={18} />
+              <span className="settings-menu__row-text">
+                <span className="settings-menu__row-title">Delete account</span>
+                <span className="settings-menu__row-desc">
+                  Permanently remove your account and synced data.
+                </span>
+              </span>
+            </button>
+          </section>
           <p className="settings-menu__note">Saved on this device.</p>
         </div>
       ) : null}
@@ -182,6 +207,7 @@ export default function SettingsMenu() {
         onClose={returnToSettings}
         onSubmitted={handleRequestSubmitted}
       />
+      <DeleteAccountDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} />
     </div>
   )
 }

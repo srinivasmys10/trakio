@@ -3,14 +3,15 @@ import { getAuthUserId } from './auth'
 import { runDb } from './db'
 import { appError } from './errors'
 import { isBrowserOffline, patchCachedValue, readThroughCache } from './offline/readCache'
-import type { FeatureRequestRow } from '../types/rows'
 
 // ─── Feature requests (/features) ────────────────────────────────────────────
 // Every signed-in user can read all requests and add their own. Requests are
 // online-only: there is no offline queue, so a send either reaches the server
 // or fails with a retryable message while the typed text stays in the dialog.
+// Server RPCs return a page and a `mine` flag without exposing creator UUIDs.
 
 export const FEATURE_REQUEST_MAX_LENGTH = 2000
+export const FEATURE_REQUESTS_PAGE_SIZE = 20
 export const FEATURE_REQUESTS_CACHE_KEY = 'feature-requests'
 
 export interface FeatureRequest {
@@ -18,6 +19,29 @@ export interface FeatureRequest {
   body: string
   createdAt: string
   mine: boolean
+}
+
+export interface FeatureRequestPage {
+  items: FeatureRequest[]
+  nextCursor: string | null
+}
+
+interface Cursor {
+  createdAt: string
+  id: string
+}
+
+function encodeCursor(cursor: Cursor): string {
+  return `${cursor.createdAt}|${cursor.id}`
+}
+
+function decodeCursor(raw: string): Cursor | null {
+  const split = raw.lastIndexOf('|')
+  if (split <= 0) return null
+  const createdAt = raw.slice(0, split)
+  const id = raw.slice(split + 1)
+  if (!createdAt || !id) return null
+  return { createdAt, id }
 }
 
 const addedListeners = new Set<(request: FeatureRequest) => void>()
@@ -42,37 +66,60 @@ export function validateFeatureRequest(raw: string): FeatureRequestValidation {
   return { ok: true, value }
 }
 
-type RequestRowShape = Pick<FeatureRequestRow, 'id' | 'body' | 'created_by' | 'created_at'>
+interface RequestRowShape {
+  id: string
+  body: string
+  created_at: string
+  mine: boolean
+}
 
-function rowToFeatureRequest(row: RequestRowShape, userId: string): FeatureRequest {
+function rowToFeatureRequest(row: RequestRowShape): FeatureRequest {
   return {
     id: row.id,
     body: row.body,
     createdAt: row.created_at,
-    mine: row.created_by === userId,
+    mine: row.mine === true,
   }
 }
 
 const LOAD_FALLBACK = 'Could not load feature requests. Please try again.'
 const SEND_FALLBACK = 'Could not send your feature request. Please try again.'
 
-/** All signed-in users' feature requests, newest first (cached for offline viewing). */
-export async function loadFeatureRequests(): Promise<FeatureRequest[]> {
+async function fetchFeatureRequestPage(cursor: string | null): Promise<FeatureRequestPage> {
+  const parsed = cursor ? decodeCursor(cursor) : null
+  if (cursor && !parsed) throw appError('validation', LOAD_FALLBACK)
+  const rows = await runDb<RequestRowShape[]>(
+    async () => {
+      const { data, error } = await supabase.rpc('list_feature_requests', {
+        p_before_created_at: parsed?.createdAt ?? null,
+        p_before_id: parsed?.id ?? null,
+        p_limit: FEATURE_REQUESTS_PAGE_SIZE,
+      })
+      return { data: (data as RequestRowShape[] | null) ?? [], error }
+    },
+    { fallback: LOAD_FALLBACK },
+  )
+  const page = (rows ?? []).filter(row =>
+    row && typeof row.id === 'string' && typeof row.body === 'string' && typeof row.created_at === 'string')
+  const items = page.map(rowToFeatureRequest)
+  const last = page[page.length - 1]
+  const nextCursor = page.length === FEATURE_REQUESTS_PAGE_SIZE && last
+    ? encodeCursor({ createdAt: last.created_at, id: last.id })
+    : null
+  return { items, nextCursor }
+}
+
+/**
+ * One page of signed-in users' feature requests, newest first. The first page
+ * is cached for offline viewing; older pages are fetched on demand with the
+ * returned cursor.
+ */
+export async function loadFeatureRequests(cursor: string | null = null): Promise<FeatureRequestPage> {
   const userId = await getAuthUserId()
-  const requests = await readThroughCache<FeatureRequest[]>(userId, FEATURE_REQUESTS_CACHE_KEY, async () => {
-    const rows = await runDb<RequestRowShape[]>(
-      async () => {
-        const { data, error } = await supabase
-          .from('feature_requests')
-          .select('id, body, created_by, created_at')
-          .order('created_at', { ascending: false })
-        return { data: (data as RequestRowShape[] | null) ?? [], error }
-      },
-      { fallback: LOAD_FALLBACK },
-    )
-    return rows.map(row => rowToFeatureRequest(row, userId))
-  })
-  return requests ?? []
+  if (cursor) return fetchFeatureRequestPage(cursor)
+  const page = await readThroughCache<FeatureRequestPage>(userId, FEATURE_REQUESTS_CACHE_KEY, () =>
+    fetchFeatureRequestPage(null))
+  return page ?? { items: [], nextCursor: null }
 }
 
 /** Submits a request. Requires a connection; failures leave the caller's draft intact. */
@@ -84,24 +131,29 @@ export async function submitFeatureRequest(raw: string): Promise<FeatureRequest>
   }
 
   const userId = await getAuthUserId()
-  const row = await runDb<RequestRowShape | null>(
+  const row = await runDb<Pick<RequestRowShape, 'id' | 'body' | 'created_at'> | null>(
     async () => {
       const { data, error } = await supabase
         .from('feature_requests')
-        .insert({ body: checked.value, created_by: userId })
-        .select('id, body, created_by, created_at')
+        .insert({ body: checked.value })
+        .select('id, body, created_at')
         .single()
-      return { data: (data as RequestRowShape | null) ?? null, error }
+      return { data: (data as Pick<RequestRowShape, 'id' | 'body' | 'created_at'> | null) ?? null, error }
     },
     { fallback: SEND_FALLBACK, idempotent: false },
   )
   if (!row) throw appError('data', SEND_FALLBACK)
 
-  const saved = rowToFeatureRequest(row, userId)
-  await patchCachedValue<FeatureRequest[]>(userId, FEATURE_REQUESTS_CACHE_KEY, current => [
-    saved,
-    ...(current ?? []).filter(item => item.id !== saved.id),
-  ])
+  const saved: FeatureRequest = {
+    id: row.id,
+    body: row.body,
+    createdAt: row.created_at,
+    mine: true,
+  }
+  await patchCachedValue<FeatureRequestPage>(userId, FEATURE_REQUESTS_CACHE_KEY, current => ({
+    items: [saved, ...(current?.items ?? []).filter(item => item.id !== saved.id)],
+    nextCursor: current?.nextCursor ?? null,
+  }))
   for (const listener of [...addedListeners]) listener(saved)
   return saved
 }

@@ -1,6 +1,12 @@
 # Response headers for static hosts that read this file (Netlify, Cloudflare Pages).
 # Other hosts: set the same headers in their config (PLAN §3.5.5, M11).
+# The inline boot-script hashes are kept in sync by vite.config.ts at build time;
+# tests/unit/securityHeaders.test.ts fails if this file drifts from snapshotBoot.ts.
 /*
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-OHGzzdrvSq6nkv5iARVB86ldQLkJD1Mj9K7BYFGmga0=' 'sha256-r+Kr4EeOlIrbQH2ixUQTs93JIeru3p/LihcdqIl/df8=' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://tiles.openfreemap.org https://*.openfreemap.org https://api.open-meteo.com; worker-src 'self' blob:; child-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; manifest-src 'self'; media-src 'self' blob:; upgrade-insecure-requests
   Permissions-Policy: geolocation=(self), screen-wake-lock=(self), bluetooth=(self), camera=(self), microphone=(), payment=(), usb=()
   Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Cross-Origin-Opener-Policy: same-origin

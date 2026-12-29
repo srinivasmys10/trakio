@@ -57,6 +57,8 @@ export function getCachedExerciseLibrary(): ExerciseLibraryItem[] | null { retur
 // ─── Read (paginated) ─────────────────────────────────────────────────────────
 
 export const LIBRARY_PAGE_SIZE = 200
+/** Hard cap so a misbehaving server that ignores range() cannot loop forever. */
+export const MAX_LIBRARY_PAGES = 50
 
 async function loadExercisePage(limit: number, offset: number): Promise<ExerciseLibraryItem[]> {
   const rows = await runDb<ExerciseLibraryRow[]>(
@@ -77,11 +79,13 @@ async function loadExercisePage(limit: number, offset: number): Promise<Exercise
 
 async function loadAllExercisePages(): Promise<ExerciseLibraryItem[]> {
   const items: ExerciseLibraryItem[] = []
-  for (let pageOffset = 0; ; pageOffset += LIBRARY_PAGE_SIZE) {
-    const page = await loadExercisePage(LIBRARY_PAGE_SIZE, pageOffset)
-    items.push(...page)
-    if (page.length < LIBRARY_PAGE_SIZE) return items
+  for (let page = 0; page < MAX_LIBRARY_PAGES; page += 1) {
+    const pageOffset = page * LIBRARY_PAGE_SIZE
+    const rows = await loadExercisePage(LIBRARY_PAGE_SIZE, pageOffset)
+    items.push(...rows)
+    if (rows.length < LIBRARY_PAGE_SIZE) return items
   }
+  return items
 }
 
 /**

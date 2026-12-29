@@ -50,6 +50,8 @@ export interface AuthGateway {
   signInWithPassword(email: string, password: string): Promise<SignInAuthResult>
   signInWithOAuth(provider: string, redirectTo: string): Promise<AuthErrorResult>
   signOut(): Promise<AuthErrorResult>
+  /** Best-effort synchronous removal of any locally persisted session. */
+  clearStoredSession(): void
   getUser(): Promise<UserAuthResult>
   getSession(): Promise<SessionAuthResult>
   /** Subscribe to auth state changes. Returns an unsubscribe function. */

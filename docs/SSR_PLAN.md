@@ -3,8 +3,10 @@
 Status: **phases 0 and 1 implemented, not yet measured** (24 Dec 2026): the
 benchmark is in `scripts/bench/` and the saved last-screen snapshot is in
 `src/lib/screenSnapshot.ts`. Run `npm run bench` to decide the phase 1 gate.
-Phases 2–7 are not started. Written after the measurements and sign-off in
-`PERFORMANCE.md` (22 Dec 2026).
+The phase 2 package upgrade to React Router 7 (library mode) has landed; the
+rest of phase 2 (RouterProvider/history migration) and phases 3–7 are not
+started. Written after the measurements and sign-off in `PERFORMANCE.md`
+(22 Dec 2026).
 
 ## 1. Goal and how it is judged
 
@@ -79,7 +81,7 @@ the work. Otherwise continue with phases 2–6.
 
 | Piece | Today | After |
 |---|---|---|
-| Router | React Router 6, client only | React Router 7 **framework mode** (Remix merged into React Router), with server loaders |
+| Router | React Router 7 library mode, client only | React Router 7 **framework mode** (Remix merged into React Router), with server loaders |
 | Hosting | Static `dist/` + `public/_redirects` SPA fallback | A server runtime (Node, or a serverless/edge adapter on the current host) |
 | Session | Supabase session in `localStorage` | Cookies via `@supabase/ssr` (`createServerClient` on the server, `createBrowserClient` in the page) |
 | First screen | Empty `#root`, then fetch, then render | HTML with your week already in it, then `hydrateRoot` |
@@ -99,6 +101,8 @@ with lint, typecheck, unit, DB and integration tests passing.
 ### Phase 2 — React Router 6 → 7, still an SPA (~1 day)
 - Upgrade to v7 in library mode (`react-router`, `RouterProvider` from
   `react-router/dom`). Routes and `useSearchParams` behaviour stay the same.
+  The dependency upgrade to `react-router-dom@7` is done; moving to
+  `RouterProvider` is still open.
 - No behaviour change, so it ships on its own.
 
 ### Phase 3 — cookie sessions, still an SPA (~1–2 days)
@@ -161,7 +165,7 @@ stable.
 **Rough total:** phases 0–1 about 2–3 days; phases 2–6 about 2–3 weeks.
 
 ## 6. What stays the same
-- Supabase schema, all ten migrations, RLS policies and the DB tests.
+- Supabase schema, all 25 migrations, RLS policies and the DB tests.
 - UI components and styles, Undo flows, toasts, Arcade XP rules.
 - Unit tests for pure logic (`lib/*`, stats, plans, splits).
 

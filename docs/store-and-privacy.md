@@ -12,6 +12,7 @@ Drafts for the Play Console, App Store Connect and the privacy policy. They desc
 | Run details (title, notes, effort) | User input | Account | — |
 | Health Connect exercise data | Only after the user connects on the Google Health screen | Read runs are saved to the account like any run; Trakio runs are written to Health Connect on the device | User-requested sync |
 | Diagnostics traces (field-test mode) | Only when a tester turns on hidden field-test mode | Stays on the device; shared only by the user | Accuracy testing |
+| Crash/error telemetry (optional) | Only when the build sets `VITE_TELEMETRY_ENDPOINT`; scrubbed error name/message/stack, pathname, app version, time, online flag | Sent to the configured error collector; never includes user ids, emails, tokens, query strings, notes or route geometry | Reliability |
 
 Not collected: background location, location when not recording, advertising IDs, contacts. No data is sold or used for advertising. Exports (GPX/TCX) and images are generated on the device and never uploaded.
 
@@ -20,7 +21,7 @@ Not collected: background location, location when not recording, advertising IDs
 - **Location.** Trakio uses your precise location only while you record a run (including the GPS warm-up on the record screen). It isn't used in the background otherwise and Trakio never requests "Allow all the time". Recorded routes are stored in your account so they appear on your other devices; delete a run to delete its route.
 - **Health Connect (Android).** If you connect Trakio to Health Connect, Trakio can write the runs you record (session, route, distance, speed, heart rate, elevation gained) and read running sessions recorded by other apps (session, route if you allow it, distance, speed, heart rate, elevation, calories, cadence) from the last 30 days, only when you open Trakio or tap Sync now. Data read from Health Connect is saved to your Trakio account as runs. Trakio does not use Health Connect data for advertising, does not sell it, and does not share it with third parties. You can revoke access in Health Connect at any time; runs already imported stay in Trakio until you delete them.
 - **Motion and fitness (iPhone).** The barometer is used to measure elevation while recording.
-- **Retention and deletion.** Runs are kept until you delete them or your account. Deleting a run deletes its route, splits and samples from our servers; if it was saved to Health Connect, Trakio also deletes it there from that phone.
+- **Retention and deletion.** Runs are kept until you delete them or your account. Deleting a run deletes its route, splits and samples from our servers; if it was saved to Health Connect, Trakio also deletes it there from that phone. You can delete your account in the app under **Settings → Delete account**; this removes your sign-in account and all of your workouts, runs, routes, mode data, feature requests and profile from the live database, and clears the app's local copy on that device. Shared exercise-library entries you created are kept for other users without your account link. Backup copies expire with the hosting provider's backup retention window.
 - **Exports and images.** Created on your device; Trakio doesn't upload them. Shared files can contain your route.
 
 Set the URL in `android/app/src/main/res/values/strings.xml` (`trakio_privacy_url`): Health Connect opens it from its permission screen.
@@ -73,5 +74,6 @@ Info.plist keys added: `NSLocationWhenInUseUsageDescription`, `NSLocationTempora
 ## 5. Web
 
 - HTTPS is required for geolocation (already the case for the deployed site).
-- `public/_headers` sets `Permissions-Policy: geolocation=(self), screen-wake-lock=(self), bluetooth=(self), …` for hosts that read it (Netlify, Cloudflare Pages); set the same header elsewhere.
+- `public/_headers` sets a strict Content-Security-Policy (self-hosted scripts with SHA-256 hashes for the inline snapshot boot script, no `unsafe-eval`; `style-src 'unsafe-inline'` is still required by inline React styles), HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Referrer-Policy: strict-origin-when-cross-origin` and `Permissions-Policy: geolocation=(self), screen-wake-lock=(self), bluetooth=(self), camera=(self), microphone=(), payment=(), usb=()` for hosts that read it (Netlify, Cloudflare Pages); set the same header elsewhere. `tests/unit/securityHeaders.test.ts` and `node scripts/check-built-headers.mjs` fail if the CSP hashes drift from `src/lib/snapshotBoot.ts`.
+- Error telemetry is off unless the deployment sets `VITE_TELEMETRY_ENDPOINT`; when enabled, payloads are allowlisted and scrubbed before sending (`src/lib/telemetry.ts`, `docs/observability.md`).
 - The service worker ignores cross-origin requests, so map tiles, styles and glyphs are never put in the shell cache (tested in `serviceWorkerTiles.test.ts`).

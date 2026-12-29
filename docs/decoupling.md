@@ -105,6 +105,11 @@ Database/RLS coverage lives in `tests/db/migrations.test.ts` (PGlite) and
 - **Device-only data** is explicit: theme preference, dev/UI state, Relay
   board, offline caches/queue/drafts and legacy localStorage keys are not
   server data. Everything else syncs.
+- **Account deletion** is a server-side `delete_my_account()` security-definer
+  RPC that removes only the caller's `auth.users` row; `ON DELETE CASCADE` and
+  `SET NULL` clean up owned rows, and the client wipes local caches/session.
+  Shared `exercise_library` rows created by the user are retained for other
+  users (ownership becomes null) rather than deleting shared history.
 
 ## 5. Export/restore runbook and dry run
 
@@ -114,29 +119,32 @@ Run the automated dry run with:
 npm run test:restore
 ```
 
-It applies every migration to two fresh embedded Postgres (PGlite) databases,
-seeds rows across all `public` tables in the source (21 rows across 17 tables
-since the run-activities migration), exports each table
+It applies every migration (25 at the time of writing) to two fresh embedded
+Postgres (PGlite) databases, seeds rows across all `public` tables in the
+source (21 rows across 18 tables), exports each table
 as JSON rows, restores them into the target in foreign-key order (preserving
 identity columns and resetting sequences), and verifies every table matches
 byte-for-byte. It also asserts that `audio_url`, the `exercise-audio` bucket
 and its storage policies are absent. The script is
 `scripts/db/export-restore-dry-run.mjs`.
 
-Last dry-run result (2026-12-25, before the run-activities migration; expect
-21 rows across 17 tables, including `run_activities`, `run_activity_splits`,
-`run_activity_streams` and `run_activity_tombstones`, once re-run):
+Last dry-run result (2026-12-29, after account deletion migration):
 
 ```text
-Applied 15 migrations to source and target (PGlite).
-Exported 15 rows from 13 public tables and restored them into a fresh database.
+Applied 25 migrations to source and target (PGlite).
+Exported 21 rows from 18 public tables and restored them into a fresh database.
   arcade_xp_events: 1 row(s) verified
   exercise_favourites: 1 row(s) verified
   exercise_library: 2 row(s) verified
-  free_runs: 1 row(s) verified
+  feature_requests: 0 row(s) verified
+  free_runs: 2 row(s) verified
   hidden_exercises: 1 row(s) verified
   marathon_completions: 1 row(s) verified
   marathon_run_logs: 1 row(s) verified
+  run_activities: 1 row(s) verified
+  run_activity_splits: 2 row(s) verified
+  run_activity_streams: 1 row(s) verified
+  run_activity_tombstones: 1 row(s) verified
   running_enrollments: 1 row(s) verified
   saved_week_splits: 1 row(s) verified
   user_mode_state: 1 row(s) verified
@@ -146,6 +154,9 @@ Exported 15 rows from 13 public tables and restored them into a fresh database.
 Audio schema cleanup verified (no audio_url, exercise-audio bucket or storage policies).
 Export/restore dry run passed.
 ```
+
+See `docs/runbook.md` for the operational backup/restore procedure, incident
+response and recovery objectives.
 
 For a real Supabase migration:
 
