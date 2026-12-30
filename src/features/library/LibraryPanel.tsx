@@ -8,8 +8,13 @@ import AreaHeader from '../workout/AreaHeader'
 import { groupByArea } from '../workout/groupByArea'
 import {
   EXERCISE_TYPES, EXERCISE_TYPE_LABELS, exerciseTypeInfo,
-  type ExerciseLibraryItem, type NewExerciseLibraryItem, type ExerciseType,
+  type ExerciseDifficulty, type ExerciseLibraryItem, type NewExerciseLibraryItem, type ExerciseType,
 } from '../../types'
+import {
+  DIFFICULTY_LABELS, DIFFICULTY_OPTIONS, EQUIPMENT_OPTIONS,
+  exerciseAliases, exerciseEquipment, exerciseMuscles, matchesExerciseMetadataFilter,
+} from '../../lib/exerciseMetadata'
+import { CANONICAL_MUSCLES, muscleName } from '../../lib/muscles'
 
 interface LibraryPanelProps {
   exercises:     ExerciseLibraryItem[]
@@ -62,6 +67,9 @@ const ExerciseRow = memo(function ExerciseRow({
             <span className="lib-row-meta">
               <span className="lib-row-type" style={{ color: info.color }}>{info.label}</span>
               <span className="lib-row-sets">{ex.default_sets} sets · {ex.default_reps}</span>
+              {ex.is_starter && (
+                <span className="lib-row-type" style={{ color: 'var(--green)' }}>Starter</span>
+              )}
               {ex.is_draft && (
                 <span className="lib-row-type" style={{ color: 'var(--amber)' }}>Draft · not published</span>
               )}
@@ -108,25 +116,46 @@ function LibraryPanel({
   const [showForm,   setShowForm]   = useState(false)
   const [editItem,   setEditItem]   = useState<ExerciseLibraryItem | null>(null)
   const [filterType, setFilterType] = useState<ExerciseType | 'all'>('all')
+  const [filterMuscle, setFilterMuscle] = useState('')
+  const [filterEquipment, setFilterEquipment] = useState('')
+  const [filterDifficulty, setFilterDifficulty] = useState<ExerciseDifficulty | ''>('')
   const [searchQ,    setSearchQ]    = useState('')
   const [actionErr,  setActionErr]  = useState('')
   const searchId = useId()
+  const muscleId = useId()
+  const equipmentId = useId()
+  const difficultyId = useId()
 
   // Precompute one lower-cased search string per exercise so each keystroke
   // only does a single includes() per row (no per-row allocation or Map lookup).
   const searchText = useMemo(
-    () => exercises.map(ex => `${ex.name}\n${ex.impact_areas.join('\n')}`.toLowerCase()),
+    () => exercises.map(ex => [
+      ex.name,
+      ...(ex.impact_areas ?? []),
+      ...exerciseMuscles(ex),
+      ...exerciseEquipment(ex),
+      ...exerciseAliases(ex),
+      ex.difficulty ?? '',
+    ].join('\n').toLowerCase()),
     [exercises],
   )
 
   const visible = useMemo(() => {
     const q = searchQ.trim().toLowerCase()
-    if (filterType === 'all' && !q) return exercises
+    const metadataFilter = {
+      muscle: filterMuscle || null,
+      secondary: true,
+      equipment: filterEquipment || null,
+      difficulty: filterDifficulty || null,
+    }
+    const hasMetadataFilter = !!(filterMuscle || filterEquipment || filterDifficulty)
+    if (filterType === 'all' && !q && !hasMetadataFilter) return exercises
     return exercises.filter((ex, i) => {
       if (filterType !== 'all' && ex.exercise_type !== filterType) return false
-      return !q || searchText[i].includes(q)
+      if (q && !searchText[i].includes(q)) return false
+      return matchesExerciseMetadataFilter(ex, metadataFilter)
     })
-  }, [exercises, filterType, searchQ, searchText])
+  }, [exercises, filterType, filterMuscle, filterEquipment, filterDifficulty, searchQ, searchText])
 
   const rows = useMemo<LibRow[]>(() => {
     const out: LibRow[] = []
@@ -172,7 +201,7 @@ function LibraryPanel({
     return (
       <ExerciseRow
         ex={row.ex}
-        canManage={!!currentUserId && row.ex.created_by === currentUserId}
+        canManage={!!currentUserId && row.ex.created_by === currentUserId && row.ex.is_starter !== true}
         onOpen={onOpen}
         onEdit={handleEdit}
         onDelete={handleDelete}
@@ -226,6 +255,38 @@ function LibraryPanel({
           onClick={() => { setShowForm(true); setEditItem(null); setActionErr('') }}
           className="lib-new-btn"
         ><Icon name="plus" size={16} /> New exercise</button>
+      </div>
+
+      {/* Structured metadata filters */}
+      <div className="lib-meta-filters" role="group" aria-label="Filter by exercise details">
+        <label htmlFor={muscleId} className="sr-only">Filter by muscle</label>
+        <select id={muscleId} value={filterMuscle} onChange={e => setFilterMuscle(e.target.value)} className="lib-select">
+          <option value="">All muscles</option>
+          {CANONICAL_MUSCLES.map(muscle => (
+            <option key={muscle} value={muscle}>{muscleName(muscle)}</option>
+          ))}
+        </select>
+        <label htmlFor={equipmentId} className="sr-only">Filter by equipment</label>
+        <select id={equipmentId} value={filterEquipment} onChange={e => setFilterEquipment(e.target.value)} className="lib-select">
+          <option value="">All equipment</option>
+          {EQUIPMENT_OPTIONS.map(item => (
+            <option key={item} value={item}>{item.charAt(0).toUpperCase() + item.slice(1)}</option>
+          ))}
+        </select>
+        <label htmlFor={difficultyId} className="sr-only">Filter by difficulty</label>
+        <select
+          id={difficultyId}
+          value={filterDifficulty}
+          onChange={e => setFilterDifficulty(
+            DIFFICULTY_OPTIONS.includes(e.target.value as ExerciseDifficulty) ? e.target.value as ExerciseDifficulty : '',
+          )}
+          className="lib-select"
+        >
+          <option value="">All levels</option>
+          {DIFFICULTY_OPTIONS.map(level => (
+            <option key={level} value={level}>{DIFFICULTY_LABELS[level]}</option>
+          ))}
+        </select>
       </div>
 
       {draftCount > 0 && (

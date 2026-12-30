@@ -7,6 +7,11 @@ import { toErrorMessage } from '../../lib/errors'
 import Icon, { type IconName } from '../../components/Icon'
 import { exerciseTypeIcon } from '../../components/iconMap'
 import { parseSteps } from '../../lib/exerciseSteps'
+import {
+  DIFFICULTY_LABELS, exerciseEquipment, exercisePrimaryMuscles,
+  exerciseSecondaryMuscles,
+} from '../../lib/exerciseMetadata'
+import { muscleName } from '../../lib/muscles'
 
 function formatLastPerformed(iso: string): string {
   const date = new Date(iso)
@@ -42,7 +47,7 @@ export default function ExerciseDetail({
 }: ExerciseDetailProps) {
   const info = exerciseTypeInfo(exercise.exercise_type)
   const { user } = useAuth()
-  const canManage = !!user && exercise.created_by === user.id
+  const canManage = !!user && exercise.created_by === user.id && exercise.is_starter !== true
   const isDraft = exercise.is_draft === true
   const confirmId = useId()
 
@@ -69,6 +74,13 @@ export default function ExerciseDetail({
   const toggleFavourite = () => toggleFavouriteId(exercise.id)
 
   const steps = parseSteps(exercise)
+  const primaryMuscles = exercisePrimaryMuscles(exercise)
+  const secondaryMuscles = exerciseSecondaryMuscles(exercise).filter(muscle => !primaryMuscles.includes(muscle))
+  const equipment = exerciseEquipment(exercise)
+  const diagramAreas = [...primaryMuscles, ...secondaryMuscles].length > 0
+    ? [...primaryMuscles, ...secondaryMuscles]
+    : [...(exercise.impact_areas ?? [])]
+  const difficultyLabel = exercise.difficulty ? DIFFICULTY_LABELS[exercise.difficulty] : null
 
   const handleDelete = async () => {
     setDeleteError('')
@@ -130,9 +142,19 @@ export default function ExerciseDetail({
 
   const tags: { key: string; icon: IconName; label: string }[] = [
     { key: 'type',  icon: exerciseTypeIcon(exercise.exercise_type), label: info.label },
-    ...(exercise.impact_areas[0]
-      ? [{ key: 'area', icon: 'target' as const, label: exercise.impact_areas[0].replace(/_/g, ' ') }]
+    ...(primaryMuscles[0]
+      ? [{ key: 'area', icon: 'target' as const, label: muscleName(primaryMuscles[0]) }]
+      : (exercise.impact_areas?.[0]
+        ? [{ key: 'area', icon: 'target' as const, label: exercise.impact_areas[0].replace(/_/g, ' ') }]
+        : [])),
+    ...(difficultyLabel
+      ? [{ key: 'difficulty', icon: 'spark' as const, label: difficultyLabel }]
       : []),
+    ...equipment.slice(0, 2).map(item => ({
+      key: `equipment-${item}`,
+      icon: 'workout' as const,
+      label: item.replace(/-/g, ' '),
+    })),
     { key: 'dose',  icon: 'repeat' as const, label: `${exercise.default_sets} sets × ${exercise.default_reps}` },
   ]
 
@@ -152,6 +174,11 @@ export default function ExerciseDetail({
                   <Icon name={tag.icon} size={15} /> {tag.label}
                 </span>
               ))}
+              {exercise.is_starter && (
+                <span className="exercise-pill" style={{ borderColor: 'var(--green)', color: 'var(--green)' }}>
+                  <Icon name="check" size={14} /> Starter exercise · read-only
+                </span>
+              )}
               {isDraft && (
                 <span className="exercise-pill" style={{ borderColor: 'var(--amber)', color: 'var(--amber)' }}>
                   <Icon name="edit" size={14} /> Draft · only on this device
@@ -324,15 +351,18 @@ export default function ExerciseDetail({
           </h2>
           <div style={{ fontSize: 14, color: 'var(--text-muted)', marginTop: 10 }}>
             {info.label.toLowerCase()}
-            {exercise.impact_areas.length > 1 && (
-              <> · {exercise.impact_areas.slice(1).join(', ')}</>
+            {primaryMuscles.length > 0 && (
+              <> · {primaryMuscles.map(muscleName).join(', ')}</>
+            )}
+            {secondaryMuscles.length > 0 && (
+              <> · also {secondaryMuscles.map(muscleName).join(', ')}</>
             )}
           </div>
 
           <div className="exercise-detail-body">
             {/* Diagram + legend */}
             <div className="exercise-detail-diagram">
-              <BodyDiagram areas={exercise.impact_areas} />
+              <BodyDiagram areas={diagramAreas} />
             </div>
 
             {/* How to do it */}

@@ -11,6 +11,7 @@ import { replayMutation } from './replay'
 import { MUTATION_TYPES } from './mutationTypes'
 import type { OfflineMutation } from './queue'
 import { getTempId, setTempId } from './tempIds'
+import { getCachedValue, setCachedValue } from './readCache'
 import { resetOfflineStorageForTests } from './storage'
 
 interface Op {
@@ -353,5 +354,257 @@ describe('queued preferences and mode state replay', () => {
 
     const unknown = await replayMutation('user-1', await mutation('not.a.mutation', {})).catch((e: unknown) => e)
     expect(unknown).toEqual(appError('validation', 'Unknown offline change: not.a.mutation'))
+  })
+})
+
+describe('queued body measurement replay', () => {
+  it('upserts a saved measurement idempotently and clears its pending flag in cache', async () => {
+    const id = '10000000-0000-4000-8000-000000000401'
+    await setCachedValue('user-1', 'body:measurements', [
+      { id, measured_on: '2026-12-31', metric: 'bodyweight', value: 72.5, secondary_value: null, unit: 'kg', side: null, note: null, created_at: '2026-12-31T08:00:00.000Z', pending: true },
+    ])
+    await replayMutation('user-1', await mutation(MUTATION_TYPES.bodyMeasurementSave, {
+      id,
+      measured_on: '2026-12-31',
+      metric: 'bodyweight',
+      value: 72.5,
+      secondary_value: null,
+      unit: 'kg',
+      side: null,
+      note: 'Morning',
+    }))
+    const saveCall = callsFor('body_measurements', 'upsert')[0]
+    const [row, options] = opsFor(saveCall, 'upsert')[0] as [Record<string, unknown>, Record<string, unknown>]
+    expect(options).toEqual({ onConflict: 'id' })
+    expect(row).toEqual({
+      id,
+      user_id: 'user-1',
+      measured_on: '2026-12-31',
+      metric: 'bodyweight',
+      value: 72.5,
+      secondary_value: null,
+      unit: 'kg',
+      side: null,
+      note: 'Morning',
+      client_mutation_id: id,
+    })
+    const cached = await getCachedValue<Array<{ id: string; pending?: boolean }>>('user-1', 'body:measurements')
+    expect(cached).toEqual([expect.objectContaining({ id, pending: false })])
+  })
+
+  it('deletes only the owner row and removes it from the cache', async () => {
+    const id = '10000000-0000-4000-8000-000000000402'
+    await setCachedValue('user-1', 'body:measurements', [
+      { id, measured_on: '2026-12-31', metric: 'waist', value: 82, secondary_value: null, unit: 'cm', side: null, note: null, created_at: '2026-12-31T08:00:00.000Z' },
+    ])
+    await replayMutation('user-1', await mutation(MUTATION_TYPES.bodyMeasurementDelete, { id }))
+    const deleteCall = callsFor('body_measurements', 'delete')[0]
+    expect(opsFor(deleteCall, 'eq')[0]).toEqual(['id', id])
+    expect(opsFor(deleteCall, 'eq')[1]).toEqual(['user_id', 'user-1'])
+    expect(await getCachedValue('user-1', 'body:measurements')).toEqual([])
+  })
+})
+
+describe('queued strength session replay', () => {
+  const SESSION_ID = '10000000-0000-4000-8000-000000000901'
+  const EX_ID = '10000000-0000-4000-8000-000000000911'
+  const SET_ID = '10000000-0000-4000-8000-000000000921'
+
+  function session() {
+    return {
+      id: SESSION_ID,
+      name: 'Push day',
+      notes: null,
+      startedAt: '2026-12-31T07:00:00.000Z',
+      endedAt: '2026-12-31T07:30:00.000Z',
+      durationSec: 1800,
+      timezone: 'UTC',
+      localDate: '2026-12-31',
+      isDeload: false,
+      source: 'manual',
+      sourceUid: null,
+      clientUpdatedAt: '2026-12-31T07:30:00.000Z',
+      exercises: [{
+        id: EX_ID,
+        exerciseId: 7,
+        exerciseName: 'Bench Press',
+        position: 0,
+        notes: null,
+        restSec: 90,
+        sets: [{
+          id: SET_ID,
+          position: 0,
+          reps: 8,
+          weightKg: 60,
+          setKind: 'working',
+          rpe: 8,
+          rir: null,
+          durationSec: null,
+          distanceM: null,
+          repsLeft: null,
+          repsRight: null,
+          note: null,
+        }],
+      }],
+    }
+  }
+
+  function serverRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: SESSION_ID,
+      user_id: 'user-1',
+      client_mutation_id: 'server-mutation',
+      name: 'Server copy',
+      notes: null,
+      started_at: '2026-12-31T07:00:00.000Z',
+      ended_at: '2026-12-31T07:30:00.000Z',
+      duration_s: 1800,
+      timezone: 'UTC',
+      local_date: '2026-12-31',
+      is_deload: false,
+      source: 'manual',
+      source_uid: null,
+      client_updated_at: '2026-12-31T07:40:00.000Z',
+      created_at: '2026-12-31T07:00:00.000Z',
+      updated_at: '2026-12-31T07:40:00.000Z',
+      strength_session_exercises: [{
+        id: EX_ID,
+        user_id: 'user-1',
+        session_id: SESSION_ID,
+        exercise_id: 7,
+        exercise_name: 'Bench Press snapshot',
+        position: 0,
+        notes: null,
+        rest_s: 120,
+        created_at: '2026-12-31T07:00:00.000Z',
+        strength_sets: [{
+          id: SET_ID,
+          user_id: 'user-1',
+          session_exercise_id: EX_ID,
+          position: 0,
+          reps: 9,
+          weight_kg: 62.5,
+          set_kind: 'working',
+          rpe: 8.5,
+          rir: null,
+          duration_s: null,
+          distance_m: null,
+          reps_left: null,
+          reps_right: null,
+          note: null,
+          created_at: '2026-12-31T07:00:00.000Z',
+        }],
+      }],
+      ...overrides,
+    }
+  }
+
+  it('saves through the RPC with canonical JSON and clears the pending cache marker', async () => {
+    supabaseMock.rpc.mockResolvedValueOnce({
+      data: { status: 'saved', id: SESSION_ID, updated_at: '2026-12-31T07:31:00.000Z' },
+      error: null,
+    })
+    const cached = await import('../strengthCache')
+    await cached.saveStrengthSessionToCache('user-1', session() as never, { pending: true })
+
+    await replayMutation('user-1', await mutation(MUTATION_TYPES.strengthSessionSave, { session: session() }, 'queued-1'))
+    expect(supabaseMock.rpc).toHaveBeenCalledWith('save_strength_session', {
+      p_session: {
+        id: SESSION_ID,
+        client_mutation_id: 'queued-1',
+        name: 'Push day',
+        notes: null,
+        started_at: '2026-12-31T07:00:00.000Z',
+        ended_at: '2026-12-31T07:30:00.000Z',
+        duration_s: 1800,
+        timezone: 'UTC',
+        local_date: '2026-12-31',
+        is_deload: false,
+        source: 'manual',
+        source_uid: null,
+        client_updated_at: '2026-12-31T07:30:00.000Z',
+        exercises: [{
+          id: EX_ID,
+          exercise_id: 7,
+          exercise_name: 'Bench Press',
+          position: 0,
+          notes: null,
+          rest_s: 90,
+          sets: [{
+            id: SET_ID,
+            position: 0,
+            reps: 8,
+            weight_kg: 60,
+            set_kind: 'working',
+            rpe: 8,
+            rir: null,
+            duration_s: null,
+            distance_m: null,
+            reps_left: null,
+            reps_right: null,
+            note: null,
+          }],
+        }],
+      },
+    })
+    const stored = await cached.getCachedStrengthSession('user-1', SESSION_ID)
+    expect(stored).toMatchObject({
+      id: SESSION_ID,
+      name: 'Push day',
+      updatedAt: '2026-12-31T07:31:00.000Z',
+    })
+    expect(stored?.pending).toBeUndefined()
+    expect((await cached.getCachedStrengthSessions('user-1'))?.map(item => item.id)).toEqual([SESSION_ID])
+  })
+
+  it('refreshes the server copy and emits a notice when a queued save is stale', async () => {
+    const listeners: string[] = []
+    const target = new EventTarget()
+    target.addEventListener('trakio:strength-notice', event => {
+      listeners.push((event as CustomEvent<{ userId: string; message: string }>).detail.message)
+    })
+    vi.stubGlobal('window', {
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+    })
+    const cached = await import('../strengthCache')
+    await cached.saveStrengthSessionToCache('user-1', session() as never, { pending: true })
+    supabaseMock.rpc.mockResolvedValueOnce({ data: { status: 'stale' }, error: null })
+    responses.push({ table: 'strength_sessions', data: serverRow() })
+
+    await replayMutation('user-1', await mutation(MUTATION_TYPES.strengthSessionSave, { session: session() }))
+    const stored = await cached.getCachedStrengthSession('user-1', SESSION_ID)
+    expect(stored?.name).toBe('Server copy')
+    expect(stored?.pending).toBeUndefined()
+    expect(stored?.exercises[0].sets[0]).toMatchObject({ reps: 9, weightKg: 62.5, rpe: 8.5 })
+    expect(listeners).toEqual([
+      'A newer version of that workout was saved on another device. Showing the latest copy.',
+    ])
+    vi.unstubAllGlobals()
+  })
+
+  it('removes the session from cache when the server reports deleted or malformed results throw', async () => {
+    const cached = await import('../strengthCache')
+    await cached.saveStrengthSessionToCache('user-1', session() as never, { pending: true })
+    supabaseMock.rpc.mockResolvedValueOnce({ data: { status: 'deleted' }, error: null })
+    await replayMutation('user-1', await mutation(MUTATION_TYPES.strengthSessionSave, { session: session() }))
+    expect(await cached.getCachedStrengthSession('user-1', SESSION_ID)).toBeNull()
+    expect(await cached.getCachedStrengthSessions('user-1')).toEqual([])
+
+    for (const data of [null, {}, { status: 'mystery' }, { status: 5 }]) {
+      supabaseMock.rpc.mockResolvedValueOnce({ data, error: null })
+      await expect(replayMutation('user-1', await mutation(
+        MUTATION_TYPES.strengthSessionSave, { session: session() },
+      ))).rejects.toMatchObject({ code: 'server' })
+    }
+
+    supabaseMock.rpc.mockResolvedValueOnce({ data: { status: 'deleted' }, error: null })
+    await replayMutation('user-1', await mutation(MUTATION_TYPES.strengthSessionDelete, { sessionId: SESSION_ID }))
+    expect(supabaseMock.rpc).toHaveBeenLastCalledWith('delete_strength_session', { p_session_id: SESSION_ID })
+    supabaseMock.rpc.mockResolvedValueOnce({ data: { status: 'saved' }, error: null })
+    await expect(replayMutation('user-1', await mutation(
+      MUTATION_TYPES.strengthSessionDelete, { sessionId: SESSION_ID },
+    ))).rejects.toMatchObject({ code: 'server' })
   })
 })

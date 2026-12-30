@@ -195,6 +195,116 @@ describe('offline mutation validation', () => {
       activityId: 'a', title: 'Run', notes: null, rpe: null, clientUpdatedAt: '2026-12-21T00:00:00Z',
     })).toBeNull()
 
+    const bodyId = '10000000-0000-4000-8000-000000000501'
+    expect(validateMutationPayload('body.measurement.save', {
+      id: bodyId, measured_on: '2026-12-31', metric: 'bodyweight', value: 72.5,
+      secondary_value: null, unit: 'kg', side: null, note: null,
+    })).toBeNull()
+    expect(validateMutationPayload('body.measurement.save', {
+      id: bodyId, measured_on: '2026-12-31', metric: 'bodyweight', value: 72.5,
+      secondary_value: null, unit: 'lb', side: null, note: null,
+    })).toMatch(/body measurement/)
+    expect(validateMutationPayload('body.measurement.save', {
+      id: bodyId, measured_on: '2026-12-31', metric: 'waist', value: 82,
+      secondary_value: null, unit: 'cm', side: 'middle', note: null,
+    })).toMatch(/body measurement/)
+    expect(validateMutationPayload('body.measurement.save', {
+      id: 'not-a-uuid', measured_on: '2026-12-31', metric: 'waist', value: 82,
+      secondary_value: null, unit: 'cm', side: null, note: null,
+    })).toMatch(/body measurement/)
+    expect(validateMutationPayload('body.measurement.delete', { id: bodyId })).toBeNull()
+    expect(validateMutationPayload('body.measurement.delete', { id: 'bad' })).toMatch(/body measurement/)
+
+    // Expanded body metrics: canonical units, side, optional secondary and BP pair.
+    expect(validateMutationPayload('body.measurement.save', {
+      id: bodyId, measured_on: '2026-12-31', metric: 'upper_arm', value: 36,
+      secondary_value: null, unit: 'cm', side: 'left', note: null,
+    })).toBeNull()
+    expect(validateMutationPayload('body.measurement.save', {
+      id: bodyId, measured_on: '2026-12-31', metric: 'blood_pressure', value: 120,
+      secondary_value: 80, unit: 'mmHg', side: null, note: null,
+    })).toBeNull()
+    for (const invalid of [
+      { metric: 'blood_pressure', unit: 'mmHg', value: 120, secondary_value: null },
+      { metric: 'blood_pressure', unit: 'mmHg', value: 120, secondary_value: 200 },
+      { metric: 'blood_pressure', unit: 'mmHg', value: 50, secondary_value: 80 },
+      { metric: 'waist', unit: 'cm', value: 82, secondary_value: 0 },
+      { metric: 'waist', unit: 'cm', value: 82, secondary_value: 501 },
+      { metric: 'waist', unit: 'cm', value: 82, secondary_value: null, side: 'middle' },
+      { metric: 'upper_arm', unit: 'kg', value: 36, secondary_value: null },
+      { metric: 'resting_pulse', unit: 'bpm', value: 10, secondary_value: null },
+      { metric: 'height', unit: 'cm', value: 180, secondary_value: null },
+    ]) {
+      expect(validateMutationPayload('body.measurement.save', {
+        id: bodyId, measured_on: '2026-12-31', side: null, note: null, ...invalid,
+      })).toMatch(/body measurement/)
+    }
+
+    // Strength session payloads reuse the shared model validation.
+    const strengthSession = {
+      id: '10000000-0000-4000-8000-000000000601',
+      name: 'Push day',
+      notes: null,
+      startedAt: '2026-12-31T07:00:00.000Z',
+      endedAt: '2026-12-31T07:45:00.000Z',
+      durationSec: 2700,
+      timezone: 'UTC',
+      localDate: '2026-12-31',
+      isDeload: false,
+      source: 'manual',
+      sourceUid: null,
+      clientUpdatedAt: '2026-12-31T07:46:00.000Z',
+      exercises: [{
+        id: '10000000-0000-4000-8000-000000000602',
+        exerciseId: 7,
+        exerciseName: 'Bench Press',
+        position: 0,
+        notes: null,
+        restSec: 120,
+        sets: [{
+          id: '10000000-0000-4000-8000-000000000603',
+          position: 0,
+          reps: 8,
+          weightKg: 60,
+          setKind: 'working',
+          rpe: 8,
+          rir: null,
+          durationSec: null,
+          distanceM: null,
+          repsLeft: null,
+          repsRight: null,
+          note: null,
+        }],
+      }],
+    }
+    expect(validateMutationPayload('strength.session.save', { session: strengthSession })).toBeNull()
+    expect(validateMutationPayload('strength.session.save', {
+      session: { ...strengthSession, exercises: [] },
+    })).toBeNull()
+    expect(validateMutationPayload('strength.session.save', {
+      session: { ...strengthSession, id: 'bad' },
+    })).toMatch(/invalid strength session/)
+    expect(validateMutationPayload('strength.session.save', {
+      session: {
+        ...strengthSession,
+        exercises: [{ ...strengthSession.exercises[0], sets: [] }],
+      },
+    })).toBeNull()
+    expect(validateMutationPayload('strength.session.save', {
+      session: {
+        ...strengthSession,
+        exercises: [{
+          ...strengthSession.exercises[0],
+          sets: [{ ...strengthSession.exercises[0].sets[0], reps: null, rpe: 11 }],
+        }],
+      },
+    })).toMatch(/invalid strength session/)
+    expect(validateMutationPayload('strength.session.delete', {
+      sessionId: '10000000-0000-4000-8000-000000000601',
+    })).toBeNull()
+    expect(validateMutationPayload('strength.session.delete', { sessionId: 'bad' }))
+      .toMatch(/invalid strength session delete/)
+
     await expect(replayMutation('user-1', {
       id: 'm1', userId: 'user-1', type: 'slot.remove', payload: { id: 'bad' },
       createdAt: 1, attempts: 0, status: 'pending', schemaVersion: 1,

@@ -26,6 +26,7 @@ export default function SettingsMenu() {
   const panelId = useId()
   const replayHeadingId = useId()
   const featuresHeadingId = useId()
+  const toolsHeadingId = useId()
   const accountHeadingId = useId()
   const toggleDescId = useId()
 
@@ -177,6 +178,49 @@ export default function SettingsMenu() {
                 <span className="settings-menu__row-title">{'Features & changelog'}</span>
                 <span className="settings-menu__row-desc">
                   See what’s shipped and what others have asked for.
+                </span>
+              </span>
+              <Icon name="chevron-right" size={16} />
+            </Link>
+          </section>
+          <section className="settings-menu__section" aria-labelledby={toolsHeadingId}>
+            <h3 id={toolsHeadingId} className="settings-menu__section-title">Tools &amp; data</h3>
+            <Link to="/tools" className="settings-menu__link" onClick={() => close(false)}>
+              <Icon name="target" size={18} />
+              <span className="settings-menu__row-text">
+                <span className="settings-menu__row-title">Calculators</span>
+                <span className="settings-menu__row-desc">
+                  1RM, plates, warm-ups, RPE, BMI and strength scores.
+                </span>
+              </span>
+              <Icon name="chevron-right" size={16} />
+            </Link>
+            <Link to="/strength" className="settings-menu__link" onClick={() => close(false)}>
+              <Icon name="workout" size={18} />
+              <span className="settings-menu__row-text">
+                <span className="settings-menu__row-title">Strength workouts</span>
+                <span className="settings-menu__row-desc">
+                  Log sets, track PRs and follow progression suggestions.
+                </span>
+              </span>
+              <Icon name="chevron-right" size={16} />
+            </Link>
+            <Link to="/body" className="settings-menu__link" onClick={() => close(false)}>
+              <Icon name="user" size={18} />
+              <span className="settings-menu__row-text">
+                <span className="settings-menu__row-title">Body measurements</span>
+                <span className="settings-menu__row-desc">
+                  Track bodyweight and tape measurements over time.
+                </span>
+              </span>
+              <Icon name="chevron-right" size={16} />
+            </Link>
+            <Link to="/settings/data" className="settings-menu__link" onClick={() => close(false)}>
+              <Icon name="download" size={18} />
+              <span className="settings-menu__row-text">
+                <span className="settings-menu__row-title">Export my data</span>
+                <span className="settings-menu__row-desc">
+                  Download a readable JSON backup created on this device.
                 </span>
               </span>
               <Icon name="chevron-right" size={16} />

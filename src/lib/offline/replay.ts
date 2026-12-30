@@ -3,10 +3,9 @@ import { runDb } from '../db'
 import { appError } from '../errors'
 import { MAX_MODE_STATE_BYTES, rememberModeRevision } from '../modeState'
 import type { Json } from '../../types/json'
-import type { Weekday } from '../../types'
+import type { BodyMeasurement, Weekday } from '../../types'
 import type { WorkoutPlanRowWithExercise } from '../../types/rows'
 import { OFFLINE_MUTATION_SCHEMA_VERSION, type OfflineMutation } from './queue'
-import { validateMutationPayload } from './mutationValidation'
 import type { ModeId } from '../modeIds'
 
 interface ModeStateRpcResult {
@@ -36,6 +35,10 @@ import {
   type SlotCompletePayload,
   type SlotRemovePayload,
   type SlotUpdatePayload,
+  type BodyMeasurementSavePayload,
+  type BodyMeasurementDeletePayload,
+  type StrengthSessionSavePayload,
+  type StrengthSessionDeletePayload,
 } from './mutationTypes'
 import { resolveTempId, setTempId } from './tempIds'
 import {
@@ -43,6 +46,8 @@ import {
 } from './runActivityStore'
 import { toActivityRow, toSplitRows, toStreamRow } from '../running/activityRecord'
 import { removeCachedFreeRunByRef } from '../running'
+import { patchCachedValue } from './readCache'
+
 
 // ─── Replay queued mutations against Supabase ─────────────────────────────────
 // Every operation is idempotent: natural unique keys are upserted, temp IDs are
@@ -185,10 +190,19 @@ async function applyRunActivitySave(userId: string, payload: RunActivitySavePayl
   await markLocalRunSynced(userId, payload.activityId)
 }
 
+async function patchCachedMeasurements(
+  userId: string,
+  update: (current: BodyMeasurement[]) => BodyMeasurement[],
+): Promise<void> {
+  await patchCachedValue<BodyMeasurement[]>(userId, 'body:measurements', current =>
+    current === null ? null : update(current))
+}
+
 export async function replayMutation(userId: string, mutation: OfflineMutation): Promise<void> {
   if (mutation.schemaVersion !== undefined && mutation.schemaVersion !== OFFLINE_MUTATION_SCHEMA_VERSION) {
     throw appError('validation', `Unsupported saved offline change version: ${mutation.schemaVersion}`)
   }
+  const { validateMutationPayload } = await import('./mutationValidation')
   const validation = validateMutationPayload(mutation.type, mutation.payload)
   if (validation === 'unknown-type') throw appError('validation', `Unknown offline change: ${mutation.type}`)
   if (validation) throw appError('validation', `Invalid saved offline change (${mutation.type}): ${validation}`)
@@ -643,6 +657,60 @@ export async function replayMutation(userId: string, mutation: OfflineMutation):
       )
       await clearLocalRunDeleted(userId, data.activityId)
       return
+    }
+
+    case MUTATION_TYPES.bodyMeasurementSave: {
+      const data = payload as unknown as BodyMeasurementSavePayload
+      await runDb<null>(
+        async () => {
+          const { error } = await supabase
+            .from('body_measurements')
+            .upsert({
+              id: data.id,
+              user_id: userId,
+              measured_on: data.measured_on,
+              metric: data.metric,
+              value: data.value,
+              secondary_value: data.secondary_value,
+              unit: data.unit,
+              side: data.side,
+              note: data.note,
+              client_mutation_id: data.id,
+            }, { onConflict: 'id' })
+          return { data: null, error }
+        },
+        { fallback: 'Could not sync that measurement. Please try again.' },
+      )
+      await patchCachedMeasurements(userId, current =>
+        current.map(item => item.id === data.id ? { ...item, pending: false } : item))
+      return
+    }
+
+    case MUTATION_TYPES.bodyMeasurementDelete: {
+      const data = payload as unknown as BodyMeasurementDeletePayload
+      await runDb<null>(
+        async () => {
+          const { error } = await supabase
+            .from('body_measurements')
+            .delete()
+            .eq('id', data.id)
+            .eq('user_id', userId)
+          return { data: null, error }
+        },
+        { fallback: 'Could not sync removing that measurement. Please try again.' },
+      )
+      await patchCachedMeasurements(userId, current => current.filter(item => item.id !== data.id))
+      return
+    }
+
+    case MUTATION_TYPES.strengthSessionSave: {
+      const { applyStrengthSessionSave } = await import('./strengthReplay')
+      return applyStrengthSessionSave(userId, mutation.id, payload as unknown as StrengthSessionSavePayload)
+    }
+
+    case MUTATION_TYPES.strengthSessionDelete: {
+      const { applyStrengthSessionDelete } = await import('./strengthReplay')
+      return applyStrengthSessionDelete(userId, payload as unknown as StrengthSessionDeletePayload)
     }
 
     default:

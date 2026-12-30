@@ -68,7 +68,49 @@ authentication and Postgres data.
   library exercises stay on-device as drafts and are published only after an
   explicit online confirmation.
 - Exercise library shared by all signed-in users; only the creator can edit or
-  delete an exercise.
+  delete an exercise. Optional structured metadata (slug, primary/secondary
+  muscles, equipment, difficulty, step-by-step instructions, scan aliases)
+  powers filters and search with fallback for legacy exercises; starter rows
+  are read-only. The starter catalogue itself is not seeded yet (provenance
+  sign-off pending).
+- **Tools & data** (lazy `/tools` and `/settings/data` routes): offline
+  calculators for Epley 1RM, plate loading, warm-up ramp, RPE load, BMI and
+  DOTS/Wilks with kg/lb and cm/in display units; versioned JSON **Export my
+  data** generated on-device (explicit field allowlist, size cap omits saved
+  mode data, then strength history, then body measurements, never uploaded).
+- **Body measurements** (lazy `/body` route): bodyweight, neck, shoulders,
+  chest, upper arm, forearm, waist, hips, thigh, calf, body fat, blood
+  pressure (with diastolic) and resting pulse; optional left/right side and
+  notes; canonical kg/cm/%/mmHg/bpm storage, display-unit conversion, history,
+  simple SVG trend chart, edit/delete confirmation and offline queued sync.
+  Informational only, not medical advice.
+- **Strength logging** (lazy `/strength` routes): start from a planned day, a
+  built-in template or a blank workout; log exercises/sets with weight, reps,
+  optional RPE, set kind (working/warm-up/drop/failure), set notes and rest
+  seconds; per-exercise rest timer with pause/skip/+15s and audio/vibration
+  cue; auto-saved on-device draft with Resume/Discard after reload; finish
+  offers an optional planner-completion prompt but never auto-completes or
+  changes Arcade XP. History list/detail, edit/delete (tombstoned so offline
+  copies cannot resurrect it), exercise search, previous-session hint and
+  stale-session refresh when another device saved first. Offline finish/delete
+  queue through the shared sync queue and optimistic cache.
+- **Strength analytics and progression** (lazy `/strength/progress`): Epley
+  estimated 1RM for working sets (1–12 reps), heaviest working weight and best
+  e1RM PR badges (ties to earliest), volume excluding warm-up, working sets by
+  muscle group (primary 1, secondary 0.5 using structured metadata), per-exercise
+  history and SVG trends, bodyweight-relative strength when bodyweight exists.
+  Optional per-exercise progression rules (`linear`, `double`, `volume`,
+  `amrap`) suggest next targets from logged history with explainable rationale
+  and deload prompts after two missed target sessions; suggestions are never
+  applied automatically. Deload is a manual session flag.
+- **Templates** (lazy `/strength/templates`): built-in original templates
+  matched by name/alias against the user's own library; unmatched exercises
+  are shown explicitly and never auto-created. **Start template** creates a
+  session; **Apply to a week** adds the matched exercises as normal editable
+  planner slots for a chosen week/day (sets, reps and notes preserved),
+  requires explicit confirmation when that week already has slots, never
+  deletes or overwrites existing slots, and links to the planner and a new
+  workout.
 - Removing an exercise or clearing a day happens straight away, with **Undo**
   in the notification (no confirm dialogs).
 - Seventeen modes on the same real data, opened from **Modes** in the header
@@ -169,7 +211,7 @@ file.
 
 ### 3. Set up Supabase
 
-Apply the SQL migrations in `supabase/migrations/` **in filename order** (25 files):
+Apply the SQL migrations in `supabase/migrations/` **in filename order** (30 files):
 
 1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS policies and
    signup trigger (the historical baseline also created the legacy
@@ -247,6 +289,28 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order** (25 fil
 25. `20261231000005_account_deletion.sql` — security-definer
     `delete_my_account()` RPC (deletes only `auth.uid()`; cascades remove all
     user-owned rows).
+26. `20261231000006_exercise_metadata.sql` — **additive only**: optional
+    structured exercise metadata (`slug`, muscles, equipment, difficulty,
+    instructions, aliases, `is_starter`) with shape limits, partial unique
+    slug index, read-only starter rows and an archive trigger extended for
+    future strength-session references.
+27. `20261231000007_body_measurements.sql` — **additive only**: owner-only
+    `body_measurements` (bodyweight, waist, chest, hips, body fat, canonical
+    kg/cm/% units, range/note/date checks, client-UUID idempotency index and
+    metric/date index; rows cascade on account deletion).
+28. `20261231000008_strength_sessions.sql` — **additive only**:
+    `strength_sessions`, `strength_session_exercises`, `strength_sets` and
+    `strength_session_tombstones` with owner-only select RLS, direct child
+    writes revoked, atomic security-definer `save_strength_session` /
+    `delete_strength_session` RPCs, shape/count/range checks, stale-write
+    detection, tombstone guard and archive trigger coverage.
+29. `20261231000009_strength_progression_rules.sql` — **additive only**:
+    owner-only `strength_progression_rules` (one per user/exercise, allowlisted
+    JSONB config ≤ 2000 bytes, owner RLS CRUD).
+30. `20261231000010_body_measurements_expanded.sql` — widens the
+    body-measurement metric/unit constraints for neck, shoulders, upper arm,
+    forearm, thigh, calf, blood pressure (with required diastolic 30–180) and
+    resting pulse; existing rows remain valid.
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -338,6 +402,10 @@ src/
 │   ├── workout/            # planner, week plan, day cards, grouping
 │   ├── library/            # exercise list, detail, form, body diagram
 │   ├── overview/           # activity heatmap
+│   ├── body/               # body measurements page, trend chart, CSS
+│   ├── strength/           # strength hub, editor, detail, progress, templates, rest timer
+│   ├── settings/           # data export page, CSS
+│   ├── tools/              # calculators page, CSS
 │   └── running/            # Running page, shared running store, plan views, run form
 ├── components/             # shared shell components (auth, nav, pickers)
 ├── hooks/                  # React state/effect wrappers
@@ -613,10 +681,28 @@ Run this once against the target Supabase project and deployment:
 - `/marathon` links redirect to `/running`.
 - Only exercises you created can be edited or deleted; deleting hides one from
   the library (with Undo) and plans that use it keep it. Exercises with no
-  recorded owner, or created by someone else, are read-only, but you can **Hide**
-  them from your own library (with Undo; bring them back from the library's
-  hidden list). Hidden exercises are also left out of the day and week
-  builders and the Add exercise picker; plans that already use them keep them.
+  recorded owner, created by someone else, or seeded as starters are read-only,
+  but you can **Hide** them from your own library (with Undo; bring them back
+  from the library's hidden list). Hidden exercises are also left out of the
+  day and week builders and the Add exercise picker; plans that already use
+  them keep them.
+- The starter exercise catalogue is not seeded yet (owner/legal provenance
+  sign-off is pending); accounts start with the existing shared library and can
+  add their own exercises. Built-in strength templates match names/aliases in
+  that library and show unmatched rows instead of creating exercises.
+- Body measurements cover the fixed common set above (no custom metrics in
+  v1); values are informational, not medical advice.
+- Strength templates are built-in only in v1 (no `workout_templates` table for
+  saved custom routines). Applying a template only adds slots to one chosen
+  week/day; it never removes or rewrites existing plan rows.
+- Rest timer alerts are foreground only (audio + vibration where supported);
+  background notifications are deferred. Logger sets are stored as entered;
+  supersets, wave loading and side-specific reps are deferred.
+- Data export is one-way JSON backup (schema version 1); restore/import arrives
+  in a later phase. It includes strength workout history and body measurements
+  as optional sections; above the 8 MB cap it omits saved mode data first, then
+  strength history, then body measurements, and fails safely with an
+  explanation if still too large. Runs are exported separately as GPX/TCX.
 - Offline support covers cached reads, queued writes and local library drafts
   while the app is open; there is no background sync when the app is closed.
   Shared library edits (including deleting or restoring a shared exercise) and

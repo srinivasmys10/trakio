@@ -4,7 +4,9 @@ import type { ExerciseLibraryItem } from '../types'
  * Turns an exercise description into numbered "how to do it" steps: one per line
  * (list markers stripped), otherwise one per sentence. Falls back to the dose.
  */
-export function parseSteps(exercise: Pick<ExerciseLibraryItem, 'description' | 'default_sets' | 'default_reps'>): string[] {
+export function parseSteps(exercise: Pick<ExerciseLibraryItem, 'description' | 'default_sets' | 'default_reps'> & { instructions?: string[] }): string[] {
+  const structured = (exercise.instructions ?? []).map(step => step.trim()).filter(Boolean)
+  if (structured.length > 0) return structured
   const raw = exercise.description.trim()
   if (!raw) {
     const sets = exercise.default_sets

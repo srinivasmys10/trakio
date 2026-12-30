@@ -53,7 +53,7 @@ trakio/
 ├── scripts/db/
 │   └── export-restore-dry-run.mjs  # PGlite export/restore verification
 ├── supabase/
-│   └── migrations/            # schema/RLS/triggers/RPC, 25 migrations in order
+│   └── migrations/            # schema/RLS/triggers/RPC, 30 migrations in order
 ├── src/
 │   ├── main.tsx               # StrictMode > BrowserRouter > App
 │   ├── App.tsx                # auth gate, shell, routes, feature registry
@@ -194,6 +194,10 @@ bottom navigation update from the registry.
 | `/marathon/*` | redirect | to `/running` |
 | `/record` | `RecordPage` (lazy) | none; records a run: in the Android app through the native location foreground service (screen may lock, `docs/native.md`), in a browser with the screen on. The recorder itself lives in `features/running/record/recorderStore.ts`, so leaving the page keeps recording; `RecordingPill` leads back |
 | `/runs/:activityId` | `RunDetailPage` (lazy) | none; a focused page outside the standard shell and the mode routes, so a recorded run opened from any mode stays on it. Back returns to the previous page, or to `/running?tab=runs` when opened directly |
+| `/tools` | `ToolsPage` (lazy) | none; pure offline calculators (1RM, plates, warm-up, RPE, BMI, DOTS/Wilks) using display units from `useUnits` |
+| `/settings/data` | `DataSettingsPage` (lazy) | none; on-device versioned JSON data export |
+| `/body` | `BodyPage` (lazy) | none; full common body measurements with sides, blood pressure/pulse, history, SVG trend and offline queue |
+| `/strength/*` | `StrengthApp` (lazy) | subroutes `index` hub, `start` (?day=&weekday= or ?template= or ?resume=1), `session/:id`, `edit/:id`, `templates`, `progress` |
 | `*` | `WorkoutPlanner` | catch-all |
 
 Workout URL rules:
@@ -454,6 +458,71 @@ modes' `BuildWeekDialog` (a "Build week" button on each mode's week page).
 mode. The modes save with `useWeekPlan().addWeek(entries)` (one `addSlots`
 call). Push and Pull were added to `BUILD_FOCUSES` (chest/shoulders/triceps and
 back/biceps), so they also appear in Build my day.
+
+### Tools, data export and body measurements (Phase 1)
+
+- **Calculators (`/tools`, lazy)**: `lib/calculators.ts` contains pure functions
+  for Epley estimated 1RM, plate loading, warm-up ramp, RPE load, BMI and
+  DOTS/Wilks with explicit validation errors (no NaN/Infinity). `useUnits`
+  drives kg/lb and cm/in display; no database calls or new dependencies.
+- **Data export (`/settings/data`, lazy)**: `lib/dataExport.ts` is a pure
+  allowlisted serializer (`schemaVersion: 1`) that strips tokens, user ids and
+  run streams; `lib/dataExportLoader.ts` reads cached/network data, and the page
+  shares the JSON through the existing native/browser download path. It includes
+  optional body measurements and strength workout history sections. Above the
+  documented 8 MB cap it omits saved mode state first, then strength history,
+  then body measurements, then fails safely. Restore is not implemented yet.
+- **Body measurements (`/body`, lazy)**: `lib/bodyMetrics.ts` owns metric
+  definitions (all 13 common metrics, sides, blood pressure/secondary ranges,
+  canonical conversion/formatting, validation and trend helpers);
+  `lib/bodyMeasurements.ts` does network-first reads with an offline cache and
+  queues `body.measurement.save`/`delete` mutations (client UUIDs, idempotent
+  replay in `lib/offline/replay.ts`). The page offers quick-add, history,
+  filtering, sides, blood-pressure diastolic, notes, an SVG trend chart,
+  edit/delete confirmation and pending-sync badges; copy states it is
+  informational, not medical advice. Offline replay clears pending flags from
+  the cached list.
+- **Exercise metadata**: `lib/exerciseMetadata.ts` sanitizes/validates metadata,
+  maps muscle keys and provides legacy fallbacks used by the library filters,
+  detail/form UI, planner picker, builder and OCR scan. Library drafts preserve
+  sanitized metadata and publish it on confirmation; starter rows are shown
+  read-only in UI and enforced by DB policies/triggers.
+
+### Strength logging, analytics, templates and progression (Phase 2)
+
+- **Domain modules (`lib/`)**: `strengthModel.ts` (bounds, sanitisation and RPC
+  validation), `strengthStats.ts` (Epley 1RM for working reps 1–12, PRs with
+  earliest-tie, volume excluding warm-up, muscle sets with primary 1/secondary
+  0.5, trends, bodyweight-relative strength), `strengthSessions.ts` (paged
+  network-first reads/cache `strength:sessions` + `strength:session:<uuid>`,
+  RPC saves/deletes, offline queue fallback), `strengthCache.ts`,
+  `strengthFormat.ts`, `restTimer.ts` (pure clock-injected timer),
+  `progression.ts` (linear/double/volume/amrap suggestions and stall/deload
+  logic), `progressionRules.ts` (owner RLS CRUD + cached reads), and
+  `workoutTemplates.ts` (template expansion, session creation and
+  apply-to-week entries).
+- **UI (`features/strength/`)**: `StrengthApp.tsx` lazy route group,
+  `StrengthHome.tsx` hub/history, `StrengthSessionEditor.tsx` (draft autosave,
+  offline finish, optional planner completion prompt, previous-set prefill,
+  progression Apply, set rows with notes), `StrengthSessionDetail.tsx`
+  (breakdown/PR badges/edit/delete), `RestTimer.tsx` + `useRestTimer.ts`
+  (shared unlocked AudioContext, vibration, pause/skip/adjust, cleanup),
+  `StrengthProgressPage.tsx` (aggregate stats, exercise history, rule editor),
+  `StrengthTemplatesPage.tsx` (match preview, start template, apply-to-week
+  with existing-week confirmation) and `data/strengthTemplates.ts` (original
+  built-in templates).
+- **Planner integration**: `DayWorkout.tsx` links to `/strength/start?day=…`
+  (prefills planned exercises/notes, skipping unpublished drafts); finishing
+  never auto-completes planner slots or changes Arcade XP. Template apply uses
+  `addWorkoutSlots` (now preserving `custom_sets`, `custom_reps`, `notes`) so
+  applied rows remain normal editable planner slots.
+- **Offline**: `lib/offline/strengthDraftStore.ts` keeps one active draft per
+  user in the `strengthDrafts` table (with optional planner-origin metadata);
+  finished sessions queue `strength.session.save` / delete mutations. Replay
+  handles `saved` / `stale` (refresh server copy + notice) / `deleted`
+  (remove) and loads validation/strength handlers on demand from
+  `offline/strengthReplay.ts` to keep them out of the initial bundle. Drafts
+  are warned about and cleared on sign-out/account cleanup.
 
 ### 5.4 Running
 
@@ -720,6 +789,29 @@ Apply in filename order:
 25. `20261231000005_account_deletion.sql` — security-definer
     `delete_my_account()` RPC that deletes only the caller's `auth.users` row;
     existing cascades/set-nulls remove all owned data.
+26. `20261231000006_exercise_metadata.sql` — additive: optional metadata
+    columns on `exercise_library` (`slug`, `primary_muscles`,
+    `secondary_muscles`, `equipment`, `difficulty`, `instructions`, `aliases`)
+    plus `is_starter`; shape/size constraints, partial unique slug index,
+    starter read-only policies/trigger (`protect_starter_exercise`) and the
+    archive trigger extended to future `strength_session_exercises`.
+27. `20261231000007_body_measurements.sql` — additive: owner-only
+    `body_measurements` table with canonical unit/range/date/note constraints,
+    `(user_id, metric, measured_on desc)` and client-UUID idempotency indexes,
+    and owner CRUD RLS; account deletion cascades rows.
+28. `20261231000008_strength_sessions.sql` — additive: `strength_sessions`,
+    `strength_session_exercises`, `strength_sets`, `strength_session_tombstones`;
+    owner-only select RLS, direct writes revoked, atomic
+    `save_strength_session(p_session jsonb)` (limits, stale detection,
+    tombstone refusal, replace children) and `delete_strength_session(uuid)`
+    (tombstone + cascade); archive trigger already covers exercise references.
+29. `20261231000009_strength_progression_rules.sql` — additive: owner-only
+    `strength_progression_rules` (one per user/exercise, kind check, allowlisted
+    config object ≤ 2000 bytes) with owner RLS CRUD.
+30. `20261231000010_body_measurements_expanded.sql` — widens metric/unit/range
+    constraints for the full common measurement set, side values and blood
+    pressure/pulse; existing rows remain valid and account deletion cascades
+    unchanged.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -784,12 +876,23 @@ on `(user_id, source, source_uid)`. Distance/duration limits match
 | `created_by` | `uuid` | owner id, default `auth.uid()`, FK to `auth.users` |
 | `client_mutation_id` | `text` | nullable idempotency key; unique per creator |
 | `archived_at` | `timestamptz` | set when a referenced exercise is "deleted" |
+| `slug` | `text` | nullable lowercase-kebab slug, unique when present (≤ 80) |
+| `primary_muscles` | `text[]` | nullable; ≤ 8 canonical muscle keys, ≤ 400 chars |
+| `secondary_muscles` | `text[]` | nullable; ≤ 10 canonical muscle keys, ≤ 500 chars |
+| `equipment` | `text[]` | nullable; ≤ 10 entries, ≤ 400 chars |
+| `difficulty` | `text` | nullable: `beginner`, `intermediate` or `advanced` |
+| `instructions` | `text[]` | nullable; ≤ 30 steps, ≤ 6000 chars |
+| `aliases` | `text[]` | nullable; ≤ 20 names, ≤ 1000 chars, used by OCR scan |
+| `is_starter` | `boolean` | not null default `false`; seeded by service role |
 | `created_at` | `timestamptz` | default `now()` |
 
 - RLS: any authenticated user can `select`; `insert`, `update` and `delete`
-  require `created_by = auth.uid()`.
+  require `created_by = auth.uid()` and `not is_starter`.
 - Rows created before ownership tracking have `created_by = null` and are
-  read-only.
+  read-only. Starter rows (`is_starter = true`) are read-only to API roles;
+  triggers also reject starter writes/creates from `authenticated`/`anon`.
+- Existing rows keep `impact_areas` and nullable metadata; client helpers fall
+  back to `impact_areas`/name when structured metadata is empty.
 - `workout_plans.exercise_id` is `on delete restrict`. A `before delete`
   trigger (`security definer`) archives the row instead when any user's plan
   references it, so other users' plans never lose slots.
@@ -888,6 +991,57 @@ user. Owner-only select, insert and update. The migration backfills an active
 `run_date`, `distance_m` 0–200 000, `duration_s` 0–86 400 (at least one is
 required), `notes` ≤ 500 characters, `created_at`, `updated_at`. Owner-only
 CRUD.
+
+### `body_measurements` — per-user body tracking
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `uuid` | primary key; client-generated UUID (also the idempotency key) |
+| `user_id` | `uuid` | not null, default `auth.uid()`, FK to `auth.users` on delete cascade |
+| `measured_on` | `date` | 1900-01-01…2100-01-01 |
+| `metric` | `text` | `bodyweight`, `neck`, `shoulders`, `chest`, `upper_arm`, `forearm`, `waist`, `hips`, `thigh`, `calf`, `body_fat`, `blood_pressure` or `resting_pulse` |
+| `value` | `double precision` | canonical value per metric: bodyweight kg (20–500), lengths cm (5–300), body fat % (1–75), blood pressure systolic mmHg (60–260), resting pulse bpm (20–250) |
+| `secondary_value` | `double precision` | blood pressure diastolic mmHg (required, 30–180); nullable 0<x≤500 for other metrics |
+| `unit` | `text` | must match the metric canonical unit (`kg`, `cm`, `%`, `mmHg`, `bpm`) |
+| `side` | `text` | nullable `left` or `right` |
+| `note` | `text` | nullable, ≤ 500 chars |
+| `client_mutation_id` | `text` | 1–64 chars; unique per user for idempotent offline replay |
+| `created_at` | `timestamptz` | default `now()` |
+
+- Owner-only select/insert/update/delete RLS (`user_id = auth.uid()`), grants
+  to `authenticated` only. Indexes on `(user_id, metric, measured_on desc)` and
+  the partial unique `(user_id, client_mutation_id)`.
+- Stored values are always canonical; `lib/bodyMetrics.ts` and `useUnits`
+  convert kg/lb and cm/in only for display. Offline saves/deletes use the
+  `body.measurement.save` and `body.measurement.delete` mutations with a read
+  cache and pending flags. Rows cascade when the owner deletes their account.
+
+### Strength tables and RPCs (Phase 2)
+
+- `strength_sessions`: client UUID `id`, `user_id`, `client_mutation_id`,
+  name/notes, `started_at`/`ended_at`/`duration_s`, `timezone`, `local_date`,
+  `is_deload`, `source` (`manual`/`import`/`template`), optional `source_uid`
+  (unique per user/source when set), `client_updated_at`, timestamps. Owner-only
+  select RLS; direct insert/update/delete revoked.
+- `strength_session_exercises` and `strength_sets`: client UUID children keyed
+  by composite owner/session or session-exercise FKs, positions, snapshot
+  `exercise_name`, notes/rest and set fields (reps, canonical `weight_kg`,
+  `set_kind`, optional RPE/RIR, duration/distance/side reps/note). Limits:
+  ≤100 exercises, ≤50 sets/exercise, ≤1000 sets total. Writes only through
+  `save_strength_session(p_session jsonb)`, which validates ownership/limits,
+  enforces last-write-wins via `client_updated_at` (`saved`/`stale`), replaces
+  omitted children atomically, and refuses tombstoned session ids (`deleted`).
+- `strength_session_tombstones`: `(user_id, session_id)` pk; created by
+  `delete_strength_session(p_session_id uuid)` so delayed offline saves cannot
+  resurrect a deleted session. Deleting a referenced exercise still goes
+  through `archive_referenced_exercise()`, which now also checks session rows.
+- `strength_progression_rules`: one optional rule per user/exercise, kind
+  `linear`/`double`/`volume`/`amrap`, config object validated by
+  `validateProgressionRuleConfig` and ≤2000 bytes; owner-only RLS CRUD; reads
+  cached for offline suggestions, edits online.
+- All strength tables cascade on account deletion; `tests/db` and
+  `tests/integration/rls.test.ts` cover constraints, RPC idempotency/stale/
+  tombstone/archive behaviour and cross-user denial.
 
 ### `hidden_exercises` — exercises hidden from your own library
 
@@ -1076,6 +1230,12 @@ re-implement local-time arithmetic.
   release, then an in-memory lock. Persisted mutations are validated against
   their schema and version (`lib/offline/mutationValidation.ts`, schema version
   1); malformed or unsupported records are dropped before replay.
+- **Strength drafts and sessions.** `strengthDrafts` holds one active
+  unfinished session per user (with optional planner-origin metadata) and is
+  cleared on finish/discard/sign-out. Finishing queues `strength.session.save`
+  (or deletes offline via `strength.session.delete`) through the same ordered
+  queue; `lib/offline/strengthReplay.ts` handles `saved`/`stale`/`deleted`
+  outcomes and `lib/strengthCache.ts` updates the cached list/detail.
 - **Drafts and explicit publishing.** New shared library exercises created
   offline or after an ambiguous network failure become local drafts with
   negative IDs and `is_draft: true`; they are never queued for silent
@@ -1142,6 +1302,7 @@ npm test          # vitest run
 | `trakio:relay:*` | Relay | local-only crew board and shareable copy; never synced | removed |
 | IndexedDB `trakio-offline` | `lib/offline/*` | cached read snapshots, pending/failed mutations, temp-ID mappings, library drafts (keys prefixed by user id) | per-user records removed |
 | IndexedDB `trakio-offline` table `recordings` | `lib/offline/recordingStore.ts` | the in-progress recording (metadata + append-only fix chunks) for crash/reload recovery | removed (sign-out asks first while recording) |
+| IndexedDB `trakio-offline` table `strengthDrafts` | `lib/offline/strengthDraftStore.ts` | one unfinished strength workout draft per user (plus optional planner origin) | removed (sign-out asks first while a draft exists) |
 | IndexedDB `trakio-offline` tables `runActivities`, `runStreams`; `meta` keys `runDeleted:*` | `lib/offline/runActivityStore.ts` | rich run records (pending until synced), compressed streams (synced ones evicted LRU above ~200 MB), and deletes not yet synced | per-user records removed |
 | `trakio_offline_sync_lock_v1` | `lib/offline/sync.ts` | short-lived cross-tab sync lease (fallback when `navigator.locks` is unavailable) | expires automatically |
 | Cache Storage `trakio-shell-<hash>` | generated `sw.js` | precached app shell and hashed static assets | replaced on activation |

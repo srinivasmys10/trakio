@@ -43,6 +43,8 @@ const exRow = {
   id: 7, name: 'Squat', description: 'Bend', exercise_type: 'lower_body',
   impact_areas: ['quads'], default_sets: 3, default_reps: '10',
   sort_order: 1, created_by: 'user-1', archived_at: null, created_at: '2026-01-01T00:00:00Z',
+  slug: null, primary_muscles: null, secondary_muscles: null, equipment: null,
+  difficulty: null, instructions: null, aliases: null, is_starter: false,
 }
 
 const slotRow: WorkoutPlanRowWithExercise = {
@@ -209,6 +211,44 @@ describe('addWorkoutSlots', () => {
     for (const row of rows) {
       expect(row).not.toHaveProperty('completed')
       expect(row).not.toHaveProperty('completed_at')
+    }
+  })
+
+  it('preserves template sets, reps and notes on inserted and queued slots', async () => {
+    const q = query({ data: [{ ...slotRow, custom_sets: 4, custom_reps: '8', notes: 'Tempo 3-1-1' }], error: null })
+    supabaseMock.from.mockReturnValueOnce(q)
+
+    await addWorkoutSlots('2026-10-05', [{
+      weekday: 'Monday', exerciseId: 7, sortOrder: 1,
+      customSets: 4, customReps: '8', notes: 'Tempo 3-1-1',
+    }])
+    expect(q.insert).toHaveBeenCalledWith([
+      expect.objectContaining({
+        custom_sets: 4, custom_reps: '8', notes: 'Tempo 3-1-1',
+      }),
+    ])
+
+    // Offline path keeps the same editable values in the queued mutation.
+    const original = globalThis.navigator
+    Object.defineProperty(globalThis, 'navigator', { value: { ...original, onLine: false }, configurable: true })
+    try {
+      const created = await addWorkoutSlots('2026-10-12', [{
+        weekday: 'Tuesday', exerciseId: 7, sortOrder: 2,
+        customSets: 5, customReps: '5', notes: 'Pause at bottom',
+      }])
+      expect(created[0]).toMatchObject({
+        week_start: '2026-10-12', weekday: 'Tuesday', sort_order: 2,
+        custom_sets: 5, custom_reps: '5', notes: 'Pause at bottom',
+      })
+      const queued = await listMutations('user-1')
+      expect(queued[0]).toMatchObject({
+        type: MUTATION_TYPES.slotAdd,
+        payload: { entries: [expect.objectContaining({
+          customSets: 5, customReps: '5', notes: 'Pause at bottom',
+        })] },
+      })
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { value: original, configurable: true })
     }
   })
 

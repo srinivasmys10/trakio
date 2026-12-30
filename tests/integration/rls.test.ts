@@ -231,6 +231,193 @@ describe('schema + RLS against a live Supabase instance', () => {
     expect(slot ?? []).toHaveLength(1)
   })
 
+  itLive('keeps starter exercises read-only and isolates body measurements per user', async () => {
+    const starterInsert = await admin
+      .from('exercise_library')
+      .insert({
+        name: `starter-${run}`, slug: `starter-${run}`, created_by: null, is_starter: true,
+        primary_muscles: ['chest'], difficulty: 'beginner',
+      })
+      .select('id')
+      .single()
+    expect(starterInsert.error).toBeNull()
+    const starterId = starterInsert.data!.id as number
+    createdExerciseIds.push(starterId)
+
+    const visibleStarter = await userA.from('exercise_library').select('id').eq('id', starterId)
+    expect(visibleStarter.data?.map(row => row.id)).toContain(starterId)
+
+    const updateStarter = await userA
+      .from('exercise_library')
+      .update({ name: 'hijacked-starter' })
+      .eq('id', starterId)
+      .select('id')
+    expect(updateStarter.data ?? []).toHaveLength(0)
+    const deleteStarter = await userA.from('exercise_library').delete().eq('id', starterId).select('id')
+    expect(deleteStarter.data ?? []).toHaveLength(0)
+    const fakeStarter = await userA
+      .from('exercise_library')
+      .insert({ name: `fake-starter-${run}`, is_starter: true })
+      .select('id')
+    expect(fakeStarter.error).not.toBeNull()
+
+    const measurementId = '10000000-0000-4000-8000-000000000901'
+    const inserted = await userA
+      .from('body_measurements')
+      .insert({
+        id: measurementId,
+        measured_on: '2026-12-31',
+        metric: 'bodyweight',
+        value: 72.5,
+        unit: 'kg',
+        note: 'Morning',
+      })
+      .select('id')
+      .single()
+    expect(inserted.error).toBeNull()
+
+    const bVisible = await userB.from('body_measurements').select('id')
+    expect(bVisible.data ?? []).toHaveLength(0)
+    const bUpdate = await userB
+      .from('body_measurements')
+      .update({ value: 99 })
+      .eq('id', measurementId)
+      .select('id')
+    expect(bUpdate.data ?? []).toHaveLength(0)
+    const bDelete = await userB.from('body_measurements').delete().eq('id', measurementId).select('id')
+    expect(bDelete.data ?? []).toHaveLength(0)
+    const bSpoof = await userB
+      .from('body_measurements')
+      .insert({ user_id: userAId, measured_on: '2026-12-31', metric: 'waist', value: 82, unit: 'cm' })
+      .select('id')
+    expect(bSpoof.data ?? []).toHaveLength(0)
+
+    const badUnit = await userA
+      .from('body_measurements')
+      .insert({ measured_on: '2026-12-31', metric: 'bodyweight', value: 72, unit: 'lb' })
+    expect(badUnit.error).not.toBeNull()
+  })
+
+  itLive('isolates strength sessions and progression rules per user through RPCs and RLS', async () => {
+    const sessionId = '10000000-0000-4000-8000-000000000911'
+    const sessionPayload = {
+      id: sessionId,
+      client_mutation_id: `live-strength-${run}`,
+      name: 'Live push day',
+      notes: null,
+      started_at: '2026-12-31T07:00:00.000Z',
+      ended_at: '2026-12-31T07:30:00.000Z',
+      duration_s: 1800,
+      timezone: 'UTC',
+      local_date: '2026-12-31',
+      is_deload: false,
+      source: 'manual',
+      source_uid: null,
+      client_updated_at: '2026-12-31T07:31:00.000Z',
+      exercises: [{
+        id: '10000000-0000-4000-8000-000000000921',
+        exercise_id: exerciseA,
+        exercise_name: 'Live Bench',
+        position: 0,
+        notes: null,
+        rest_s: 90,
+        sets: [{
+          id: '10000000-0000-4000-8000-000000000931',
+          position: 0,
+          reps: 8,
+          weight_kg: 60,
+          set_kind: 'working',
+          rpe: 8,
+          rir: null,
+          duration_s: null,
+          distance_m: null,
+          reps_left: null,
+          reps_right: null,
+          note: null,
+        }],
+      }],
+    }
+    const saved = await userA.rpc('save_strength_session', { p_session: sessionPayload })
+    expect(saved.error).toBeNull()
+    expect(saved.data).toMatchObject({ status: 'saved', id: sessionId })
+
+    const ownSessions = await userA.from('strength_sessions').select('id')
+    expect(ownSessions.data?.map(row => row.id)).toContain(sessionId)
+    const bSeesSessions = await userB.from('strength_sessions').select('id')
+    expect(bSeesSessions.data ?? []).toHaveLength(0)
+    const bSeesSets = await userB.from('strength_sets').select('id')
+    expect(bSeesSets.data ?? []).toHaveLength(0)
+
+    // Direct writes are revoked; B cannot overwrite A's session and delete does not touch it.
+    const directInsert = await userB.from('strength_sessions').insert({
+      id: '10000000-0000-4000-8000-000000000912',
+      client_mutation_id: 'direct',
+      name: 'Direct',
+      started_at: '2026-12-31T07:00:00.000Z',
+      ended_at: '2026-12-31T07:00:00.000Z',
+      duration_s: 0,
+      timezone: 'UTC',
+      local_date: '2026-12-31',
+      client_updated_at: '2026-12-31T07:00:00.000Z',
+    } as never)
+    expect(directInsert.error).not.toBeNull()
+    const directUpdate = await userA.from('strength_sessions').update({ name: 'hijacked' }).eq('id', sessionId)
+    expect(directUpdate.error).not.toBeNull()
+
+    const bOverwrite = await userB.rpc('save_strength_session', {
+      p_session: { ...sessionPayload, client_mutation_id: `b-${run}`, client_updated_at: '2026-12-31T09:00:00.000Z' },
+    })
+    expect(bOverwrite.error).not.toBeNull()
+    const bDelete = await userB.rpc('delete_strength_session', { p_session_id: sessionId })
+    expect(bDelete.error).toBeNull()
+    const stillThere = await userA.from('strength_sessions').select('id').eq('id', sessionId)
+    expect(stillThere.data?.map(row => row.id)).toEqual([sessionId])
+
+    // Progression rules use owner-only RLS CRUD.
+    const rule = await userA.from('strength_progression_rules').insert({
+      exercise_id: exerciseA,
+      kind: 'double',
+      config: { increment_kg: 2.5, min_reps: 8, max_reps: 12 },
+    }).select('id').single()
+    expect(rule.error).toBeNull()
+    const bRules = await userB.from('strength_progression_rules').select('id')
+    expect(bRules.data ?? []).toHaveLength(0)
+    const bRuleDelete = await userB.from('strength_progression_rules').delete().eq('exercise_id', exerciseA).select('id')
+    expect(bRuleDelete.data ?? []).toHaveLength(0)
+    const bRuleSpoof = await userB.from('strength_progression_rules').insert({
+      user_id: userAId,
+      exercise_id: exerciseA,
+      kind: 'linear',
+      config: {},
+    }).select('id')
+    expect(bRuleSpoof.data ?? []).toHaveLength(0)
+
+    // Expanded body measurements enforce canonical units and pair rules.
+    const bp = await userA.from('body_measurements').insert({
+      measured_on: '2026-12-31',
+      metric: 'blood_pressure',
+      value: 120,
+      secondary_value: 80,
+      unit: 'mmHg',
+    }).select('id').single()
+    expect(bp.error).toBeNull()
+    const badBp = await userA.from('body_measurements').insert({
+      measured_on: '2026-12-31',
+      metric: 'blood_pressure',
+      value: 120,
+      unit: 'mmHg',
+    })
+    expect(badBp.error).not.toBeNull()
+    const badSide = await userA.from('body_measurements').insert({
+      measured_on: '2026-12-31',
+      metric: 'upper_arm',
+      value: 36,
+      unit: 'cm',
+      side: 'middle',
+    })
+    expect(badSide.error).not.toBeNull()
+  })
+
   itLive('isolates marathon completions and favourites per user', async () => {
     const { error: favError } = await userA.from('exercise_favourites').insert({ exercise_id: exerciseB })
     expect(favError).toBeNull()

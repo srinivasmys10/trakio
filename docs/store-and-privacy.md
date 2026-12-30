@@ -2,7 +2,7 @@
 
 Drafts for the Play Console, App Store Connect and the privacy policy. They describe what the code in this repository does as of PLAN Revision 3.1; re-check them against the build you submit. **Not legal advice** — have the final privacy policy reviewed.
 
-## 1. What Trakio collects for runs
+## 1. What Trakio collects
 
 | Data | When | Where it goes | Why |
 |---|---|---|---|
@@ -11,18 +11,26 @@ Drafts for the Play Console, App Store Connect and the privacy policy. They desc
 | Heart rate, cadence | Imported files, Health Connect imports (and BLE straps, M13) | Stored with the run | Run detail, charts |
 | Run details (title, notes, effort) | User input | Account | — |
 | Health Connect exercise data | Only after the user connects on the Google Health screen | Read runs are saved to the account like any run; Trakio runs are written to Health Connect on the device | User-requested sync |
+| Exercise library entries (names, descriptions, structured muscles, equipment, difficulty, instructions, aliases) | When a user adds or edits a library exercise | Shared library in the account (Supabase, RLS per user for writes; readable by signed-in users) | Planner and day builders |
+| Strength workout logs (session name, timestamps, timezone/local date, notes, deload flag, exercise names, sets, reps, weight, RPE/RIR, rest, set notes) | User input while logging a workout | Saved in the user's Trakio account (`strength_sessions`, `strength_session_exercises`, `strength_sets`, owner-only RLS; writes only through owner-scoped RPCs); local draft on the device until finished | Set-by-set strength logging, history, PRs and progression suggestions |
+| Body measurements (bodyweight, neck, shoulders, chest, upper arm, forearm, waist, hips, thigh, calf, body fat, blood pressure, resting pulse; optional side and note) | User input | Saved in the user's Trakio account (`body_measurements`, owner-only RLS); on the device until synced | Personal tracking and trend charts — informational, not medical advice |
+| Data export file (JSON) | Only when the user chooses **Export my data** | Generated on the device and written only to the user's chosen share/download destination; never uploaded by Trakio | User-controlled backup of profile, planner, owned library entries, splits, optional mode data, body measurements and strength workout history |
+| Offline cache and pending changes | While the app is used or offline | Device storage (IndexedDB): cached planner/library/body/strength data, local exercise drafts, the unfinished strength workout draft and queued changes; cleared on sign-out/account cleanup | Offline use and sync |
 | Diagnostics traces (field-test mode) | Only when a tester turns on hidden field-test mode | Stays on the device; shared only by the user | Accuracy testing |
 | Crash/error telemetry (optional) | Only when the build sets `VITE_TELEMETRY_ENDPOINT`; scrubbed error name/message/stack, pathname, app version, time, online flag | Sent to the configured error collector; never includes user ids, emails, tokens, query strings, notes or route geometry | Reliability |
 
-Not collected: background location, location when not recording, advertising IDs, contacts. No data is sold or used for advertising. Exports (GPX/TCX) and images are generated on the device and never uploaded.
+Not collected: background location, location when not recording, advertising IDs, contacts. Body measurement values, set/rep/note text and export contents are never placed in telemetry or logs. No data is sold or used for advertising. Exports (JSON, GPX/TCX) and images are generated on the device and never uploaded.
 
 ## 2. Privacy policy sections to add
 
 - **Location.** Trakio uses your precise location only while you record a run (including the GPS warm-up on the record screen). It isn't used in the background otherwise and Trakio never requests "Allow all the time". Recorded routes are stored in your account so they appear on your other devices; delete a run to delete its route.
 - **Health Connect (Android).** If you connect Trakio to Health Connect, Trakio can write the runs you record (session, route, distance, speed, heart rate, elevation gained) and read running sessions recorded by other apps (session, route if you allow it, distance, speed, heart rate, elevation, calories, cadence) from the last 30 days, only when you open Trakio or tap Sync now. Data read from Health Connect is saved to your Trakio account as runs. Trakio does not use Health Connect data for advertising, does not sell it, and does not share it with third parties. You can revoke access in Health Connect at any time; runs already imported stay in Trakio until you delete them.
 - **Motion and fitness (iPhone).** The barometer is used to measure elevation while recording.
-- **Retention and deletion.** Runs are kept until you delete them or your account. Deleting a run deletes its route, splits and samples from our servers; if it was saved to Health Connect, Trakio also deletes it there from that phone. You can delete your account in the app under **Settings → Delete account**; this removes your sign-in account and all of your workouts, runs, routes, mode data, feature requests and profile from the live database, and clears the app's local copy on that device. Shared exercise-library entries you created are kept for other users without your account link. Backup copies expire with the hosting provider's backup retention window.
-- **Exports and images.** Created on your device; Trakio doesn't upload them. Shared files can contain your route.
+- **Strength workouts.** Sessions you log, including exercises, sets, reps, weights, RPE/RIR, rest, set notes and deload flags, are stored in your Trakio account so they sync across your devices, and are visible only to you. They are used for your workout history, personal records and optional progression suggestions; they are not shared with third parties or used for advertising, and logging a workout does not by itself change your planner or Arcade XP. You can edit or delete individual workouts in the app, and deleting your account removes all of them. An unfinished workout draft stays on the device until you finish or discard it.
+- **Body measurements and training library.** Bodyweight, tape measurements, body-fat percentage and optional blood pressure or resting pulse you enter (including left/right side and notes) are stored in your Trakio account so they sync across your devices, and are shown only to you. They are used for personal tracking and trends only; they are not medical advice, not shared with third parties and not used for advertising. You can edit or delete any entry in the app, and deleting your account removes all of them. Custom exercise-library entries you create are readable by other signed-in users, are not linked to your account after deletion, and include the structured metadata you enter (muscles, equipment, instructions, aliases).
+- **Retention and deletion.** Runs are kept until you delete them or your account. Deleting a run deletes its route, splits and samples from our servers; if it was saved to Health Connect, Trakio also deletes it there from that phone. Deleting a strength workout removes its exercises and sets and records a deletion marker so a delayed offline copy cannot restore it. You can delete your account in the app under **Settings → Delete account**; this removes your sign-in account and all of your workouts, strength sessions and progression rules, runs, routes, mode data, body measurements, feature requests and profile from the live database, and clears the app's local copy and offline caches on that device. Shared exercise-library entries you created are kept for other users without your account link. Backup copies expire with the hosting provider's backup retention window.
+- **Exports and images.** Created on your device; Trakio doesn't upload them. The **Settings → Tools & data → Export my data** JSON export includes your profile, planner slots and completions, owned exercise-library entries, saved splits, optional saved mode data, body measurements and your strength workout history. Optional sections are omitted with a warning when the file would exceed the size cap. It can contain personal training and body data, so share it only with destinations you trust. GPX/TCX run exports can contain your route.
+- **Offline storage.** Planner, library, body-measurement and strength-workout caches, local exercise drafts, the unfinished strength workout draft and pending offline changes are stored on your device until they sync or you sign out/delete your account.
 
 Set the URL in `android/app/src/main/res/values/strings.xml` (`trakio_privacy_url`): Health Connect opens it from its permission screen.
 
@@ -35,6 +43,9 @@ Set the URL in `android/app/src/main/res/values/strings.xml` (`trakio_privacy_ur
 | Location → Precise location | Yes | No | Yes (only when recording) | App functionality | Yes | Yes |
 | Health and fitness → Fitness info | Yes | No | Yes | App functionality | Yes | Yes |
 | Health and fitness → Health info (heart rate) | Yes | No | Yes | App functionality | Yes | Yes |
+| Health and fitness → Fitness info (user-entered bodyweight, tape measurements, body fat, blood pressure/pulse) | Yes | No | Yes | App functionality (personal tracking/trends; not medical) | Yes | Yes |
+| Health and fitness → Fitness info (workout logs: exercises, sets, reps, weight, RPE) | Yes | No | Yes | App functionality (workout history, PRs, progression) | Yes | Yes |
+| App activity → Other user-generated content (custom exercise entries, planner notes, workout notes) | Yes | No | Yes | App functionality | Yes | Yes |
 | Personal info → Email (existing account) | Yes | No | No | Account management | Yes | Yes |
 
 Location is processed "in the foreground" from Play's point of view (while-in-use permission with a foreground service started from the visible app).
@@ -62,6 +73,8 @@ Location is processed "in the foreground" from Play's point of view (while-in-us
 - **Precise Location** — Linked to the user; App Functionality; not used for tracking.
 - **Fitness** (route, distance, elevation) — Linked to the user; App Functionality.
 - **Health** (heart rate from imported files) — Linked to the user; App Functionality.
+- **Fitness** (user-entered bodyweight, body measurements and workout logs) — Linked to the user; App Functionality; not used for tracking; not medical advice.
+- **User Content** (custom exercise entries, planner notes and workout notes) — Linked; App Functionality.
 - **Contact Info → Email** — Linked; App Functionality (account).
 - Tracking: **No**.
 
@@ -76,4 +89,5 @@ Info.plist keys added: `NSLocationWhenInUseUsageDescription`, `NSLocationTempora
 - HTTPS is required for geolocation (already the case for the deployed site).
 - `public/_headers` sets a strict Content-Security-Policy (self-hosted scripts with SHA-256 hashes for the inline snapshot boot script, no `unsafe-eval`; `style-src 'unsafe-inline'` is still required by inline React styles), HSTS, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Referrer-Policy: strict-origin-when-cross-origin` and `Permissions-Policy: geolocation=(self), screen-wake-lock=(self), bluetooth=(self), camera=(self), microphone=(), payment=(), usb=()` for hosts that read it (Netlify, Cloudflare Pages); set the same header elsewhere. `tests/unit/securityHeaders.test.ts` and `node scripts/check-built-headers.mjs` fail if the CSP hashes drift from `src/lib/snapshotBoot.ts`.
 - Error telemetry is off unless the deployment sets `VITE_TELEMETRY_ENDPOINT`; when enabled, payloads are allowlisted and scrubbed before sending (`src/lib/telemetry.ts`, `docs/observability.md`).
+- Data exports are generated in the browser and downloaded through the user's normal browser download/share flow; no export bytes are sent to a Trakio server.
 - The service worker ignores cross-origin requests, so map tiles, styles and glyphs are never put in the shell cache (tested in `serviceWorkerTiles.test.ts`).

@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import AreaHeader from './AreaHeader'
 import ExerciseCountPicker from './ExerciseCountPicker'
 import FocusPicker from './FocusPicker'
@@ -10,6 +11,7 @@ import { groupByArea } from './groupByArea'
 import { formatDayMonth, weekdayToDate } from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
 import { buildFocusLabel, buildWorkout, daysAgo, newBuildSeed, type BuildFocusId } from '../../lib/workoutBuilder'
+import { exerciseAliases, exerciseEquipment, exerciseMuscles } from '../../lib/exerciseMetadata'
 import {
   WEEKDAYS, exerciseTypeInfo,
   type ExerciseLibraryItem, type NewExerciseLibraryItem, type Weekday, type WorkoutSlot,
@@ -82,7 +84,10 @@ function DayWorkout({
       !pickerQuery ||
       ex.name.toLowerCase().includes(pickerQuery) ||
       ex.exercise_type.includes(pickerQuery) ||
-      ex.impact_areas.some(a => a.toLowerCase().includes(pickerQuery))
+      (ex.impact_areas ?? []).some(a => a.toLowerCase().includes(pickerQuery)) ||
+      exerciseMuscles(ex).some(a => a.toLowerCase().includes(pickerQuery)) ||
+      exerciseEquipment(ex).some(a => a.toLowerCase().includes(pickerQuery)) ||
+      exerciseAliases(ex).some(a => a.toLowerCase().includes(pickerQuery))
     )
     const rows: PickerRow[] = []
     for (const group of groupByArea(filtered, ex => ex)) {
@@ -268,9 +273,15 @@ function DayWorkout({
 
       {expanded && (
         <div className="day-body">
-          {/* Day toolbar: select all / delete all */}
+          {/* Day toolbar: start workout / select all / delete all */}
           {slots.length > 0 && (
             <div className="day-toolbar">
+              <Link
+                to={`/strength/start?day=${encodeURIComponent(weekStart)}&weekday=${encodeURIComponent(day)}`}
+                className="pill-btn pill-btn--accent"
+              >
+                <Icon name="workout" size={16} /> Start workout
+              </Link>
               <span className="day-toolbar-hint">Select exercises to copy</span>
               <div style={{ flex: 1 }} />
               <button
@@ -381,9 +392,9 @@ function DayWorkout({
                           <Icon name={exerciseTypeIcon(slot.exercise.exercise_type)} size={14} /> {info.label}
                         </span>
                       </span>
-                      {slot.exercise.impact_areas.length > 1 && (
+                      {exerciseMuscles(slot.exercise).length > 1 && (
                         <span className="slot-areas">
-                          also {slot.exercise.impact_areas.slice(1, 4).join(' · ')}
+                          also {exerciseMuscles(slot.exercise).slice(1, 4).join(' · ')}
                         </span>
                       )}
                     </button>
@@ -469,7 +480,7 @@ function DayWorkout({
                               <li key={ex.id}>
                                 <span className="builder-preview-name">{ex.name}</span>
                                 <span className="builder-preview-sub">
-                                  {ex.impact_areas.slice(0, 2).join(' · ') || ex.exercise_type.replace('_', ' ')}
+                                  {exerciseMuscles(ex).slice(0, 2).join(' · ') || ex.exercise_type.replace('_', ' ')}
                                   {ago !== null ? <span className="builder-preview-recent"> · done {ago === 0 ? 'today' : `${ago}d ago`}</span> : null}
                                 </span>
                               </li>
@@ -558,7 +569,7 @@ function DayWorkout({
                       >
                         <span className="picker-item-name">{row.ex.name}</span>
                         <span className="picker-item-sub">
-                          {row.ex.default_sets} sets · {row.ex.default_reps}{row.ex.impact_areas.length > 1 ? ` · also ${row.ex.impact_areas.slice(1, 3).join(', ')}` : ''}
+                          {row.ex.default_sets} sets · {row.ex.default_reps}{exerciseMuscles(row.ex).length > 1 ? ` · also ${exerciseMuscles(row.ex).slice(1, 3).join(', ')}` : ''}
                         </span>
                       </button>
                     </div>

@@ -426,6 +426,28 @@ select:focus-visible { border-color: var(--focus-ring); }
 /* ─── Exercise library list ─────────────────────────────────────────────────── */
 .lib-panel { max-width: 680px; margin: 0 auto; }
 .lib-search { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
+/* Structured metadata filters */
+.lib-meta-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.lib-select {
+  min-height: 40px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-input);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+@media (max-width: 520px) {
+  .lib-meta-filters { grid-template-columns: 1fr; }
+}
 .lib-filter-bar {
   display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 14px; align-items: center;
 }

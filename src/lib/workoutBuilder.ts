@@ -1,5 +1,6 @@
 import type { ExerciseLibraryItem } from '../types'
 import { addDays, localISO } from './dates'
+import { exerciseMuscles, exercisePrimaryMuscles } from './exerciseMetadata'
 
 // ─── Workout builder ──────────────────────────────────────────────────────────
 // Deterministic, pure exercise selection for the "Build my day/week" actions.
@@ -66,7 +67,10 @@ const normalize = (value: string): string =>
   value.trim().toLowerCase().replace(/[_-]+/g, ' ')
 
 const areasOf = (ex: ExerciseLibraryItem): string[] =>
-  ex.impact_areas.map(normalize).filter(Boolean)
+  exerciseMuscles(ex).map(normalize).filter(Boolean)
+
+const primaryAreaOf = (ex: ExerciseLibraryItem): string =>
+  normalize(exercisePrimaryMuscles(ex)[0] ?? '')
 
 function matchesFocus(ex: ExerciseLibraryItem, focus: BuildFocusId): boolean {
   const areas = areasOf(ex)
@@ -143,7 +147,7 @@ function isSpecificMuscleFocus(focus: BuildFocusId): boolean {
 /** True when the exercise's primary target is the chosen muscle group. */
 function isPrimaryMatch(ex: ExerciseLibraryItem, focus: BuildFocusId): boolean {
   const targetAreas = focusAreaOrder(focus)
-  const primary = normalize(ex.impact_areas[0] ?? '')
+  const primary = primaryAreaOf(ex)
   if (primary && targetAreas.includes(primary)) return true
   if (focus === 'core' && ex.exercise_type === 'core') return true
   return false
@@ -263,8 +267,8 @@ export function buildWorkout(
     const usedA = usage?.get(a.id) ?? 0
     const usedB = usage?.get(b.id) ?? 0
     if (usedA !== usedB) return usedA - usedB
-    const areaA = normalize(a.impact_areas[0] ?? '')
-    const areaB = normalize(b.impact_areas[0] ?? '')
+    const areaA = primaryAreaOf(a)
+    const areaB = primaryAreaOf(b)
     const rankA = areaRank.get(areaA) ?? areaOrder.length + (AREA_RANK.get(areaA) ?? AREA_ORDER.length)
     const rankB = areaRank.get(areaB) ?? areaOrder.length + (AREA_RANK.get(areaB) ?? AREA_ORDER.length)
     if (rankA !== rankB) return rankA - rankB
@@ -295,7 +299,7 @@ export function buildWorkout(
     } else {
       const byArea = new Map<string, ExerciseLibraryItem[]>()
       for (const ex of list) {
-        const key = normalize(ex.impact_areas[0] ?? '') || 'untagged'
+        const key = primaryAreaOf(ex) || 'untagged'
         const bucket = byArea.get(key)
         if (bucket) bucket.push(ex)
         else byArea.set(key, [ex])
@@ -311,7 +315,7 @@ export function buildWorkout(
         .map(([, group]) => group)
       if (random) {
         // Shuffle the interleave order of muscle groups; untagged stays last.
-        const last = groups.length > 0 && normalize(groups[groups.length - 1][0].impact_areas[0] ?? '') === '' ? groups.pop() : undefined
+        const last = groups.length > 0 && primaryAreaOf(groups[groups.length - 1][0]) === '' ? groups.pop() : undefined
         groups = shuffled(groups, random)
         if (last) groups.push(last)
       }

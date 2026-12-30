@@ -1,4 +1,4 @@
-import type { Weekday } from '../../types'
+import type { BodyMetric, BodyMetricUnit, BodySide, StrengthSessionInput, Weekday } from '../../types'
 import type { RunLog } from '../runLogs'
 import type { FreeRunInput } from '../running'
 import type { ActivityType } from '../running/activityRecord'
@@ -136,6 +136,29 @@ export interface RunActivityDeletePayload {
   activityId: string
 }
 
+export interface BodyMeasurementSavePayload {
+  id: string
+  measured_on: string
+  metric: BodyMetric
+  value: number
+  secondary_value: number | null
+  unit: BodyMetricUnit
+  side: BodySide | null
+  note: string | null
+}
+
+export interface BodyMeasurementDeletePayload {
+  id: string
+}
+
+export interface StrengthSessionSavePayload {
+  session: StrengthSessionInput
+}
+
+export interface StrengthSessionDeletePayload {
+  sessionId: string
+}
+
 export const MUTATION_TYPES = {
   slotAdd: 'slot.addMany',
   slotComplete: 'slot.complete',
@@ -158,4 +181,8 @@ export const MUTATION_TYPES = {
   runActivitySave: 'runActivity.save',
   runActivityUpdate: 'runActivity.update',
   runActivityDelete: 'runActivity.delete',
+  bodyMeasurementSave: 'body.measurement.save',
+  bodyMeasurementDelete: 'body.measurement.delete',
+  strengthSessionSave: 'strength.session.save',
+  strengthSessionDelete: 'strength.session.delete',
 } as const

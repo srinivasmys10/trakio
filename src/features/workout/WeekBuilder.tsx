@@ -5,6 +5,7 @@ import { useRunningState } from '../running/runningStore'
 import { addDays, formatDayMonth } from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
 import { BUILD_FOCUSES, buildFocusLabel, daysAgo, type BuildFocusId } from '../../lib/workoutBuilder'
+import { exerciseMuscles } from '../../lib/exerciseMetadata'
 import { MAX_DAY_COUNT, MIN_DAY_COUNT, SPLIT_PRESETS, type MuscleGroup } from '../../lib/weekSplit'
 import { WEEKDAYS, type ExerciseLibraryItem, type Weekday } from '../../types'
 import Icon from '../../components/Icon'
@@ -201,7 +202,7 @@ export default function WeekBuilder({
                             <b>{ex.name}</b>
                             <small>
                               {buildFocusLabel(pick.focus)}
-                              {ex.impact_areas.length ? ` · ${ex.impact_areas.slice(0, 2).join(', ')}` : ''}
+                              {exerciseMuscles(ex).length ? ` · ${exerciseMuscles(ex).slice(0, 2).join(', ')}` : ''}
                               {ago !== null ? <span className="wb-recent"> · done {ago === 0 ? 'today' : `${ago}d ago`}</span> : null}
                             </small>
                           </span>

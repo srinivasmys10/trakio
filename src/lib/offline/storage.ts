@@ -12,7 +12,8 @@
 // sample streams (src/lib/offline/runActivityStore.ts), kept apart from the
 // read cache so lists never load large stream blobs.
 // `recordings` holds an in-progress GPS recording (offline/recordingStore.ts).
-export type OfflineTable = 'cache' | 'mutations' | 'tempIds' | 'drafts' | 'meta' | 'runActivities' | 'runStreams' | 'recordings'
+// `strengthDrafts` holds one in-progress strength session (strengthDraftStore.ts).
+export type OfflineTable = 'cache' | 'mutations' | 'tempIds' | 'drafts' | 'meta' | 'runActivities' | 'runStreams' | 'recordings' | 'strengthDrafts'
 
 export interface OfflineEntry<T> {
   key: string

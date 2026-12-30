@@ -39,12 +39,22 @@ const Diagnostics = lazy(() => import('./features/diagnostics/DiagnosticsPage'))
 const HealthSettings = lazy(() => import('./features/health/HealthSettingsPage'))
 const RecordingHelp = lazy(() => import('./features/help/RecordingHelpPage'))
 const Features = lazy(() => import('./features/features/FeaturesPage'))
+const DataSettingsPage = lazy(() => import('./features/settings/DataSettingsPage'))
+const ToolsPage = lazy(() => import('./features/tools/ToolsPage'))
+const BodyPage = lazy(() => import('./features/body/BodyPage'))
+const StrengthApp = lazy(() => import('./features/strength/StrengthApp'))
 
 /** Signing out wipes this device's data for the account, including a run still being recorded: ask first. */
 async function signOutChecked(userId: string): Promise<void> {
   let recording = false
+  let strengthDraft = false
   try { recording = await hasSavedRecording(userId) } catch { /* storage unavailable: nothing to lose */ }
+  try {
+    const { hasStrengthDraft } = await import('./lib/offline/strengthDraftStore')
+    strengthDraft = await hasStrengthDraft(userId)
+  } catch { /* storage unavailable */ }
   if (recording && !window.confirm('A run is still being recorded on this device. Signing out deletes it. Sign out anyway?')) return
+  if (strengthDraft && !window.confirm('An unfinished strength workout is saved on this device. Signing out deletes it. Sign out anyway?')) return
   await signOut()
 }
 
@@ -255,6 +265,10 @@ function StandardApp({ user }: { user: AuthUserShape }) {
             <Route path="/workout/*" element={<WorkoutPlanner />} />
             <Route path="/running/*"  element={<Running />} />
             <Route path="/features/*" element={<Features />} />
+            <Route path="/settings/data" element={<DataSettingsPage />} />
+            <Route path="/tools" element={<ToolsPage />} />
+            <Route path="/body" element={<BodyPage />} />
+            <Route path="/strength/*" element={<StrengthApp />} />
             {/* The old Marathon route now lives under Running */}
             <Route path="/marathon/*" element={<Navigate to="/running" replace />} />
             {/* Catch-all → Workout Planner */}

@@ -42,6 +42,8 @@ const serverRow: ExerciseLibraryRow = {
   id: 7, name: 'Server Squat', description: 'Bend', exercise_type: 'lower_body',
   impact_areas: ['quads'], default_sets: 3, default_reps: '10',
   sort_order: 1, created_by: 'user-1', archived_at: null, created_at: '2026-01-01T00:00:00Z',
+  slug: null, primary_muscles: null, secondary_muscles: null, equipment: null,
+  difficulty: null, instructions: null, aliases: null, is_starter: false,
 }
 
 const newItem = {
@@ -79,6 +81,33 @@ describe('offline library drafts', () => {
     expect(supabaseMock.from).not.toHaveBeenCalled()
     expect(await listMutations('user-1')).toHaveLength(0)
     expect(getCachedExerciseLibrary()).toEqual([created])
+  })
+
+  it('preserves sanitized structured metadata on local drafts', async () => {
+    await loadEmptyServerLibrary()
+    vi.stubGlobal('navigator', { onLine: false })
+    const created = await addExercise({
+      ...newItem,
+      slug: 'Back Squat',
+      primary_muscles: ['Quads', 'not-a-muscle'],
+      secondary_muscles: ['glutes'],
+      equipment: ['Barbell'],
+      difficulty: 'intermediate',
+      instructions: ['Brace', 'Squat to depth'],
+      aliases: ['back squat'],
+    })
+    expect(created).toMatchObject({
+      slug: 'back-squat',
+      primary_muscles: ['quads'],
+      secondary_muscles: ['glutes'],
+      equipment: ['barbell'],
+      difficulty: 'intermediate',
+      instructions: ['Brace', 'Squat to depth'],
+      aliases: ['back squat'],
+      is_starter: false,
+    })
+    const record = await readLibraryDraft('user-1', created.id)
+    expect(record?.item.primary_muscles).toEqual(['quads'])
   })
 
   it('merges drafts into a cached server library when loading offline', async () => {
@@ -135,6 +164,13 @@ describe('offline library drafts', () => {
         default_sets: 4,
         default_reps: '8',
         sort_order: 2,
+        slug: null,
+        primary_muscles: [],
+        secondary_muscles: [],
+        equipment: [],
+        difficulty: null,
+        instructions: [],
+        aliases: [],
         created_by: 'user-1',
         client_mutation_id: `draft:${draft.id}:${record!.createdAt}`,
       },

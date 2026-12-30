@@ -38,6 +38,8 @@ const exRow: ExerciseLibraryRow = {
   id: 7, name: 'Squat', description: 'Bend', exercise_type: 'lower_body',
   impact_areas: ['quads'], default_sets: 3, default_reps: '10',
   sort_order: 1, created_by: 'user-1', archived_at: null, created_at: '2026-01-01T00:00:00Z',
+  slug: null, primary_muscles: null, secondary_muscles: null, equipment: null,
+  difficulty: null, instructions: null, aliases: null, is_starter: false,
 }
 
 const newItem = {

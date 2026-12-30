@@ -1,4 +1,5 @@
 import { MUTATION_TYPES } from './mutationTypes'
+import { validateStrengthSessionInput } from '../strengthModel'
 
 // ─── Runtime validation for persisted offline mutations ──────────────────────
 // Queue entries live in IndexedDB/localStorage and may have been written by an
@@ -54,6 +55,24 @@ function isRunLog(value: unknown): boolean {
     && isNullableNum(value.durationS)
     && isNullableStr(value.notes)
 }
+
+const BODY_METRICS = new Set([
+  'bodyweight', 'neck', 'shoulders', 'chest', 'upper_arm', 'forearm', 'waist', 'hips', 'thigh', 'calf',
+  'body_fat', 'blood_pressure', 'resting_pulse',
+])
+const BODY_UNITS = new Set(['kg', 'cm', '%', 'mmHg', 'bpm'])
+const BODY_SIDES = new Set(['left', 'right'])
+const BODY_METRIC_UNITS: Record<string, string> = {
+  bodyweight: 'kg', neck: 'cm', shoulders: 'cm', chest: 'cm', upper_arm: 'cm', forearm: 'cm',
+  waist: 'cm', hips: 'cm', thigh: 'cm', calf: 'cm', body_fat: '%', blood_pressure: 'mmHg', resting_pulse: 'bpm',
+}
+const BODY_METRIC_RANGES: Record<string, [number, number]> = {
+  bodyweight: [20, 500], neck: [5, 300], shoulders: [5, 300], chest: [5, 300], upper_arm: [5, 300],
+  forearm: [5, 300], waist: [5, 300], hips: [5, 300], thigh: [5, 300], calf: [5, 300],
+  body_fat: [1, 75], blood_pressure: [60, 260], resting_pulse: [20, 250],
+}
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const KNOWN_TYPES = new Set<string>(Object.values(MUTATION_TYPES))
 
@@ -141,9 +160,42 @@ export function validateMutationPayload(type: string, payload: unknown): Mutatio
         ? null : 'invalid run activity update'
     case MUTATION_TYPES.runActivityDelete:
       return isStr(payload.activityId) ? null : 'invalid run activity delete'
+    case MUTATION_TYPES.bodyMeasurementSave: {
+      if (!isStr(payload.id) || !UUID.test(payload.id)) return 'invalid body measurement'
+      if (typeof payload.measured_on !== 'string' || !ISO_DATE.test(payload.measured_on)) return 'invalid body measurement'
+      if (!isStr(payload.metric) || !BODY_METRICS.has(payload.metric)) return 'invalid body measurement'
+      if (!isStr(payload.unit) || !BODY_UNITS.has(payload.unit)) return 'invalid body measurement'
+      if (BODY_METRIC_UNITS[payload.metric] !== payload.unit) return 'invalid body measurement'
+      if (!isNum(payload.value)) return 'invalid body measurement'
+      const [min, max] = BODY_METRIC_RANGES[payload.metric]
+      if (payload.value < min || payload.value > max) return 'invalid body measurement'
+      if (!isNullableNum(payload.secondary_value)) return 'invalid body measurement'
+      if (payload.metric === 'blood_pressure') {
+        if (payload.secondary_value === null || (payload.secondary_value as number) < 30 || (payload.secondary_value as number) > 180) {
+          return 'invalid body measurement'
+        }
+      } else if (payload.secondary_value !== null && ((payload.secondary_value as number) <= 0 || (payload.secondary_value as number) > 500)) {
+        return 'invalid body measurement'
+      }
+      if (!(payload.side === null || (typeof payload.side === 'string' && BODY_SIDES.has(payload.side)))) {
+        return 'invalid body measurement'
+      }
+      if (!isNullableStr(payload.note) || (typeof payload.note === 'string' && payload.note.length > 500)) {
+        return 'invalid body measurement'
+      }
+      return null
+    }
+    case MUTATION_TYPES.bodyMeasurementDelete:
+      return isStr(payload.id) && UUID.test(payload.id) ? null : 'invalid body measurement delete'
+    case MUTATION_TYPES.strengthSessionSave: {
+      const error = validateStrengthSessionInput(payload.session)
+      return error ? `invalid strength session: ${error}` : null
+    }
+    case MUTATION_TYPES.strengthSessionDelete:
+      return isStr(payload.sessionId) && UUID.test(payload.sessionId) ? null : 'invalid strength session delete'
     default:
       return 'unknown-type'
   }
 }
 
-export { isStrArray }
+export { isStrArray, UUID }

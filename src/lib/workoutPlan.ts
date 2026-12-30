@@ -157,6 +157,9 @@ export interface NewWorkoutSlotEntry {
   weekday: Weekday
   exerciseId: number
   sortOrder: number
+  customSets?: number | null
+  customReps?: string | null
+  notes?: string
 }
 
 /**
@@ -175,9 +178,9 @@ export async function addWorkoutSlots(
     weekStart,
     weekday: entry.weekday,
     exerciseId: entry.exerciseId,
-    customSets: null,
-    customReps: null,
-    notes: '',
+    customSets: entry.customSets ?? null,
+    customReps: entry.customReps ?? null,
+    notes: entry.notes ?? '',
     sortOrder: entry.sortOrder,
     completedAt: null,
   }))
@@ -189,9 +192,9 @@ export async function addWorkoutSlots(
     week_start: weekStart,
     weekday: entry.weekday,
     exercise_id: entry.exerciseId,
-    custom_sets: null,
-    custom_reps: null,
-    notes: '',
+    custom_sets: entry.customSets ?? null,
+    custom_reps: entry.customReps ?? null,
+    notes: entry.notes ?? '',
     sort_order: entry.sortOrder,
     client_mutation_id: `${mutationId}:${index}`,
   }))

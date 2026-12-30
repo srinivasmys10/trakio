@@ -1,4 +1,5 @@
 import type { ExerciseLibraryItem, ExerciseType } from '../types'
+import { exerciseMatchNames } from './exerciseMetadata'
 
 // ─── Exercise list scanning ───────────────────────────────────────────────────
 // Pure logic for "scan a list" in Build day: parse pasted/OCR text, match
@@ -287,14 +288,25 @@ export function matchScannedExercise(
   }
 
   const scored = library
-    .map(exercise => ({ exercise, normalized: normalizeExerciseName(exercise.name) }))
-    .filter(entry => entry.normalized.length > 0)
+    .map(exercise => ({
+      exercise,
+      normalizedNames: exerciseMatchNames(exercise)
+        .map(normalizeExerciseName)
+        .filter(name => name.length > 0),
+    }))
+    .filter(entry => entry.normalizedNames.length > 0)
 
-  const exact = scored.find(entry => entry.normalized === normalized)?.exercise ?? null
+  const exact = scored.find(entry => entry.normalizedNames.includes(normalized))?.exercise ?? null
   const matchId = exact?.id ?? null
   const scoredSuggestions = scored
     .filter(entry => entry.exercise.id !== matchId)
-    .map(entry => ({ exercise: entry.exercise, score: exerciseNameSimilarity(normalized, entry.normalized) }))
+    .map(entry => ({
+      exercise: entry.exercise,
+      score: entry.normalizedNames.reduce(
+        (best, candidate) => Math.max(best, exerciseNameSimilarity(normalized, candidate)),
+        0,
+      ),
+    }))
     .filter(entry => entry.score >= 0.35)
     .sort((a, b) => b.score - a.score || a.exercise.name.localeCompare(b.exercise.name))
   const suggestions = scoredSuggestions.slice(0, 5).map(entry => entry.exercise)

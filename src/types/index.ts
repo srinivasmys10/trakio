@@ -81,22 +81,182 @@ export function exerciseTypeInfo(type: string | null | undefined): ExerciseTypeI
   return isExerciseType(type) ? EXERCISE_TYPE_LABELS[type] : EXERCISE_TYPE_LABELS.other
 }
 
+export type ExerciseDifficulty = 'beginner' | 'intermediate' | 'advanced'
+
+export const EXERCISE_DIFFICULTIES: ExerciseDifficulty[] = ['beginner', 'intermediate', 'advanced']
+
+export function isExerciseDifficulty(value: unknown): value is ExerciseDifficulty {
+  return value === 'beginner' || value === 'intermediate' || value === 'advanced'
+}
+
 export interface ExerciseLibraryItem {
   id: number
   name: string
   description: string
   exercise_type: ExerciseType
-  impact_areas: string[]      // e.g. ['chest','triceps']
+  impact_areas: string[]      // e.g. ['chest','triceps'] (legacy free-text fields kept)
   default_sets: number
   default_reps: string        // e.g. "8-12" or "30 sec"
   sort_order: number
-  created_by: string | null   // owner user id (null for legacy rows)
+  created_by: string | null   // owner user id (null for legacy/starter rows)
   created_at: string
+  // Structured metadata (Phase 1C). Optional for rows cached before the
+  // migration; mappers and helpers normalize them to safe defaults.
+  slug?: string | null
+  primary_muscles?: string[]
+  secondary_muscles?: string[]
+  equipment?: string[]
+  difficulty?: ExerciseDifficulty | null
+  instructions?: string[]
+  aliases?: string[]
+  is_starter?: boolean
   /** True for an offline local draft that has not been published to the shared library. */
   is_draft?: boolean
 }
 
-export type NewExerciseLibraryItem = Omit<ExerciseLibraryItem, 'id' | 'created_at' | 'created_by'>
+export type ExerciseMetadataInput = Partial<Pick<
+  ExerciseLibraryItem,
+  'slug' | 'primary_muscles' | 'secondary_muscles' | 'equipment' | 'difficulty' | 'instructions' | 'aliases'
+>>
+
+export type NewExerciseLibraryItem = Omit<
+  ExerciseLibraryItem,
+  'id' | 'created_at' | 'created_by' | 'slug' | 'primary_muscles' | 'secondary_muscles' |
+  'equipment' | 'difficulty' | 'instructions' | 'aliases' | 'is_starter'
+> & ExerciseMetadataInput
+
+// ─── Body measurements (Phase 1D / 2D) ───────────────────────────────────────
+
+export type BodyMetric =
+  | 'bodyweight'
+  | 'neck'
+  | 'shoulders'
+  | 'chest'
+  | 'upper_arm'
+  | 'forearm'
+  | 'waist'
+  | 'hips'
+  | 'thigh'
+  | 'calf'
+  | 'body_fat'
+  | 'blood_pressure'
+  | 'resting_pulse'
+export type BodyMetricUnit = 'kg' | 'cm' | '%' | 'mmHg' | 'bpm'
+export type BodySide = 'left' | 'right'
+
+export interface BodyMeasurement {
+  id: string
+  measured_on: string
+  metric: BodyMetric
+  value: number
+  secondary_value: number | null
+  unit: BodyMetricUnit
+  side: BodySide | null
+  note: string | null
+  created_at: string
+  /** Local-only marker for an item waiting to sync from the offline queue. */
+  pending?: boolean
+}
+
+export interface BodyMeasurementInput {
+  id: string
+  measured_on: string
+  metric: BodyMetric
+  value: number
+  secondary_value: number | null
+  unit: BodyMetricUnit
+  side: BodySide | null
+  note: string | null
+}
+
+// ─── Strength logging (Phase 2A) ──────────────────────────────────────────────
+
+export type StrengthSetKind = 'working' | 'warmup' | 'drop' | 'failure'
+export type StrengthSessionSource = 'manual' | 'import' | 'template'
+
+export interface StrengthSet {
+  id: string
+  position: number
+  reps: number | null
+  weightKg: number | null
+  setKind: StrengthSetKind
+  rpe: number | null
+  rir: number | null
+  durationSec: number | null
+  distanceM: number | null
+  repsLeft: number | null
+  repsRight: number | null
+  note: string | null
+}
+
+export interface StrengthExercise {
+  id: string
+  exerciseId: number
+  exerciseName: string
+  position: number
+  notes: string | null
+  restSec: number | null
+  sets: StrengthSet[]
+}
+
+export interface StrengthSession {
+  id: string
+  name: string
+  notes: string | null
+  startedAt: string
+  endedAt: string
+  durationSec: number
+  timezone: string
+  localDate: string
+  isDeload: boolean
+  source: StrengthSessionSource
+  sourceUid: string | null
+  clientUpdatedAt: string
+  exercises: StrengthExercise[]
+  /** Local-only markers for UI/cache; never sent to the server. */
+  pending?: boolean
+  updatedAt?: string
+}
+
+export type StrengthSessionInput = Omit<StrengthSession, 'pending' | 'updatedAt'>
+
+export type ProgressionRuleKind = 'linear' | 'double' | 'volume' | 'amrap'
+
+export interface ProgressionRuleConfig {
+  increment_kg?: number
+  min_reps?: number
+  max_reps?: number
+  target_sets?: number
+  target_reps?: number
+  rationale?: string
+  deload_percent?: number
+}
+
+export interface ProgressionRule {
+  id: string
+  exerciseId: number
+  exerciseName?: string
+  kind: ProgressionRuleKind
+  config: ProgressionRuleConfig
+  updatedAt?: string
+}
+
+export interface WorkoutTemplateExercise {
+  name: string
+  aliases?: string[]
+  sets: number
+  reps: number
+  restSec?: number | null
+  notes?: string | null
+}
+
+export interface WorkoutTemplate {
+  id: string
+  name: string
+  description: string
+  focus: string
+  exercises: WorkoutTemplateExercise[]
+}
 
 export interface WorkoutSlot {
   id: number

@@ -22,6 +22,18 @@ export type RunActivityRow = PublicTables['run_activities']['Row']
 export type RunActivitySplitRow = PublicTables['run_activity_splits']['Row']
 export type RunActivityStreamRow = PublicTables['run_activity_streams']['Row']
 export type RunActivityTombstoneRow = PublicTables['run_activity_tombstones']['Row']
+export type BodyMeasurementRow = PublicTables['body_measurements']['Row']
+export type StrengthSessionRow = PublicTables['strength_sessions']['Row']
+export type StrengthSessionExerciseRow = PublicTables['strength_session_exercises']['Row']
+export type StrengthSetRow = PublicTables['strength_sets']['Row']
+export type StrengthSessionTombstoneRow = PublicTables['strength_session_tombstones']['Row']
+export type StrengthProgressionRuleRow = PublicTables['strength_progression_rules']['Row']
+
+export type StrengthSessionRowWithChildren = StrengthSessionRow & {
+  strength_session_exercises: Array<StrengthSessionExerciseRow & {
+    strength_sets: StrengthSetRow[]
+  }>
+}
 
 export type WorkoutPlanRowWithExercise = WorkoutPlanRow & {
   exercise_library: ExerciseLibraryRow | null

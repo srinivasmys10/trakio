@@ -10,8 +10,8 @@ npx tsc -b
 npm test -- --run            # unit + field-trace replay
 npm run lint
 npm run build
-npm run test:db              # 25 migrations, RLS (two users), RPCs/triggers/limits
-npm run test:restore         # export/restore dry run (25 migrations)
+npm run test:db              # 30 migrations, RLS (two users), RPCs/triggers/limits
+npm run test:restore         # export/restore dry run (30 migrations)
 npm run test:load            # synthetic large-table query budget check
 npm run test:e2e             # Playwright browser smoke (needs Chrome/Chromium)
 node scripts/check-built-headers.mjs
@@ -26,6 +26,10 @@ npm run ios:sync             # then Product → Archive in Xcode
 | Area | Web (phone + desktop) | Android | iOS |
 |---|---|---|---|
 | Planner: days, copy/clear, completion, undo, OCR scan | ☐ | ☐ | ☐ |
+| Strength: start from day/template, log sets/RPE/rest, finish offline, resume draft | ☐ | ☐ | ☐ |
+| Strength templates: apply to week (confirmation on non-empty week), unmatched shown | ☐ | ☐ | ☐ |
+| Strength analytics: PRs, volume, muscle sets, history; progression suggestions manual | ☐ | ☐ | ☐ |
+| Body measurements: all metrics, sides, blood-pressure diastolic, offline sync | ☐ | ☐ | ☐ |
 | Running plans, free runs, stats, streaks, Arcade XP | ☐ | ☐ | ☐ |
 | All 17 modes open and run lists link to run detail | ☐ | ☐ | ☐ |
 | Offline: airplane mode edits sync once on reconnect | ☐ | ☐ | ☐ |
@@ -39,8 +43,9 @@ npm run ios:sync             # then Product → Archive in Xcode
 
 ## 3. Security review
 
-- [ ] RLS: every new table (`run_activities`, splits, streams, tombstones, `feature_requests`, `user_mode_state` revisions) — covered by DB tests; re-run against the production schema.
-- [ ] RPCs check `auth.uid()`; owner-limited security-definer RPCs (`delete_my_account`, `list_feature_requests`, `save_user_mode_state`, `delete_user_mode_state`, `save_run_activity`, `moderate_delete_feature_request`) are tested for cross-user denial. `moderate_delete_feature_request` is executable only by `service_role`.
+- [ ] RLS: every new table (`run_activities`, splits, streams, tombstones, `feature_requests`, `user_mode_state` revisions, `body_measurements`, `strength_sessions`, `strength_session_exercises`, `strength_sets`, `strength_session_tombstones`, `strength_progression_rules`) — covered by DB tests; re-run against the production schema.
+- [ ] RPCs check `auth.uid()`; owner-limited security-definer RPCs (`delete_my_account`, `list_feature_requests`, `save_user_mode_state`, `delete_user_mode_state`, `save_run_activity`, `moderate_delete_feature_request`, `save_strength_session`, `delete_strength_session`) are tested for cross-user denial. `moderate_delete_feature_request` is executable only by `service_role`; strength session child tables revoke direct writes.
+- [ ] Sign-out with an unfinished strength workout draft or active run recording warns first and clears local drafts on confirm.
 - [ ] Feature requests expose `mine` instead of creator UUIDs through `list_feature_requests`; direct selects are limited to `id, body, created_at`.
 - [ ] Production response includes the `public/_headers` CSP/security headers; inline boot-script hashes match `snapshotBoot.ts` (`tests/unit/securityHeaders.test.ts` + `scripts/check-built-headers.mjs`).
 - [ ] Error telemetry is off unless `VITE_TELEMETRY_ENDPOINT` is intentionally set; payload scrubbing tests pass and no route/user/token data is sent.

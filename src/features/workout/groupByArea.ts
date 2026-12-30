@@ -1,4 +1,5 @@
 import type { ExerciseLibraryItem } from '../../types'
+import { exercisePrimaryMuscles } from '../../lib/exerciseMetadata'
 
 // ─── Group by impacted muscle area ────────────────────────────────────────────
 // An exercise is filed under its FIRST impact area (its primary muscle), so it
@@ -12,7 +13,7 @@ const AREA_ORDER = [
 
 const AREA_RANK = new Map<string, number>(AREA_ORDER.map((area, i) => [area, i]))
 
-export const areaKey = (ex: ExerciseLibraryItem): string => (ex.impact_areas[0] ?? '').trim().toLowerCase()
+export const areaKey = (ex: ExerciseLibraryItem): string => (exercisePrimaryMuscles(ex)[0] ?? '').trim().toLowerCase()
 
 export const areaLabel = (k: string): string =>
   k ? k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'Untagged'

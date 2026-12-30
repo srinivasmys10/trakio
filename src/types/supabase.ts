@@ -151,14 +151,28 @@ isOneToOne: false
                   ]
                 },"exercise_library": {
                   Row: {
-                    "archived_at": string | null,"client_mutation_id"?: string | null,"created_at": string,"created_by": string | null,"default_reps": string,"default_sets": number,"description": string,"exercise_type": string,"id": number,"impact_areas": (string)[],"name": string,"sort_order": number
+                    "aliases": (string)[] | null,"archived_at": string | null,"client_mutation_id"?: string | null,"created_at": string,"created_by": string | null,"default_reps": string,"default_sets": number,"description": string,"difficulty": string | null,"equipment": (string)[] | null,"exercise_type": string,"id": number,"impact_areas": (string)[],"instructions": (string)[] | null,"is_starter": boolean,"name": string,"primary_muscles": (string)[] | null,"secondary_muscles": (string)[] | null,"slug": string | null,"sort_order": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "archived_at"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name": string,"sort_order"?: number
+                    "aliases"?: (string)[] | null,"archived_at"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"difficulty"?: string | null,"equipment"?: (string)[] | null,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"instructions"?: (string)[] | null,"is_starter"?: boolean,"name": string,"primary_muscles"?: (string)[] | null,"secondary_muscles"?: (string)[] | null,"slug"?: string | null,"sort_order"?: number
                   }
                   Update: {
-                    "archived_at"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"name"?: string,"sort_order"?: number
+                    "aliases"?: (string)[] | null,"archived_at"?: string | null,"client_mutation_id"?: string | null,"created_at"?: string,"created_by"?: string | null,"default_reps"?: string,"default_sets"?: number,"description"?: string,"difficulty"?: string | null,"equipment"?: (string)[] | null,"exercise_type"?: string,"id"?: number,"impact_areas"?: (string)[],"instructions"?: (string)[] | null,"is_starter"?: boolean,"name"?: string,"primary_muscles"?: (string)[] | null,"secondary_muscles"?: (string)[] | null,"slug"?: string | null,"sort_order"?: number
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"body_measurements": {
+                  Row: {
+                    "client_mutation_id": string | null,"created_at": string,"id": string,"measured_on": string,"metric": string,"note": string | null,"secondary_value": number | null,"side": string | null,"unit": string,"user_id": string,"value": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_mutation_id"?: string | null,"created_at"?: string,"id"?: string,"measured_on": string,"metric": string,"note"?: string | null,"secondary_value"?: number | null,"side"?: string | null,"unit": string,"user_id"?: string,"value": number
+                  }
+                  Update: {
+                    "client_mutation_id"?: string | null,"created_at"?: string,"id"?: string,"measured_on"?: string,"metric"?: string,"note"?: string | null,"secondary_value"?: number | null,"side"?: string | null,"unit"?: string,"user_id"?: string,"value"?: number
                   }
                   Relationships: [
                     
@@ -281,12 +295,88 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"strength_sessions": {
+                  Row: {
+                    "client_mutation_id": string,"client_updated_at": string,"created_at": string,"duration_s": number,"ended_at": string,"id": string,"is_deload": boolean,"local_date": string,"name": string,"notes": string | null,"source": string,"source_uid": string | null,"started_at": string,"timezone": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_mutation_id": string,"client_updated_at": string,"created_at"?: string,"duration_s": number,"ended_at": string,"id": string,"is_deload"?: boolean,"local_date": string,"name"?: string,"notes"?: string | null,"source"?: string,"source_uid"?: string | null,"started_at": string,"timezone": string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "client_mutation_id"?: string,"client_updated_at"?: string,"created_at"?: string,"duration_s"?: number,"ended_at"?: string,"id"?: string,"is_deload"?: boolean,"local_date"?: string,"name"?: string,"notes"?: string | null,"source"?: string,"source_uid"?: string | null,"started_at"?: string,"timezone"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+
+                  ]
+                },"strength_session_exercises": {
+                  Row: {
+                    "created_at": string,"exercise_id": number,"exercise_name": string,"id": string,"notes": string | null,"position": number,"rest_s": number | null,"session_id": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"exercise_id": number,"exercise_name": string,"id": string,"notes"?: string | null,"position": number,"rest_s"?: number | null,"session_id": string,"user_id"?: string
+                  }
+                  Update: {
+                    "created_at"?: string,"exercise_id"?: number,"exercise_name"?: string,"id"?: string,"notes"?: string | null,"position"?: number,"rest_s"?: number | null,"session_id"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+
+                  ]
+                },"strength_sets": {
+                  Row: {
+                    "created_at": string,"distance_m": number | null,"duration_s": number | null,"id": string,"note": string | null,"position": number,"reps": number | null,"reps_left": number | null,"reps_right": number | null,"rir": number | null,"rpe": number | null,"session_exercise_id": string,"set_kind": string,"user_id": string,"weight_kg": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"distance_m"?: number | null,"duration_s"?: number | null,"id": string,"note"?: string | null,"position": number,"reps"?: number | null,"reps_left"?: number | null,"reps_right"?: number | null,"rir"?: number | null,"rpe"?: number | null,"session_exercise_id": string,"set_kind"?: string,"user_id"?: string,"weight_kg"?: number | null
+                  }
+                  Update: {
+                    "created_at"?: string,"distance_m"?: number | null,"duration_s"?: number | null,"id"?: string,"note"?: string | null,"position"?: number,"reps"?: number | null,"reps_left"?: number | null,"reps_right"?: number | null,"rir"?: number | null,"rpe"?: number | null,"session_exercise_id"?: string,"set_kind"?: string,"user_id"?: string,"weight_kg"?: number | null
+                  }
+                  Relationships: [
+
+                  ]
+                },"strength_session_tombstones": {
+                  Row: {
+                    "deleted_at": string,"session_id": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "deleted_at"?: string,"session_id": string,"user_id"?: string
+                  }
+                  Update: {
+                    "deleted_at"?: string,"session_id"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+
+                  ]
+                },"strength_progression_rules": {
+                  Row: {
+                    "config": Json,"created_at": string,"exercise_id": number,"id": string,"kind": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "config"?: Json,"created_at"?: string,"exercise_id": number,"id"?: string,"kind": string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "config"?: Json,"created_at"?: string,"exercise_id"?: number,"id"?: string,"kind"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+
+                  ]
                 }
           }
           Views: {
             [_ in never]: never
           }
           Functions: {
+            "delete_strength_session":
+{ Args: { "p_session_id": string }; Returns: Json
+                           }
+            "save_strength_session":
+{ Args: { "p_session": Json }; Returns: Json
+                           }
             "delete_run_activity":
 { Args: { "p_id": string }; Returns: undefined
                            }

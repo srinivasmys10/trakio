@@ -49,6 +49,11 @@ describe('migrations', () => {
       '20261231000003_mode_state_versions.sql',
       '20261231000004_run_activity_timestamps.sql',
       '20261231000005_account_deletion.sql',
+      '20261231000006_exercise_metadata.sql',
+      '20261231000007_body_measurements.sql',
+      '20261231000008_strength_sessions.sql',
+      '20261231000009_strength_progression_rules.sql',
+      '20261231000010_body_measurements_expanded.sql',
     ])
   })
 
@@ -854,3 +859,215 @@ describe('hidden exercises migration', () => {
   })
 })
 
+
+describe('exercise metadata migration', () => {
+  it('adds structured metadata with shape limits and a partial unique slug index', async () => {
+    await signInAs(db, USER_A)
+    const created = await db.query<{ id: number }>(
+      `insert into public.exercise_library
+         (name, slug, primary_muscles, secondary_muscles, equipment, difficulty, instructions, aliases)
+       values ('Metadata Press', 'metadata-press', array['chest'], array['triceps'],
+               array['barbell'], 'intermediate', array['Press up.'], array['bench press'])
+       returning id::bigint as id`,
+    )
+    const id = Number(created.rows[0]!.id)
+    const stored = await queryAsSuperuser<{
+      slug: string; primary_muscles: string[]; difficulty: string; is_starter: boolean
+    }>(db, `select slug, primary_muscles, difficulty, is_starter from public.exercise_library where id = $1`, [id])
+    expect(stored).toEqual([{
+      slug: 'metadata-press',
+      primary_muscles: ['chest'],
+      difficulty: 'intermediate',
+      is_starter: false,
+    }])
+
+    // Slug is unique only when present, across users.
+    await signInAs(db, USER_B)
+    await expectRejected(db.query(
+      `insert into public.exercise_library (name, slug) values ('Duplicate Slug', 'metadata-press')`,
+    ))
+    // Multiple null slugs remain allowed.
+    await db.query(`insert into public.exercise_library (name) values ('Null slug one')`)
+    await db.query(`insert into public.exercise_library (name) values ('Null slug two')`)
+
+    await signInAs(db, USER_A)
+    await expectRejected(db.query(
+      `insert into public.exercise_library (name, slug) values ('Bad slug', 'Bad Slug')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.exercise_library (name, difficulty) values ('Bad difficulty', 'expert')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.exercise_library (name, primary_muscles) values ('Too many muscles', $1::text[])`,
+      [Array.from({ length: 9 }, (_, i) => `muscle-${i}`)],
+    ))
+    await expectRejected(db.query(
+      `insert into public.exercise_library (name, instructions) values ('Too many steps', $1::text[])`,
+      [Array.from({ length: 31 }, (_, i) => `step ${i}`)],
+    ))
+    await expectRejected(db.query(
+      `insert into public.exercise_library (name, aliases) values ('Too many aliases', $1::text[])`,
+      [Array.from({ length: 21 }, (_, i) => `alias-${i}`)],
+    ))
+
+    await db.query(`delete from public.exercise_library where id = $1`, [id])
+    await queryAsSuperuser(db, `delete from public.exercise_library where name in ('Null slug one', 'Null slug two')`)
+  })
+
+  it('keeps starter rows read-only for authenticated users', async () => {
+    const starter = await queryAsSuperuser<{ id: number }>(
+      db,
+      `insert into public.exercise_library
+         (name, slug, created_by, is_starter, primary_muscles, difficulty)
+       values ('Starter Press', 'starter-press', null, true, array['chest'], 'beginner')
+       returning id::bigint as id`,
+    )
+    const starterId = Number(starter[0]!.id)
+
+    await signInAs(db, USER_A)
+    const visible = await db.query(`select id from public.exercise_library where id = $1`, [starterId])
+    expect(visible.rows).toHaveLength(1)
+
+    const updated = await db.query(
+      `update public.exercise_library set name = 'Hacked starter' where id = $1 returning id`,
+      [starterId],
+    )
+    expect(updated.rows).toHaveLength(0)
+    const deleted = await db.query(
+      `delete from public.exercise_library where id = $1 returning id`,
+      [starterId],
+    )
+    expect(deleted.rows).toHaveLength(0)
+
+    // Authenticated users cannot create starter rows or convert their own row.
+    await expectRejected(db.query(
+      `insert into public.exercise_library (name, is_starter) values ('Fake starter', true)`,
+    ))
+    const own = await insertExercise('Own to convert')
+    await expectRejected(db.query(
+      `update public.exercise_library set is_starter = true where id = $1`,
+      [own],
+    ))
+
+    const unchanged = await queryAsSuperuser<{ name: string; is_starter: boolean }>(
+      db,
+      `select name, is_starter from public.exercise_library where id = $1`,
+      [starterId],
+    )
+    expect(unchanged).toEqual([{ name: 'Starter Press', is_starter: true }])
+    await queryAsSuperuser(db, `delete from public.exercise_library where id = $1`, [starterId])
+    await signInAs(db, USER_A)
+    await db.query(`delete from public.exercise_library where id = $1`, [own])
+  })
+})
+
+describe('body measurements migration', () => {
+  it('stores canonical values privately with range, unit and idempotency checks', async () => {
+    const id = '10000000-0000-4000-8000-000000000101'
+    await signInAs(db, USER_A)
+    await db.query(
+      `insert into public.body_measurements
+         (id, measured_on, metric, value, secondary_value, unit, side, note, client_mutation_id)
+       values ($1::uuid, '2026-12-31', 'bodyweight', 72.5, null, 'kg', null, 'Morning', $1::text)`,
+      [id],
+    )
+    await db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit, note)
+       values ('2026-12-31', 'waist', 82, 'cm', 'At navel')`,
+    )
+
+    // Same client mutation id is rejected for the same user (idempotency guard).
+    await expectRejected(db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit, client_mutation_id)
+       values ('2026-12-30', 'hips', 98, 'cm', $1)`,
+      [id],
+    ))
+    // Range, unit, metric, side, note and date checks.
+    await expectRejected(db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit)
+       values ('2026-12-31', 'bodyweight', 10, 'kg')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit)
+       values ('2026-12-31', 'bodyweight', 72, 'lb')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit)
+       values ('2026-12-31', 'bodyweight', 72, 'cm')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit)
+       values ('2026-12-31', 'body_fat', 100, '%')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit)
+       values ('2026-12-31', 'blood_pressure', 120, 'kg')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit, side)
+       values ('2026-12-31', 'waist', 80, 'cm', 'middle')`,
+    ))
+    await expectRejected(db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit, note)
+       values ('2026-12-31', 'chest', 100, 'cm', $1)`,
+      ['x'.repeat(501)],
+    ))
+    await expectRejected(db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit)
+       values ('1800-01-01', 'hips', 95, 'cm')`,
+    ))
+
+    // Updates stay within the owner's rows and checks still apply.
+    await db.query(
+      `update public.body_measurements set value = 73, client_mutation_id = $1::text, secondary_value = 10 where id = $1::uuid`,
+      [id],
+    )
+    await expectRejected(db.query(
+      `update public.body_measurements set value = 999 where id = $1`,
+      [id],
+    ))
+
+    await signInAs(db, USER_B)
+    expect((await db.query('select * from public.body_measurements')).rows).toEqual([])
+    const bDelete = await db.query('delete from public.body_measurements returning id')
+    expect(bDelete.rows).toHaveLength(0)
+    await expectRejected(db.query(
+      `insert into public.body_measurements (user_id, measured_on, metric, value, unit)
+       values ($1, '2026-12-31', 'bodyweight', 80, 'kg')`,
+      [USER_A],
+    ))
+    // Another user may reuse the same client mutation id.
+    await db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit, client_mutation_id)
+       values ('2026-12-31', 'chest', 100, 'cm', $1)`,
+      [id],
+    )
+
+    await signInAs(db, USER_A)
+    await db.query('delete from public.body_measurements where id = $1', [id])
+    await db.query('delete from public.body_measurements')
+    expect((await db.query('select * from public.body_measurements')).rows).toEqual([])
+    await queryAsSuperuser(db, 'delete from public.body_measurements')
+  })
+
+  it('cascades records when the owner deletes their account and exposes the metric/date index', async () => {
+    const temp = '66666666-6666-4666-8666-666666666666'
+    await queryAsSuperuser(db, `insert into auth.users (id, email) values ($1, 'body@example.com')`, [temp])
+    await signInAs(db, temp)
+    await db.query(
+      `insert into public.body_measurements (measured_on, metric, value, unit)
+       values ('2026-12-31', 'bodyweight', 70, 'kg')`,
+    )
+    await db.query('select public.delete_my_account()')
+    expect((await queryAsSuperuser(db, 'select id from public.body_measurements where user_id = $1', [temp]))).toEqual([])
+
+    const indexes = await queryAsSuperuser<{ indexname: string }>(
+      db,
+      `select indexname from pg_indexes
+        where schemaname = 'public' and tablename = 'body_measurements'
+        order by indexname`,
+    )
+    expect(indexes.map(row => row.indexname)).toContain('body_measurements_user_metric_date_idx')
+    expect(indexes.map(row => row.indexname)).toContain('body_measurements_client_mutation_idx')
+  })
+})
