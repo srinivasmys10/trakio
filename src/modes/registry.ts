@@ -178,6 +178,9 @@ export function modeTargetForPath(id: ModeId, pathname: string, search = ''): st
   if (pathname === '/workout' || pathname.startsWith('/workout/')) {
     if (tab === 'library') return modePath(id, 'library')
     if (tab === 'plan') return modePath(id, 'week')
+    // The strength hub tab is the single-app destination for /strength, which
+    // stays in the standard shell regardless of a saved preferred mode.
+    if (tab === 'strength') return null
     return modePath(id, 'today')
   }
   if (pathname === '/running' || pathname.startsWith('/running/') || pathname === '/marathon' || pathname.startsWith('/marathon/')) {

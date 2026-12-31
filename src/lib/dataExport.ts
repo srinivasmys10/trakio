@@ -1,5 +1,5 @@
 import type { Json } from '../types/json'
-import type { StrengthSession, StrengthSessionSource, StrengthSet, StrengthSetKind } from '../types'
+import type { GymPlaceInput, StrengthSession, StrengthSessionSource, StrengthSet, StrengthSetKind } from '../types'
 
 // ─── Data export v1 (pure serializer + format) ────────────────────────────────
 // Generates a versioned, human-readable JSON backup on the device. No tokens,
@@ -78,6 +78,11 @@ export interface ExportBodyMeasurement {
   createdAt: string
 }
 
+export interface ExportGymPlace extends GymPlaceInput {
+  createdAt?: string
+  updatedAt?: string
+}
+
 export interface DataExportSnapshot {
   profile: ExportProfile | null
   workoutPlans: readonly ExportWorkoutPlan[]
@@ -87,6 +92,7 @@ export interface DataExportSnapshot {
   modeState?: Readonly<Record<string, Json>> | null
   bodyMeasurements?: readonly ExportBodyMeasurement[]
   strengthSessions?: readonly StrengthSession[]
+  gymPlaces?: readonly ExportGymPlace[]
 }
 
 export interface DataExportDocument {
@@ -102,6 +108,7 @@ export interface DataExportDocument {
     modeState?: Record<string, Json>
     bodyMeasurements?: ExportBodyMeasurement[]
     strengthSessions?: StrengthSession[]
+    gymPlaces?: ExportGymPlace[]
   }
 }
 
@@ -174,6 +181,7 @@ export function sanitizeExportSnapshot(snapshot: DataExportSnapshot): {
   modeState: Record<string, Json>
   bodyMeasurements: ExportBodyMeasurement[]
   strengthSessions: StrengthSession[]
+  gymPlaces: ExportGymPlace[]
 } {
   const profile = snapshot.profile
     ? {
@@ -291,6 +299,17 @@ export function sanitizeExportSnapshot(snapshot: DataExportSnapshot): {
     })),
   }))
 
+  const gymPlaces = (snapshot.gymPlaces ?? []).map(place => ({
+    id: String(place.id ?? ''),
+    name: String(place.name ?? ''),
+    equipment: stringList(place.equipment),
+    plates: Array.isArray(place.plates) ? place.plates.filter((v): v is number => typeof v === 'number' && Number.isFinite(v)) : [],
+    barKg: nullableNumber(place.barKg),
+    dumbbellsKg: Array.isArray(place.dumbbellsKg) ? place.dumbbellsKg.filter((v): v is number => typeof v === 'number' && Number.isFinite(v)) : [],
+    ...(typeof place.createdAt === 'string' ? { createdAt: place.createdAt } : {}),
+    ...(typeof place.updatedAt === 'string' ? { updatedAt: place.updatedAt } : {}),
+  }))
+
   return {
     profile,
     workoutPlans,
@@ -300,6 +319,7 @@ export function sanitizeExportSnapshot(snapshot: DataExportSnapshot): {
     modeState,
     bodyMeasurements,
     strengthSessions,
+    gymPlaces,
   }
 }
 
@@ -332,7 +352,7 @@ export function createDataExport(
   const includeModeState = options.includeModeState !== false
   const hasModeState = includeModeState && Object.keys(clean.modeState).length > 0
 
-  const buildDocument = (withModeState: boolean, withBody: boolean, withSessions: boolean): DataExportDocument => {
+  const buildDocument = (withModeState: boolean, withBody: boolean, withSessions: boolean, withPlaces: boolean): DataExportDocument => {
     const data: DataExportDocument['data'] = {
       profile: clean.profile,
       workoutPlans: clean.workoutPlans,
@@ -343,6 +363,7 @@ export function createDataExport(
     if (withModeState && hasModeState) data.modeState = clean.modeState
     if (withBody) data.bodyMeasurements = clean.bodyMeasurements
     if (withSessions) data.strengthSessions = clean.strengthSessions
+    if (withPlaces) data.gymPlaces = clean.gymPlaces
     return {
       schemaVersion: DATA_EXPORT_SCHEMA_VERSION,
       exportedAt,
@@ -351,25 +372,31 @@ export function createDataExport(
     }
   }
 
-  let document = buildDocument(true, true, true)
+  let document = buildDocument(true, true, true, true)
   let json = serializeDataExport(document)
   let size = byteLength(json)
 
   if (size > maxBytes && hasModeState) {
-    document = buildDocument(false, true, true)
+    document = buildDocument(false, true, true, true)
     json = serializeDataExport(document)
     size = byteLength(json)
     warnings.push('Saved mode data was omitted because the export would be too large.')
   }
+  if (size > maxBytes && clean.gymPlaces.length > 0) {
+    document = buildDocument(false, true, true, false)
+    json = serializeDataExport(document)
+    size = byteLength(json)
+    warnings.push('Gym places were omitted because the export would be too large.')
+  }
   if (size > maxBytes && clean.strengthSessions.length > 0) {
-    document = buildDocument(false, true, false)
+    document = buildDocument(false, true, false, false)
     json = serializeDataExport(document)
     size = byteLength(json)
     warnings.push('Strength workout history was omitted because the export would be too large.')
   }
   if (size > maxBytes && clean.bodyMeasurements.length > 0) {
     const sessionsIncluded = clean.strengthSessions.length === 0 || document.data.strengthSessions !== undefined
-    document = buildDocument(false, false, sessionsIncluded)
+    document = buildDocument(false, false, sessionsIncluded, false)
     json = serializeDataExport(document)
     size = byteLength(json)
     warnings.push('Body measurements were omitted because the export would be too large.')

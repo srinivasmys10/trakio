@@ -21,6 +21,7 @@ import {
   clearWorkoutDay, getLastPerformedCache, loadActivityRange, loadAllLastPerformed,
   loadWeekWorkout, recordLastPerformed, setDayCompletion, setWorkoutSlotsCompleted,
 } from './workoutPlan'
+import { registerStrengthCacheInvalidation } from './workoutActivity'
 
 type QueryResult = { data: unknown; error: unknown; count?: number | null }
 
@@ -402,13 +403,52 @@ describe('last performed cache', () => {
   })
 })
 
+function strengthRow(
+  id: string,
+  localDate: string,
+  exerciseIds: number[],
+): Record<string, unknown> {
+  return {
+    id,
+    user_id: 'user-1',
+    client_mutation_id: `mut-${id}`,
+    name: 'Strength session',
+    notes: null,
+    started_at: `${localDate}T08:00:00.000Z`,
+    ended_at: `${localDate}T08:30:00.000Z`,
+    duration_s: 1800,
+    timezone: 'UTC',
+    local_date: localDate,
+    is_deload: false,
+    source: 'manual',
+    source_uid: null,
+    client_updated_at: `${localDate}T08:30:00.000Z`,
+    created_at: `${localDate}T08:00:00.000Z`,
+    updated_at: `${localDate}T08:30:00.000Z`,
+    strength_session_exercises: exerciseIds.map((exerciseId, index) => ({
+      id: `${id}-ex-${index}`,
+      user_id: 'user-1',
+      session_id: id,
+      exercise_id: exerciseId,
+      exercise_name: `Exercise ${exerciseId}`,
+      position: index,
+      notes: null,
+      rest_s: null,
+      created_at: `${localDate}T08:00:00.000Z`,
+      strength_sets: [],
+    })),
+  }
+}
+
+const emptyStrengthQuery = () => query({ data: [], error: null })
+
 describe('loadActivityRange', () => {
   it('aggregates schedule and completion rows within the requested range', async () => {
     const planQ = query({
       data: [
-        { week_start: '2026-10-05', weekday: 'Monday', completed_at: '2026-10-05T10:00:00Z' },
-        { week_start: '2026-10-05', weekday: 'Monday', completed_at: null },
-        { week_start: '2026-10-12', weekday: 'Monday', completed_at: '2026-10-12T10:00:00Z' },
+        { week_start: '2026-10-05', weekday: 'Monday', completed_at: '2026-10-05T10:00:00Z', exercise_id: 7 },
+        { week_start: '2026-10-05', weekday: 'Monday', completed_at: null, exercise_id: 8 },
+        { week_start: '2026-10-12', weekday: 'Monday', completed_at: '2026-10-12T10:00:00Z', exercise_id: 9 },
       ],
       error: null,
     })
@@ -416,12 +456,86 @@ describe('loadActivityRange', () => {
       data: [{ week_start: '2026-10-05', weekday: 'Monday', completed_at: '2026-10-05T10:00:00Z' }],
       error: null,
     })
-    supabaseMock.from.mockReturnValueOnce(planQ).mockReturnValueOnce(dayQ)
+    supabaseMock.from.mockReturnValueOnce(planQ).mockReturnValueOnce(dayQ).mockReturnValueOnce(emptyStrengthQuery())
 
     const activity = await loadActivityRange('2026-10-05', '2026-10-11')
     expect(activity).toEqual([{
-      date: '2026-10-05', exerciseCount: 2, completedCount: 1, dayFullyDone: true,
+      date: '2026-10-05', exerciseCount: 2, completedCount: 1, dayFullyDone: true, strengthCount: 0,
     }])
+  })
+
+  it('merges strength sessions, dedupes exercise ids and marks rest days active', async () => {
+    const planQ = query({
+      data: [
+        { week_start: '2026-10-05', weekday: 'Monday', completed_at: null, exercise_id: 7 },
+        { week_start: '2026-10-05', weekday: 'Monday', completed_at: '2026-10-05T10:00:00Z', exercise_id: 8 },
+        { week_start: '2026-10-05', weekday: 'Monday', completed_at: null, exercise_id: 10 },
+      ],
+      error: null,
+    })
+    const strengthQ = query({
+      data: [
+        strengthRow('10000000-0000-4000-8000-000000000801', '2026-10-05', [7, 9]),
+        strengthRow('10000000-0000-4000-8000-000000000802', '2026-10-07', []),
+      ],
+      error: null,
+    })
+    supabaseMock.from
+      .mockReturnValueOnce(planQ)
+      .mockReturnValueOnce(query({ data: [], error: null }))
+      .mockReturnValueOnce(strengthQ)
+
+    const activity = await loadActivityRange('2026-10-05', '2026-10-11')
+    expect(activity).toEqual([
+      { date: '2026-10-05', exerciseCount: 4, completedCount: 3, dayFullyDone: true, strengthCount: 1 },
+      { date: '2026-10-07', exerciseCount: 0, completedCount: 0, dayFullyDone: true, strengthCount: 1 },
+    ])
+  })
+
+  it('uses cached strength sessions offline without querying strength_sessions', async () => {
+    const { setCachedStrengthSessions } = await import('./strengthCache')
+    await setCachedStrengthSessions('user-1', [{
+      id: '10000000-0000-4000-8000-000000000803',
+      name: 'Offline workout',
+      notes: null,
+      startedAt: '2026-10-06T08:00:00.000Z',
+      endedAt: '2026-10-06T08:30:00.000Z',
+      durationSec: 1800,
+      timezone: 'UTC',
+      localDate: '2026-10-06',
+      isDeload: false,
+      source: 'manual',
+      sourceUid: null,
+      clientUpdatedAt: '2026-10-06T08:30:00.000Z',
+      pending: true,
+      exercises: [{
+        id: '10000000-0000-4000-8000-000000000811',
+        exerciseId: 11,
+        exerciseName: 'Exercise 11',
+        position: 0,
+        notes: null,
+        restSec: null,
+        sets: [],
+      }],
+    }])
+
+    const original = globalThis.navigator
+    Object.defineProperty(globalThis, 'navigator', {
+      value: { ...original, onLine: false },
+      configurable: true,
+    })
+    try {
+      supabaseMock.from
+        .mockReturnValueOnce(query({ data: [], error: null }))
+        .mockReturnValueOnce(query({ data: [], error: null }))
+      const activity = await loadActivityRange('2026-10-05', '2026-10-11')
+      expect(activity).toEqual([{
+        date: '2026-10-06', exerciseCount: 1, completedCount: 1, dayFullyDone: true, strengthCount: 1,
+      }])
+      expect(supabaseMock.from).toHaveBeenCalledTimes(2)
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { value: original, configurable: true })
+    }
   })
 
   it('retries each query independently on transient failures', async () => {
@@ -429,33 +543,53 @@ describe('loadActivityRange', () => {
     supabaseMock.from
       .mockReturnValueOnce(query({ data: null, error: transient }))
       .mockReturnValueOnce(query({ data: null, error: transient }))
+      .mockReturnValueOnce(query({ data: null, error: transient }))
+      .mockReturnValueOnce(query({ data: [], error: null }))
       .mockReturnValueOnce(query({ data: [], error: null }))
       .mockReturnValueOnce(query({ data: [], error: null }))
 
     const promise = loadActivityRange('2026-10-05', '2026-10-11')
     await vi.runAllTimersAsync()
     await expect(promise).resolves.toEqual([])
-    expect(supabaseMock.from).toHaveBeenCalledTimes(4)
+    expect(supabaseMock.from).toHaveBeenCalledTimes(6)
   })
 
-  it('caches a range until cleared', async () => {
-    const rows = [{ week_start: '2026-10-05', weekday: 'Monday', completed_at: null }]
+  it('caches a range until cleared or strength data changes', async () => {
+    const rows = [{ week_start: '2026-10-05', weekday: 'Monday', completed_at: null, exercise_id: 7 }]
     supabaseMock.from
       .mockReturnValueOnce(query({ data: rows, error: null }))
       .mockReturnValueOnce(query({ data: [], error: null }))
+      .mockReturnValueOnce(emptyStrengthQuery())
 
     const first = await loadActivityRange('2026-10-05', '2026-10-11')
     const second = await loadActivityRange('2026-10-05', '2026-10-11')
     expect(second).toBe(first)
-    expect(supabaseMock.from).toHaveBeenCalledTimes(2)
+    expect(supabaseMock.from).toHaveBeenCalledTimes(3)
+
+    const target = new EventTarget()
+    const detach = registerStrengthCacheInvalidation(target)
+    try {
+      target.dispatchEvent(new Event('trakio:strength-changed'))
+      supabaseMock.from
+        .mockReturnValueOnce(query({ data: rows, error: null }))
+        .mockReturnValueOnce(query({ data: [], error: null }))
+        .mockReturnValueOnce(emptyStrengthQuery())
+      const secondAfterEvent = await loadActivityRange('2026-10-05', '2026-10-11')
+      expect(secondAfterEvent).toEqual(first)
+      expect(secondAfterEvent).not.toBe(first)
+      expect(supabaseMock.from).toHaveBeenCalledTimes(6)
+    } finally {
+      detach()
+    }
 
     clearActivityCache()
     supabaseMock.from
       .mockReturnValueOnce(query({ data: rows, error: null }))
       .mockReturnValueOnce(query({ data: [], error: null }))
+      .mockReturnValueOnce(emptyStrengthQuery())
     const third = await loadActivityRange('2026-10-05', '2026-10-11')
     expect(third).toEqual(first)
     expect(third).not.toBe(first)
-    expect(supabaseMock.from).toHaveBeenCalledTimes(4)
+    expect(supabaseMock.from).toHaveBeenCalledTimes(9)
   })
 })

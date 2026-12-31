@@ -39,6 +39,8 @@ import {
   type BodyMeasurementDeletePayload,
   type StrengthSessionSavePayload,
   type StrengthSessionDeletePayload,
+  type GymPlaceSavePayload,
+  type GymPlaceDeletePayload,
 } from './mutationTypes'
 import { resolveTempId, setTempId } from './tempIds'
 import {
@@ -711,6 +713,27 @@ export async function replayMutation(userId: string, mutation: OfflineMutation):
     case MUTATION_TYPES.strengthSessionDelete: {
       const { applyStrengthSessionDelete } = await import('./strengthReplay')
       return applyStrengthSessionDelete(userId, payload as unknown as StrengthSessionDeletePayload)
+    }
+
+    case MUTATION_TYPES.gymPlaceSave: {
+      const data = payload as unknown as GymPlaceSavePayload
+      const { saveGymPlaceFromReplay } = await import('../gymPlaces')
+      await saveGymPlaceFromReplay(userId, {
+        id: data.id,
+        name: data.name,
+        equipment: data.equipment,
+        plates: data.plates,
+        barKg: data.bar_kg,
+        dumbbellsKg: data.dumbbells_kg,
+      })
+      return
+    }
+
+    case MUTATION_TYPES.gymPlaceDelete: {
+      const data = payload as unknown as GymPlaceDeletePayload
+      const { removeGymPlaceFromReplay } = await import('../gymPlaces')
+      await removeGymPlaceFromReplay(userId, data.id)
+      return
     }
 
     default:

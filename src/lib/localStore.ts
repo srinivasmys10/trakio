@@ -20,6 +20,8 @@ export const LS_KEYS = {
   replayClipParts: 'trakio_replay_clip_parts_v1',
   /** Build-my-week split (a device preference, kept on sign-out). */
   weekSplit: 'trakio_week_split_v1',
+  /** Gym place selected for filters and the plate calculator (device preference). */
+  gymPlaceSelected: 'trakio_gym_place_selected_v1',
   /** Saved copy of the planner screen, painted before the app loads (screenSnapshot.ts). */
   screenSnapshot: 'trakio_screen_v1',
   /** Set to '1' to turn the screen snapshot off on this device. */
@@ -70,6 +72,7 @@ export function clearLocalUserData(): void {
     localStorage.removeItem(LS_KEYS.preferredMode)
     localStorage.removeItem(LS_KEYS.preferredModePending)
     localStorage.removeItem(LS_KEYS.screenSnapshot)
+    localStorage.removeItem(LS_KEYS.gymPlaceSelected)
     const userPrefixes = [
       LS_KEYS.marathonPrefix,
       LS_KEYS.fieldlabPrefix,

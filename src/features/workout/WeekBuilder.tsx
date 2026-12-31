@@ -6,6 +6,8 @@ import { addDays, formatDayMonth } from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
 import { BUILD_FOCUSES, buildFocusLabel, daysAgo, type BuildFocusId } from '../../lib/workoutBuilder'
 import { exerciseMuscles } from '../../lib/exerciseMetadata'
+import { useGymPlaces } from '../../hooks/useGymPlaces'
+import { filterExercisesByPlace } from '../../lib/gymPlaceFilters'
 import { MAX_DAY_COUNT, MIN_DAY_COUNT, SPLIT_PRESETS, type MuscleGroup } from '../../lib/weekSplit'
 import { WEEKDAYS, type ExerciseLibraryItem, type Weekday } from '../../types'
 import Icon from '../../components/Icon'
@@ -51,7 +53,13 @@ export default function WeekBuilder({
   const { user } = useAuth()
   const running = useRunningState(user?.id ?? null)
   const recentlyDone = useRecentlyDone(today)
-  const builder = useWeekBuilder({ exercises, existingByDay, recentlyDone, weekStart, runPlan: running.plan, owner: user?.id ?? null })
+  const { places, selectedId: placeId, selectedPlace, setSelectedId: setPlaceId } = useGymPlaces()
+  const [strictPlace, setStrictPlace] = useState(false)
+  const scopedExercises = useMemo(
+    () => filterExercisesByPlace(exercises, selectedPlace, { strict: strictPlace }),
+    [exercises, selectedPlace, strictPlace],
+  )
+  const builder = useWeekBuilder({ exercises: scopedExercises, existingByDay, recentlyDone, weekStart, runPlan: running.plan, owner: user?.id ?? null })
   const byId = useMemo(() => new Map(exercises.map(ex => [ex.id, ex])), [exercises])
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -112,6 +120,32 @@ export default function WeekBuilder({
         {preset ? preset.description : 'Your own split.'}{' '}
         <span role="status">{SYNC_LABELS[builder.syncStatus]}</span>
       </p>
+
+      {places.length > 0 && (
+        <div className="wb-places">
+          <label className="wb-label" htmlFor={`${id}-place`}>Equipment at</label>
+          <select
+            id={`${id}-place`}
+            value={placeId}
+            onChange={event => setPlaceId(event.target.value)}
+            disabled={busy}
+          >
+            <option value="">All places</option>
+            {places.map(place => <option key={place.id} value={place.id}>{place.name}</option>)}
+          </select>
+          {selectedPlace && (
+            <label className="wb-place-strict">
+              <input
+                type="checkbox"
+                checked={strictPlace}
+                onChange={event => setStrictPlace(event.target.checked)}
+                disabled={busy}
+              />
+              Only exercises with matching equipment
+            </label>
+          )}
+        </div>
+      )}
 
       <SavedSplitsBar owner={user?.id ?? null} split={builder.split} onLoad={builder.loadSplit} busy={busy} />
 

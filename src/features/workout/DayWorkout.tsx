@@ -12,9 +12,14 @@ import { formatDayMonth, weekdayToDate } from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
 import { buildFocusLabel, buildWorkout, daysAgo, newBuildSeed, type BuildFocusId } from '../../lib/workoutBuilder'
 import { exerciseAliases, exerciseEquipment, exerciseMuscles } from '../../lib/exerciseMetadata'
+import { useUnits } from '../../hooks/useUnits'
+import { summarizeSession } from '../../lib/strengthStats'
+import { formatDuration } from '../../lib/strengthModel'
+import { formatVolumeKg } from '../../lib/strengthFormat'
+import type { StrengthDraft } from '../../lib/offline/strengthDraftStore'
 import {
   WEEKDAYS, exerciseTypeInfo,
-  type ExerciseLibraryItem, type NewExerciseLibraryItem, type Weekday, type WorkoutSlot,
+  type ExerciseLibraryItem, type NewExerciseLibraryItem, type StrengthSession, type Weekday, type WorkoutSlot,
 } from '../../types'
 
 type PickerRow =
@@ -28,14 +33,14 @@ const pickerRowHeight = (row: PickerRow) => (row.kind === 'header' ? PICKER_HEAD
 interface DayWorkoutProps {
   day:               Weekday
   slots:             WorkoutSlot[]
+  strengthSessions:  StrengthSession[]
+  strengthDraft:     StrengthDraft | null
   exercises:         ExerciseLibraryItem[]
   saving:            boolean
   weekStart:         string
   dayDone:           boolean
   isToday:           boolean
-  expanded:          boolean
   today:             { weekStart: string; weekday: Weekday }
-  onToggleExpand:    () => void
   onAdd:             (exerciseId: number) => Promise<boolean>
   /** Adds the previewed exercises to this day; resolves to how many were added. */
   onBuildDay:        (exerciseIds: number[]) => Promise<number>
@@ -51,13 +56,15 @@ interface DayWorkoutProps {
   onCopy:            (slotIds: number[], targetWeekStart: string, targetWeekday: Weekday) => Promise<number>
   onClearDay:        () => Promise<void>
   onInspectExercise: (exerciseId: number) => void
+  onDiscardStrengthDraft: () => Promise<void>
 }
 
 function DayWorkout({
-  day, slots, exercises, saving, weekStart, dayDone, isToday, expanded, today, recentlyDone,
-  onToggleExpand, onAdd, onBuildDay, onCreateExercise, onRollbackCreatedExercise, onRemove, onToggle, onDayToggle, onCopy,
-  onClearDay, onInspectExercise,
+  day, slots, strengthSessions, strengthDraft, exercises, saving, weekStart, dayDone, isToday, today, recentlyDone,
+  onAdd, onBuildDay, onCreateExercise, onRollbackCreatedExercise, onRemove, onToggle, onDayToggle, onCopy,
+  onClearDay, onInspectExercise, onDiscardStrengthDraft,
 }: DayWorkoutProps) {
+  const units = useUnits()
   const [showPicker, setShowPicker] = useState(false)
   const [showBuilder, setShowBuilder] = useState(false)
   const [builderView, setBuilderView] = useState<'focus' | 'scan'>('focus')
@@ -110,6 +117,8 @@ function DayWorkout({
   const selCount       = selected.size
   const isTodayTarget  = today.weekStart === weekStart && today.weekday === day
   const dayDateLabel   = formatDayMonth(weekdayToDate(weekStart, day))
+  const strengthDone   = strengthSessions.length > 0
+  const hasStrength    = strengthDone || strengthDraft !== null
 
   const toggleSelect = (id: number) =>
     setSelected(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n })
@@ -145,6 +154,14 @@ function DayWorkout({
 
   const handleRemove = (id: number) => {
     void onRemove(id).catch(e => setNotice({ text: toErrorMessage(e, 'Could not remove exercise'), error: true }))
+  }
+
+  const handleDiscardStrengthDraft = () => {
+    if (!strengthDraft) return
+    if (!window.confirm('Discard your in-progress workout? It will not be saved to history.')) return
+    void onDiscardStrengthDraft()
+      .then(() => setNotice({ text: 'In-progress workout discarded' }))
+      .catch(e => setNotice({ text: toErrorMessage(e, 'Could not discard the workout'), error: true }))
   }
 
   const handleAdd = async (exerciseId: number) => {
@@ -218,92 +235,152 @@ function DayWorkout({
     setNotice({ text: `Added ${added} exercise${added !== 1 ? 's' : ''} from the scan${newNote}` })
   }
 
-  const headerClasses = ['day-card']
-  if (isToday && !dayDone) headerClasses.push('day-card--today')
-  if (dayDone) headerClasses.push('day-card--done')
+  const sheetClasses = ['day-sheet']
+  if (isToday) sheetClasses.push('day-sheet--today')
+  if (dayDone) sheetClasses.push('day-sheet--done')
 
   return (
-    <section className={expanded ? 'day-section day-section--expanded' : 'day-section'} aria-label={`${day} workout`}>
-      {/* Day header card */}
-      <div className={headerClasses.join(' ')}>
-        <div className="day-card-row">
-          {/* Tap/keyboard target to collapse / expand */}
-          <button
-            type="button"
-            onClick={onToggleExpand}
-            aria-expanded={expanded}
-            aria-label={`${day}, ${dayDateLabel}: ${dayDone ? 'done' : `${completedCount} of ${slots.length} completed`}. ${expanded ? 'Collapse' : 'Expand'}`}
-            className="day-expand-btn"
-          >
-            <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className={expanded ? 'day-chevron day-chevron--open' : 'day-chevron'}>
-              <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span className={dayDone ? 'display day-name day-name--done' : 'display day-name'}>{day}</span>
-            <span className="day-date">{dayDateLabel}</span>
+    <section className={sheetClasses.join(' ')} aria-label={`${day} workout`}>
+      {/* Focused day header */}
+      <header className="day-sheet__head">
+        <div className="day-sheet__heading">
+          <p className="day-sheet__eyebrow">
+            <span className="day-sheet__date">{dayDateLabel}</span>
             {isToday && <span className="day-today-badge">Today</span>}
-            {slots.length === 0 && <span className="day-rest">Rest</span>}
-          </button>
+            {slots.length === 0 && !hasStrength && <span className="day-rest">Rest day</span>}
+            {strengthDone && <span className="day-strength-badge"><Icon name="workout" size={12} /> Strength done</span>}
+            {strengthDraft && <span className="day-strength-badge day-strength-badge--draft"><Icon name="clock" size={12} /> Strength in progress</span>}
+          </p>
+          <h2 className={dayDone ? 'display day-sheet__name day-name--done' : 'display day-sheet__name'}>{day}</h2>
+        </div>
 
-          {slots.length > 0 && (
+        {(slots.length > 0 || strengthDone) && (
+          strengthDone ? (
+            <span className="day-done-btn day-done-btn--done" role="status" aria-label={`${day} done: strength workout logged`}>
+              <span className="check-mark" aria-hidden="true" /> Day done
+            </span>
+          ) : (
             <button
               type="button"
               onClick={handleDayToggle}
               disabled={saving}
               aria-label={dayDone ? `Mark ${day} incomplete` : `Mark ${day} complete`}
-              className={dayDone ? 'day-toggle-btn day-toggle-btn--done' : 'day-toggle-btn'}
+              className={dayDone ? 'day-done-btn day-done-btn--done' : 'day-done-btn'}
             >
-              {dayDone ? <><span className="check-mark" aria-hidden="true" /> Done</> : `${completedCount}/${slots.length}`}
+              {dayDone ? <><span className="check-mark" aria-hidden="true" /> Day done</> : <><span className="day-done-btn__count">{completedCount}/{slots.length}</span> Mark all done</>}
             </button>
-          )}
+          )
+        )}
+      </header>
+
+      {/* Capsule progress */}
+      {slots.length > 0 && (
+        <div aria-hidden="true" className="day-progress">
+          <div
+            className={dayDone ? 'day-progress-fill day-progress-fill--done' : 'day-progress-fill'}
+            style={{ width: `${dayDone ? 100 : (completedCount / slots.length) * 100}%` }}
+          />
         </div>
+      )}
 
-        {/* Capsule progress */}
+      <div className="day-body">
+        {/* Day toolbar: start workout / select all / delete all */}
         {slots.length > 0 && (
-          <div aria-hidden="true" className={isToday && !dayDone ? 'day-progress day-progress--today' : 'day-progress'}>
-            <div className={dayDone ? 'day-progress-fill day-progress-fill--done' : 'day-progress-fill'} style={{ width: `${(completedCount / slots.length) * 100}%` }} />
-          </div>
-        )}
-        {/* Collapsed: show the muscle areas the day works */}
-        {!expanded && slotGroups.length > 0 && (
-          <div className="day-areas">
-            {slotGroups.map(g => g.label).join(' · ')}
-          </div>
-        )}
-      </div>
-
-      {expanded && (
-        <div className="day-body">
-          {/* Day toolbar: start workout / select all / delete all */}
-          {slots.length > 0 && (
-            <div className="day-toolbar">
+          <div className="day-toolbar">
+            {strengthDraft ? (
+              <Link to="/strength/start?resume=1" className="day-start-btn">
+                <Icon name="play" size={17} /> Resume workout
+              </Link>
+            ) : (
               <Link
                 to={`/strength/start?day=${encodeURIComponent(weekStart)}&weekday=${encodeURIComponent(day)}`}
-                className="pill-btn pill-btn--accent"
+                className="day-start-btn"
               >
-                <Icon name="workout" size={16} /> Start workout
+                <Icon name="workout" size={17} /> Start workout
               </Link>
-              <span className="day-toolbar-hint">Select exercises to copy</span>
-              <div style={{ flex: 1 }} />
+            )}
+            <div className="day-toolbar__group">
               <button
                 type="button"
                 onClick={() => setSelected(selCount === slots.length ? new Set() : new Set(slots.map(s => s.id)))}
-                className="pill-btn"
+                className="day-tool-btn"
+                aria-pressed={selCount === slots.length && slots.length > 0}
               >
-                {selCount === slots.length ? 'Deselect all' : 'Select all'}
+                {selCount === slots.length ? 'Deselect all' : 'Select to copy'}
               </button>
               <button
                 type="button"
                 onClick={() => void doClear()}
                 disabled={saving}
-                className="pill-btn pill-btn--danger"
+                className="day-tool-btn day-tool-btn--danger"
               >
                 <Icon name="trash" size={16} /> Delete all
               </button>
             </div>
-          )}
+          </div>
+        )}
 
-          {/* Selection action bar */}
-          {selCount > 0 && (
+        {/* Strength sessions logged on this day, plus the local draft in progress */}
+        {hasStrength && (
+          <section className="day-strength" aria-label={`Strength workouts on ${day}`}>
+            {strengthDraft && (() => {
+              const setCount = strengthDraft.session.exercises.reduce((n, ex) => n + ex.sets.length, 0)
+              const exCount = strengthDraft.session.exercises.length
+              return (
+                <div className="day-strength-item day-strength-item--draft">
+                  <span className="day-strength-icon" aria-hidden="true"><Icon name="clock" size={17} /></span>
+                  <div className="day-strength-main">
+                    <span className="day-strength-kicker">Workout in progress</span>
+                    <strong className="day-strength-name">{strengthDraft.session.name}</strong>
+                    <span className="day-strength-meta">
+                      {exCount} exercise{exCount === 1 ? '' : 's'} · {setCount} set{setCount === 1 ? '' : 's'} · saved on this device
+                    </span>
+                  </div>
+                  <div className="day-strength-actions">
+                    <Link to="/strength/start?resume=1" className="day-strength-btn day-strength-btn--primary">
+                      <Icon name="play" size={14} /> Resume
+                    </Link>
+                    <button
+                      type="button"
+                      className="day-strength-btn day-strength-btn--danger"
+                      onClick={handleDiscardStrengthDraft}
+                      disabled={saving}
+                    >
+                      Discard
+                    </button>
+                  </div>
+                </div>
+              )
+            })()}
+            {strengthSessions.map(session => {
+              const summary = summarizeSession(session)
+              return (
+                <div key={session.id} className="day-strength-item day-strength-item--done">
+                  <span className="day-strength-icon day-strength-icon--done" aria-hidden="true"><Icon name="check" size={17} /></span>
+                  <div className="day-strength-main">
+                    <span className="day-strength-kicker">Strength workout</span>
+                    <Link to={`/strength/session/${session.id}`} className="day-strength-name">{session.name}</Link>
+                    <span className="day-strength-meta">
+                      {summary.exercises} exercise{summary.exercises === 1 ? '' : 's'} · {summary.workingSets} working set{summary.workingSets === 1 ? '' : 's'} · {formatVolumeKg(summary.volumeKg, units)} · {formatDuration(session.durationSec)}
+                    </span>
+                    {(session.isDeload || session.pending) && (
+                      <span className="day-strength-tags">
+                        {session.isDeload && <span className="day-strength-tag day-strength-tag--deload">Deload</span>}
+                        {session.pending && <span className="day-strength-tag day-strength-tag--pending"><Icon name="cloud-off" size={12} /> Pending sync</span>}
+                      </span>
+                    )}
+                  </div>
+                  <Link to={`/strength/session/${session.id}`} className="day-strength-open" aria-label={`View ${session.name}`}>
+                    <Icon name="chevron-right" size={18} />
+                  </Link>
+                </div>
+              )
+            })}
+          </section>
+        )}
+
+        {/* Selection action bar */}
+        {selCount > 0 && (
             <div className="day-selection">
               <div className="day-selection-row">
                 <span className="display day-selection-title">{selCount} selected</span>
@@ -512,29 +589,48 @@ function DayWorkout({
               )}
             </div>
           ) : !showPicker ? (
-            <div className="day-add-actions">
-              <button
-                type="button"
-                onClick={openBuilder}
-                className="day-add-btn"
-              >
-                <Icon name="spark" size={17} /> Build my day
-              </button>
-              <button
-                type="button"
-                onClick={() => { setShowPicker(true); setShowBuilder(false) }}
-                className="day-add-btn"
-              >
-                <Icon name="workout" size={17} /> Add exercise
-              </button>
-              <button
-                type="button"
-                onClick={openScan}
-                className="day-add-btn"
-              >
-                <Icon name="camera" size={17} /> Scan list
-              </button>
-            </div>
+            <>
+              {slots.length === 0 && !hasStrength && (
+                <div className="day-sheet__empty">
+                  <span className="day-sheet__empty-icon" aria-hidden="true"><Icon name="plans" size={24} /></span>
+                  <div>
+                    <p className="day-sheet__empty-title">Nothing planned for {day} yet</p>
+                    <p className="day-sheet__empty-hint">Build a session, pick an exercise, or scan a list from your gym.</p>
+                  </div>
+                </div>
+              )}
+              <div className="day-add-actions">
+                <button
+                  type="button"
+                  onClick={openBuilder}
+                  className="day-add-btn day-add-btn--primary"
+                >
+                  <Icon name="spark" size={17} /> Build my day
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setShowPicker(true); setShowBuilder(false) }}
+                  className="day-add-btn"
+                >
+                  <Icon name="workout" size={17} /> Add exercise
+                </button>
+                <button
+                  type="button"
+                  onClick={openScan}
+                  className="day-add-btn"
+                >
+                  <Icon name="camera" size={17} /> Scan list
+                </button>
+                {!strengthDraft && (
+                  <Link
+                    to={`/strength/start?day=${encodeURIComponent(weekStart)}&weekday=${encodeURIComponent(day)}`}
+                    className="day-add-btn"
+                  >
+                    <Icon name="workout" size={17} /> {strengthDone ? 'Start another workout' : 'Start workout'}
+                  </Link>
+                )}
+              </div>
+            </>
           ) : (
             <div className="picker-card">
               <label className="sr-only" htmlFor={`picker-search-${day}`}>Search exercises</label>
@@ -583,8 +679,7 @@ function DayWorkout({
               </button>
             </div>
           )}
-        </div>
-      )}
+      </div>
     </section>
   )
 }
@@ -593,10 +688,11 @@ function dayWorkoutPropsEqual(prev: DayWorkoutProps, next: DayWorkoutProps): boo
   if (
     prev.day !== next.day || prev.weekStart !== next.weekStart ||
     prev.saving !== next.saving || prev.dayDone !== next.dayDone || prev.isToday !== next.isToday ||
-    prev.expanded !== next.expanded ||
+    prev.strengthSessions !== next.strengthSessions || prev.strengthDraft !== next.strengthDraft ||
+    prev.onDiscardStrengthDraft !== next.onDiscardStrengthDraft ||
     prev.exercises !== next.exercises ||
     prev.today.weekStart !== next.today.weekStart || prev.today.weekday !== next.today.weekday ||
-    prev.onToggleExpand !== next.onToggleExpand || prev.onAdd !== next.onAdd ||
+    prev.onAdd !== next.onAdd ||
     prev.onBuildDay !== next.onBuildDay || prev.onCreateExercise !== next.onCreateExercise ||
     prev.onRollbackCreatedExercise !== next.onRollbackCreatedExercise ||
     prev.recentlyDone !== next.recentlyDone ||

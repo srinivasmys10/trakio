@@ -141,3 +141,12 @@ html[data-mode] .wb-error { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) {
   .wb * { transition: none !important; }
 }
+
+.wb-places { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wb-places select {
+  min-height: 40px; padding: 8px 10px; border-radius: var(--wb-btn-radius);
+  border: 1px solid var(--wb-line); background: var(--wb-tile); color: var(--wb-ink);
+  font: inherit; font-size: 12px; font-weight: 700;
+}
+.wb-place-strict { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--wb-muted); cursor: pointer; }
+.wb-place-strict input { accent-color: var(--wb-accent); }

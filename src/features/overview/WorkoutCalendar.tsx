@@ -15,20 +15,44 @@ const GAP  = 3
 
 // ─── Colour scale (all theme-aware CSS tokens) ────────────────────────────────
 
+function isActiveDay(day: DailyActivity | undefined): boolean {
+  return !!day && (day.dayFullyDone || day.completedCount > 0 || (day.strengthCount ?? 0) > 0)
+}
+
 function cellLevelClass(day: DailyActivity | undefined): string {
-  if (!day || day.exerciseCount === 0) return 'heat-none'
-  if (day.completedCount === 0) return 'heat-planned'
-  if (day.completedCount < day.exerciseCount && !day.dayFullyDone) return 'heat-partial'
+  if (!day) return 'heat-none'
+  if (day.dayFullyDone) return 'heat-done'
+  if (day.completedCount === 0) {
+    if (day.exerciseCount === 0 && (day.strengthCount ?? 0) === 0) return 'heat-none'
+    return 'heat-planned'
+  }
+  if (day.exerciseCount > 0 && day.completedCount < day.exerciseCount) return 'heat-partial'
   return 'heat-done'
 }
 
 function cellLabel(day: DailyActivity | undefined): string {
-  if (!day || day.exerciseCount === 0) return 'No workout'
-  if (day.completedCount === 0)
-    return `${day.exerciseCount} exercise${day.exerciseCount !== 1 ? 's' : ''} planned`
-  if (day.dayFullyDone || day.completedCount === day.exerciseCount)
-    return `${day.exerciseCount} exercise${day.exerciseCount !== 1 ? 's' : ''} completed`
-  return `${day.completedCount}/${day.exerciseCount} done`
+  if (!day) return 'No workout'
+  const exerciseCount = day.exerciseCount
+  const strengthCount = day.strengthCount ?? 0
+  const exerciseWord = `exercise${exerciseCount !== 1 ? 's' : ''}`
+  const strengthWord = `strength workout${strengthCount !== 1 ? 's' : ''}`
+  if (!isActiveDay(day)) {
+    if (exerciseCount === 0) return 'No workout'
+    return `${exerciseCount} ${exerciseWord} planned`
+  }
+  if (day.dayFullyDone) {
+    if (strengthCount > 0) {
+      return exerciseCount > 0
+        ? `${day.completedCount}/${exerciseCount} ${exerciseWord} · ${strengthCount} ${strengthWord}`
+        : `${strengthCount} ${strengthWord} logged`
+    }
+    return `${exerciseCount} ${exerciseWord} completed`
+  }
+  if (exerciseCount > 0 && day.completedCount === exerciseCount)
+    return `${exerciseCount} ${exerciseWord} completed`
+  if (day.completedCount > 0)
+    return `${day.completedCount}/${exerciseCount} done`
+  return `${strengthCount} ${strengthWord} logged`
 }
 
 // ─── Grid builder ─────────────────────────────────────────────────────────────
@@ -263,7 +287,7 @@ function WorkoutCalendar() {
         const d = actMap.get(cell.date)
         if (!d) continue
         periodAct.push(d)
-        if (d.completedCount > 0) periodDays += 1
+        if (isActiveDay(d)) periodDays += 1
         periodEx += d.completedCount
       }
     }
@@ -277,7 +301,7 @@ function WorkoutCalendar() {
       for (let i = 0; i < 400; i++) {
         const iso = localISO(cur)
         const d = actMap.get(iso)
-        if (!d || d.completedCount === 0) break
+        if (!isActiveDay(d)) break
         streak++
         cur.setDate(cur.getDate() - 1)
       }
@@ -289,7 +313,7 @@ function WorkoutCalendar() {
       let run = 0
       let prevTime: number | null = null
       for (const d of periodAct) {
-        if (d.completedCount > 0) {
+        if (isActiveDay(d)) {
           const time = parseISO(d.date).getTime()
           const diff = prevTime === null ? 1 : Math.round((time - prevTime) / 86400000)
           run = diff === 1 ? run + 1 : 1
@@ -305,7 +329,7 @@ function WorkoutCalendar() {
     // Most recent completed days, walking the sorted list backwards.
     const recent: DailyActivity[] = []
     for (let i = periodAct.length - 1; i >= 0 && recent.length < 8; i--) {
-      if (periodAct[i].completedCount > 0) recent.push(periodAct[i])
+      if (isActiveDay(periodAct[i])) recent.push(periodAct[i])
     }
 
     return { actMap, periodDays, periodEx, streak, longestStreak, recent, isCurrentPeriod }
@@ -470,7 +494,12 @@ function WorkoutCalendar() {
 
         {recent.map(d => {
           const dt  = parseISO(d.date)
-          const pct = Math.round((d.completedCount / d.exerciseCount) * 100)
+          const pct = d.exerciseCount > 0
+            ? Math.round((d.completedCount / d.exerciseCount) * 100)
+            : (d.dayFullyDone || (d.strengthCount ?? 0) > 0 ? 100 : 0)
+          const ratioLabel = d.exerciseCount > 0
+            ? `${d.completedCount}/${d.exerciseCount}${(d.strengthCount ?? 0) > 0 ? ` · ${d.strengthCount} strength` : ''}`
+            : `${d.strengthCount ?? 0} strength`
           return (
             <div key={d.date} className="ov-recent-row">
               <div className="ov-recent-date">
@@ -481,7 +510,7 @@ function WorkoutCalendar() {
                 <div className="ov-recent-top">
                   <span className="ov-recent-weekday">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][dt.getDay()]}</span>
                   <span className={d.dayFullyDone ? 'ov-recent-ratio ov-recent-ratio--done' : 'ov-recent-ratio'}>
-                    {d.completedCount}/{d.exerciseCount}{d.dayFullyDone && <span className="check-mark" aria-hidden="true" />}
+                    {ratioLabel}{d.dayFullyDone && <span className="check-mark" aria-hidden="true" />}
                   </span>
                 </div>
                 <div className="ov-recent-track">

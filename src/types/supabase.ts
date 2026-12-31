@@ -365,6 +365,20 @@ isOneToOne: false
                   Relationships: [
 
                   ]
+                },"gym_places": {
+                  Row: {
+                    "bar_kg": number | null,"created_at": string,"dumbbells_kg": number[],"equipment": string[],"id": string,"name": string,"plates": Json,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "bar_kg"?: number | null,"created_at"?: string,"dumbbells_kg"?: number[],"equipment"?: string[],"id"?: string,"name": string,"plates"?: Json,"updated_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "bar_kg"?: number | null,"created_at"?: string,"dumbbells_kg"?: number[],"equipment"?: string[],"id"?: string,"name"?: string,"plates"?: Json,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+
+                  ]
                 }
           }
           Views: {

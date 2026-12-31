@@ -1,5 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
-import type { HcSessionRaw, HealthWritePayload } from '../health/healthConnectMapping'
+import type { HcSessionRaw, HealthWritePayload, StrengthHealthWritePayload } from '../health/healthConnectMapping'
 
 // ─── Health Connect plugin (Android, M9/M10) ─────────────────────────────────
 // Kotlin: android/app/src/main/java/com/trakio/app/health/. Kept tiny: the
@@ -28,6 +28,8 @@ export interface TrakioHealthConnectPlugin {
    * silently dropping channels.
    */
   writeRun(options: { payload: HealthWritePayload }): Promise<{ written: number }>
+  /** Inserts or replaces one strength session (exercise_write permission only). */
+  writeStrengthWorkout(options: { payload: StrengthHealthWritePayload }): Promise<{ written: number }>
   deleteRun(options: { clientRecordIds: string[] }): Promise<void>
   /**
    * Running sessions (not Trakio's) between the times, with their metrics from the same app.
@@ -48,12 +50,21 @@ export function hasHealthConnect(): boolean {
 }
 
 export type HealthRunEvent = { kind: 'saved' | 'edited' | 'deleted'; activityId: string }
+export type HealthStrengthEvent = { kind: 'saved' | 'edited' | 'deleted'; sessionId: string }
 
 /** Called after a run is saved, edited, deleted or restored. A no-op off Android; never throws. */
 export function notifyHealthSync(event: HealthRunEvent): void {
   if (!hasHealthConnect()) return
   void import('../health/healthSync')
     .then(m => m.defaultHealthSync().onRunEvent(event))
+    .catch(() => undefined)
+}
+
+/** Called after a strength session is saved, edited, deleted or restored. A no-op off Android; never throws. */
+export function notifyStrengthHealthSync(event: HealthStrengthEvent): void {
+  if (!hasHealthConnect()) return
+  void import('../health/healthSync')
+    .then(m => m.defaultHealthSync().onStrengthEvent(event))
     .catch(() => undefined)
 }
 

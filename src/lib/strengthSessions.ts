@@ -18,6 +18,7 @@ import {
 import {
   sanitizeSession, validateStrengthSessionInput, newStrengthId, isUuidString,
 } from './strengthModel'
+import { notifyStrengthHealthSync } from './native/healthConnect'
 import type { StrengthSession, StrengthSessionInput } from '../types'
 import type { StrengthSessionRowWithChildren } from '../types/rows'
 
@@ -158,7 +159,11 @@ export async function saveStrengthSession(input: StrengthSessionInput): Promise<
   if (validation) throw appError('validation', validation)
   if (!isUuidString(sanitized.id)) throw appError('validation', 'Session id is invalid.')
 
-  if (isBrowserOffline()) return queueSessionSave(userId, sanitized)
+  if (isBrowserOffline()) {
+    const pending = await queueSessionSave(userId, sanitized)
+    notifyStrengthHealthSync({ kind: 'saved', sessionId: sanitized.id })
+    return pending
+  }
 
   const mutation: OfflineMutation = {
     id: newMutationId(),
@@ -171,10 +176,15 @@ export async function saveStrengthSession(input: StrengthSessionInput): Promise<
   }
   try {
     await replayMutation(userId, mutation)
+    notifyStrengthHealthSync({ kind: 'saved', sessionId: sanitized.id })
     const cached = await getCachedStrengthSession(userId, sanitized.id)
     return cached ?? sanitized
   } catch (error) {
-    if (isConnectivityError(error)) return queueSessionSave(userId, sanitized)
+    if (isConnectivityError(error)) {
+      const pending = await queueSessionSave(userId, sanitized)
+      notifyStrengthHealthSync({ kind: 'saved', sessionId: sanitized.id })
+      return pending
+    }
     throw error
   }
 }
@@ -188,6 +198,7 @@ export async function deleteStrengthSession(id: string): Promise<void> {
     await removeStrengthSessionFromCache(userId, id)
     const payload: StrengthSessionDeletePayload = { sessionId: id }
     await queueMutation(userId, MUTATION_TYPES.strengthSessionDelete, payload)
+    notifyStrengthHealthSync({ kind: 'deleted', sessionId: id })
     return
   }
 
@@ -202,11 +213,13 @@ export async function deleteStrengthSession(id: string): Promise<void> {
   }
   try {
     await replayMutation(userId, mutation)
+    notifyStrengthHealthSync({ kind: 'deleted', sessionId: id })
   } catch (error) {
     if (isConnectivityError(error)) {
       await removeStrengthSessionFromCache(userId, id)
       const payload: StrengthSessionDeletePayload = { sessionId: id }
       await queueMutation(userId, MUTATION_TYPES.strengthSessionDelete, payload)
+      notifyStrengthHealthSync({ kind: 'deleted', sessionId: id })
       return
     }
     // Permanent failure: refresh the cached copy so the user can retry.

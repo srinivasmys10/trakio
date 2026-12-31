@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import WorkoutCalendar from '../overview/WorkoutCalendar'
 import WeekPlanTab from './WeekPlanTab'
@@ -6,7 +6,7 @@ import LibraryPanel from '../library/LibraryPanel'
 import ExerciseDetail from '../library/ExerciseDetail'
 import ExerciseForm from '../library/ExerciseForm'
 import Card from '../../components/Card'
-import Icon from '../../components/Icon'
+import Icon, { type IconName } from '../../components/Icon'
 import { useAuth } from '../../hooks/useAuth'
 import { useExerciseLibrary } from '../../hooks/useExerciseLibrary'
 import { useWorkoutPlan } from '../../hooks/useWorkoutPlan'
@@ -22,20 +22,25 @@ import {
   type ExerciseLibraryItem, type NewExerciseLibraryItem, type Weekday,
 } from '../../types'
 
-type Tab = 'overview' | 'plan' | 'library'
+// The strength home is a lazy chunk: the planner stays the eager default and
+// the full strength history/PR UI loads only when its tab is opened.
+const StrengthHome = lazy(() => import('../strength/StrengthHome'))
 
-const TABS: readonly (readonly [Tab, string])[] = [
-  ['overview', 'Overview'],
-  ['plan',     'Week Plan'],
-  ['library',  'Library'],
+type Tab = 'plan' | 'strength' | 'overview' | 'library'
+
+const TABS: readonly (readonly [Tab, string, IconName])[] = [
+  ['plan',     'Week plan',        'plans'],
+  ['strength', 'Strength',         'workout'],
+  ['overview', 'Overview',         'calendar'],
+  ['library',  'Library',          'search'],
 ]
 
 export default function WorkoutPlanner() {
   const [searchParams, setSearchParams] = useSearchParams()
 
-  // ── URL state: ?tab=…&week=YYYY-MM-DD&exercise=<id> ───────────────────────
+  // ── URL state: ?tab=…&week=YYYY-MM-DD&day=Monday&exercise=<id> ────────────
   const rawTab = searchParams.get('tab')
-  const tab: Tab = rawTab === 'overview' || rawTab === 'library' ? rawTab : 'plan'
+  const tab: Tab = rawTab === 'overview' || rawTab === 'library' || rawTab === 'strength' ? rawTab : 'plan'
 
   const todayISO = useToday()
   const todayDate = parseISO(todayISO)
@@ -50,6 +55,11 @@ export default function WorkoutPlanner() {
   const weekStart = rawWeek && isValidISODate(rawWeek)
     ? localISO(mondayOf(parseISO(rawWeek)))
     : todayWeekStart
+
+  const rawDay = searchParams.get('day')
+  const selectedDay = rawDay && (WEEKDAYS as readonly string[]).includes(rawDay)
+    ? rawDay as Weekday
+    : null
 
   const rawExercise = searchParams.get('exercise')
   const selectedExerciseId = rawExercise && /^\d+$/.test(rawExercise) ? Number(rawExercise) : null
@@ -70,7 +80,14 @@ export default function WorkoutPlanner() {
   }, [patchParams])
 
   const setWeekStart = useCallback((iso: string) => {
-    patchParams(p => { p.set('week', iso) })
+    patchParams(p => {
+      p.set('week', iso)
+      p.delete('day')
+    })
+  }, [patchParams])
+
+  const setSelectedDay = useCallback((day: Weekday) => {
+    patchParams(p => { p.set('day', day) }, true)
   }, [patchParams])
 
   const [detailEditItem, setDetailEditItem] = useState<ExerciseLibraryItem | null>(null)
@@ -131,6 +148,7 @@ export default function WorkoutPlanner() {
     patchParams(p => {
       p.set('week', todayWeekStart)
       p.set('tab', 'plan')
+      p.delete('day')
       p.delete('exercise')
     })
   }
@@ -240,7 +258,7 @@ export default function WorkoutPlanner() {
   }
 
   return (
-    <div className="fade-in" style={{ maxWidth: detailOpen ? 1120 : 680, margin: '0 auto' }}>
+    <div className={`wp-page fade-in wp-page--${detailOpen ? 'detail' : tab}`}>
       {detailOpen && selectedExercise ? (
         detailEditItem?.id === selectedExercise.id ? (
           <div style={{ maxWidth: 680, margin: '0 auto' }}>
@@ -266,7 +284,7 @@ export default function WorkoutPlanner() {
           <ExerciseDetail
             exercise={selectedExercise}
             saving={libSaving}
-            backLabel={tab === 'plan' ? 'Week Plan' : 'Library'}
+            backLabel={tab === 'plan' ? 'Week plan' : 'Library'}
             lastPerformed={lastPerformed}
             lastPerformedLoading={lastPerformedLoading}
             lastPerformedError={lastPerformedError}
@@ -304,34 +322,42 @@ export default function WorkoutPlanner() {
         )
       ) : (
         <>
-          {/* ── Tabs ── */}
-          <div
-            role="tablist"
-            aria-label="Workout planner sections"
-            className="wp-tabs"
-          >
-            {TABS.map(([t, label]) => (
-              <button
-                key={t}
-                id={`tab-${t}`}
-                type="button"
-                role="tab"
-                aria-selected={tab === t}
-                aria-controls="workout-panel"
-                tabIndex={tab === t ? 0 : -1}
-                onClick={() => setTab(t)}
-                onKeyDown={e => onTabKeyDown(e, t)}
-                className={tab === t ? 'wp-tab wp-tab--active' : 'wp-tab'}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          {/* ── Page heading and sections ── */}
+          <header className="wp-head">
+            <div className="wp-head__copy">
+              <h1 className="wp-title">Workout planner</h1>
+              <p className="wp-sub">Shape the week, then work through one day at a time.</p>
+            </div>
+            <div
+              role="tablist"
+              aria-label="Workout planner sections"
+              className="wp-tabs"
+            >
+              {TABS.map(([t, label, icon]) => (
+                <button
+                  key={t}
+                  id={`tab-${t}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t}
+                  aria-controls="workout-panel"
+                  tabIndex={tab === t ? 0 : -1}
+                  onClick={() => setTab(t)}
+                  onKeyDown={e => onTabKeyDown(e, t)}
+                  className={tab === t ? 'wp-tab wp-tab--active' : 'wp-tab'}
+                >
+                  <Icon name={icon} size={17} />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </header>
 
           <div
             id="workout-panel"
             role="tabpanel"
             aria-labelledby={`tab-${tab}`}
+            className="wp-panel"
           >
             {/* ── Overview tab ── */}
             {tab === 'overview' && <WorkoutCalendar />}
@@ -342,6 +368,8 @@ export default function WorkoutPlanner() {
                 <WeekPlanTab
                   weekStart={weekStart}
                   onWeekStartChange={setWeekStart}
+                  selectedDay={selectedDay}
+                  onSelectDay={setSelectedDay}
                   today={today as { weekStart: string; weekday: Weekday }}
                   slots={slots}
                   dayCompletions={dayCompletions}
@@ -362,6 +390,17 @@ export default function WorkoutPlanner() {
                   onOpenExercise={openExercise}
                 />
               </div>
+            )}
+
+            {/* ── Strength ── */}
+            {tab === 'strength' && (
+              <Suspense fallback={
+                <div role="status" aria-live="polite" style={{ textAlign: 'center', padding: '32px 0', color: 'var(--text-muted)', fontSize: 13 }}>
+                  Loading strength workouts…
+                </div>
+              }>
+                <StrengthHome embedded />
+              </Suspense>
             )}
 
             {/* ── Exercise Library ── */}

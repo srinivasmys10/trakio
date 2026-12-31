@@ -244,7 +244,7 @@ export default function StrengthProgressPage() {
 
   return (
     <div className="strength-page">
-      <Link to="/strength" className="strength-back"><Icon name="arrow-left" size={17} /> Back to workouts</Link>
+      <Link to="/workout?tab=strength" className="strength-back"><Icon name="arrow-left" size={17} /> Back to workouts</Link>
       <section className="strength-hero">
         <div>
           <p className="strength-kicker">Strength analytics</p>
@@ -421,7 +421,7 @@ export default function StrengthProgressPage() {
           <section className="strength-card" aria-labelledby={`${id}-recent`}>
             <div className="strength-card-head">
               <h2 id={`${id}-recent`} className="strength-card-title"><Icon name="calendar" size={17} /> Recent sessions</h2>
-              <Link to="/strength" className="strength-link-btn">Full history →</Link>
+              <Link to="/workout?tab=strength" className="strength-link-btn">Full history →</Link>
             </div>
             <ul className="strength-session-list">
               {recentSessions.map(session => {

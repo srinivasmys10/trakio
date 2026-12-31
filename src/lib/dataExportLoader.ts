@@ -4,6 +4,7 @@ import { runDb, type DbResult } from './db'
 import { readThroughCache } from './offline/readCache'
 import type { Json } from '../types/json'
 import { loadStrengthSessions } from './strengthSessions'
+import { loadGymPlaces } from './gymPlaceRead'
 import type { DataExportSnapshot } from './dataExport'
 
 // ─── Data export loader (network-first with offline cache fallback) ───────────
@@ -107,7 +108,7 @@ interface BodyMeasurementExportRow {
 export async function loadDataExportSnapshot(): Promise<DataExportSnapshot> {
   const userId = await getAuthUserId()
 
-  const [profile, workoutPlans, dayCompletions, exerciseLibraryOwned, savedWeekSplits, modeState, bodyMeasurements, strengthSessions] =
+  const [profile, workoutPlans, dayCompletions, exerciseLibraryOwned, savedWeekSplits, modeState, bodyMeasurements, strengthSessions, gymPlaces] =
     await Promise.all([
       readThroughCache<ProfileExportRow | null>(userId, 'export:profile', async () => {
         const row = await runDb<ProfileExportRow | null>(
@@ -217,6 +218,7 @@ export async function loadDataExportSnapshot(): Promise<DataExportSnapshot> {
         )),
 
       loadStrengthSessions(),
+      loadGymPlaces().catch(() => []),
     ])
 
   const modeMap: Record<string, Json> = {}
@@ -288,5 +290,6 @@ export async function loadDataExportSnapshot(): Promise<DataExportSnapshot> {
       createdAt: row.created_at,
     })),
     strengthSessions,
+    gymPlaces,
   }
 }

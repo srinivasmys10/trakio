@@ -15,6 +15,8 @@ import {
   exerciseAliases, exerciseEquipment, exerciseMuscles, matchesExerciseMetadataFilter,
 } from '../../lib/exerciseMetadata'
 import { CANONICAL_MUSCLES, muscleName } from '../../lib/muscles'
+import { useGymPlaces } from '../../hooks/useGymPlaces'
+import { filterExercisesByPlace } from '../../lib/gymPlaceFilters'
 
 interface LibraryPanelProps {
   exercises:     ExerciseLibraryItem[]
@@ -119,8 +121,15 @@ function LibraryPanel({
   const [filterMuscle, setFilterMuscle] = useState('')
   const [filterEquipment, setFilterEquipment] = useState('')
   const [filterDifficulty, setFilterDifficulty] = useState<ExerciseDifficulty | ''>('')
+  const [strictPlace, setStrictPlace] = useState(false)
+  const { places, selectedId: placeId, selectedPlace, setSelectedId: setPlaceId } = useGymPlaces()
   const [searchQ,    setSearchQ]    = useState('')
   const [actionErr,  setActionErr]  = useState('')
+  const scopedExercises = useMemo(
+    () => filterExercisesByPlace(exercises, selectedPlace, { strict: strictPlace }),
+    [exercises, selectedPlace, strictPlace],
+  )
+
   const searchId = useId()
   const muscleId = useId()
   const equipmentId = useId()
@@ -129,7 +138,7 @@ function LibraryPanel({
   // Precompute one lower-cased search string per exercise so each keystroke
   // only does a single includes() per row (no per-row allocation or Map lookup).
   const searchText = useMemo(
-    () => exercises.map(ex => [
+    () => scopedExercises.map(ex => [
       ex.name,
       ...(ex.impact_areas ?? []),
       ...exerciseMuscles(ex),
@@ -137,7 +146,7 @@ function LibraryPanel({
       ...exerciseAliases(ex),
       ex.difficulty ?? '',
     ].join('\n').toLowerCase()),
-    [exercises],
+    [scopedExercises],
   )
 
   const visible = useMemo(() => {
@@ -148,14 +157,14 @@ function LibraryPanel({
       equipment: filterEquipment || null,
       difficulty: filterDifficulty || null,
     }
-    const hasMetadataFilter = !!(filterMuscle || filterEquipment || filterDifficulty)
-    if (filterType === 'all' && !q && !hasMetadataFilter) return exercises
-    return exercises.filter((ex, i) => {
+    const hasMetadataFilter = !!(filterMuscle || filterEquipment || filterDifficulty || selectedPlace)
+    if (filterType === 'all' && !q && !hasMetadataFilter) return scopedExercises
+    return scopedExercises.filter((ex, i) => {
       if (filterType !== 'all' && ex.exercise_type !== filterType) return false
       if (q && !searchText[i].includes(q)) return false
       return matchesExerciseMetadataFilter(ex, metadataFilter)
     })
-  }, [exercises, filterType, filterMuscle, filterEquipment, filterDifficulty, searchQ, searchText])
+  }, [scopedExercises, selectedPlace, filterType, filterMuscle, filterEquipment, filterDifficulty, searchQ, searchText])
 
   const rows = useMemo<LibRow[]>(() => {
     const out: LibRow[] = []
@@ -287,6 +296,30 @@ function LibraryPanel({
             <option key={level} value={level}>{DIFFICULTY_LABELS[level]}</option>
           ))}
         </select>
+        {places.length > 0 && (
+          <label htmlFor={`${searchId}-place`} className="lib-place-filter">
+            <span className="sr-only">Filter by gym place</span>
+            <select
+              id={`${searchId}-place`}
+              value={placeId}
+              onChange={e => setPlaceId(e.target.value)}
+              className="lib-select"
+            >
+              <option value="">All gym places</option>
+              {places.map(place => <option key={place.id} value={place.id}>{place.name}</option>)}
+            </select>
+            {selectedPlace && (
+              <span className="lib-place-strict">
+                <input
+                  type="checkbox"
+                  checked={strictPlace}
+                  onChange={e => setStrictPlace(e.target.checked)}
+                />
+                Only matching equipment
+              </span>
+            )}
+          </label>
+        )}
       </div>
 
       {draftCount > 0 && (

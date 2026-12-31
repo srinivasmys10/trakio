@@ -1,8 +1,9 @@
 import type { RunActivity } from '../running/activityRecord'
+import type { StrengthSession } from '../../types'
 import { findDuplicateRun, buildImportedRun, type ExistingRun } from '../running/files/importRun'
 import type { ActivityStreamV1 } from '../running/streamCodec'
-import { TrakioHealthConnect, type HcStatus, type HealthRunEvent, type TrakioHealthConnectPlugin } from '../native/healthConnect'
-import { buildHealthWrite, hcSessionToImportedRun, hcSourceUid, isOwnSession } from './healthConnectMapping'
+import { TrakioHealthConnect, type HcStatus, type HealthRunEvent, type HealthStrengthEvent, type TrakioHealthConnectPlugin } from '../native/healthConnect'
+import { buildHealthWrite, buildStrengthHealthWrite, hcSessionToImportedRun, hcSourceUid, isOwnSession } from './healthConnectMapping'
 
 // ─── Health Connect sync (M9 write, M10 import; PLAN §3.8) ───────────────────
 // Foreground only: after a save/edit/delete, at app open and on "Sync now".
@@ -14,6 +15,8 @@ import { buildHealthWrite, hcSessionToImportedRun, hcSourceUid, isOwnSession } f
 
 export interface HealthSettings {
   exportEnabled: boolean
+  /** Separate opt-in for strength workouts; never written until this is true. */
+  strengthExportEnabled: boolean
   importOnOpen: boolean
   lastImportAtWall: number | null
   lastImport: ImportSummary | null
@@ -52,6 +55,9 @@ export interface HealthSyncDeps {
   loadStream: (id: string) => Promise<{ status: 'ready'; stream: ActivityStreamV1 } | { status: 'none' } | { status: 'unavailable' }>
   index: () => Promise<ExistingRun[]>
   saveImported: (activity: RunActivity, stream: ActivityStreamV1 | null) => Promise<void>
+  /** Strength sync seams (optional for run-only callers/tests). */
+  loadStrengthSession?: (id: string) => Promise<StrengthSession | null>
+  indexStrengthSessions?: () => Promise<{ id: string; startedAt: string }[]>
   newId: () => string
   timezone: () => string
   now: () => number
@@ -61,8 +67,13 @@ export interface HealthSyncDeps {
 
 const SETTINGS_KEY = 'healthConnect:settings'
 const LINKS_KEY = 'healthConnect:links'
+const STRENGTH_LINKS_KEY = 'healthConnect:strengthLinks'
 export const IMPORT_WINDOW_DAYS = 30
-const DEFAULT_SETTINGS: HealthSettings = { exportEnabled: false, importOnOpen: false, lastImportAtWall: null, lastImport: null, lastImportError: null }
+export const STRENGTH_RECENT_DAYS = 30
+const DEFAULT_SETTINGS: HealthSettings = {
+  exportEnabled: false, strengthExportEnabled: false, importOnOpen: false,
+  lastImportAtWall: null, lastImport: null, lastImportError: null,
+}
 
 export const WRITE_PERMISSIONS = ['exercise_write', 'route_write', 'distance_write', 'speed_write', 'heart_rate_write', 'elevation_write'] as const
 export const READ_PERMISSIONS = ['exercise_read', 'route_read', 'distance_read', 'speed_read', 'heart_rate_read', 'elevation_read', 'calories_read', 'cadence_read'] as const
@@ -71,6 +82,9 @@ export const canWrite = (s: HcStatus | null) =>
   !!s && s.availability === 'available' && WRITE_PERMISSIONS.every(p => s.granted.includes(p))
 export const canRead = (s: HcStatus | null) =>
   !!s && s.availability === 'available' && READ_PERMISSIONS.every(p => s.granted.includes(p))
+/** Strength sessions only need exercise write permission. */
+export const canWriteStrength = (s: HcStatus | null) =>
+  !!s && s.availability === 'available' && s.granted.includes('exercise_write')
 
 function isPermissionError(error: unknown): boolean {
   if (typeof error === 'string') return /permission/i.test(error)
@@ -84,6 +98,7 @@ export function createHealthSync(deps: HealthSyncDeps) {
   let processing: Promise<void> | null = null
   let rerunRequested = false
   let linkLock: Promise<void> = Promise.resolve()
+  let strengthLinkLock: Promise<void> = Promise.resolve()
   let settingsLock: Promise<void> = Promise.resolve()
 
   function withLock<T>(current: Promise<void>, fn: () => Promise<T>, set: (next: Promise<void>) => void): Promise<T> {
@@ -93,11 +108,15 @@ export function createHealthSync(deps: HealthSyncDeps) {
   }
 
   const withLinkLock = <T,>(fn: () => Promise<T>) => withLock(linkLock, fn, next => { linkLock = next })
+  const withStrengthLinkLock = <T,>(fn: () => Promise<T>) => withLock(strengthLinkLock, fn, next => { strengthLinkLock = next })
   const withSettingsLock = <T,>(fn: () => Promise<T>) => withLock(settingsLock, fn, next => { settingsLock = next })
 
   const settings = async (): Promise<HealthSettings> => ({ ...DEFAULT_SETTINGS, ...((await deps.load<HealthSettings>(SETTINGS_KEY)) ?? {}) })
   const links = async (): Promise<Record<string, HealthLink>> => (await deps.load<Record<string, HealthLink>>(LINKS_KEY)) ?? {}
   const saveLinks = (value: Record<string, HealthLink>) => deps.store(LINKS_KEY, value)
+  const strengthLinks = async (): Promise<Record<string, HealthLink>> =>
+    (await deps.load<Record<string, HealthLink>>(STRENGTH_LINKS_KEY)) ?? {}
+  const saveStrengthLinks = (value: Record<string, HealthLink>) => deps.store(STRENGTH_LINKS_KEY, value)
 
   function updateLinks<T>(fn: (all: Record<string, HealthLink>) => T | Promise<T>): Promise<T> {
     return withLinkLock(async () => {
@@ -115,6 +134,33 @@ export function createHealthSync(deps: HealthSyncDeps) {
         const base: HealthLink = all[id] ?? { status: 'pending', clientRecordIds: [], version: null, problem: null, syncedAtWall: null }
         all[id] = { ...base, ...patch }
       }
+    })
+  }
+
+  function updateStrengthLinks<T>(fn: (all: Record<string, HealthLink>) => T | Promise<T>): Promise<T> {
+    return withStrengthLinkLock(async () => {
+      const all = await strengthLinks()
+      const result = await fn(all)
+      await saveStrengthLinks(all)
+      return result
+    })
+  }
+
+  function setStrengthLink(id: string, patch: Partial<HealthLink> | null): Promise<void> {
+    return updateStrengthLinks(all => {
+      if (patch === null) delete all[id]
+      else {
+        const base: HealthLink = all[id] ?? { status: 'pending', clientRecordIds: [], version: null, problem: null, syncedAtWall: null }
+        all[id] = { ...base, ...patch }
+      }
+    })
+  }
+
+  function updateExistingStrengthLink(id: string, patch: Partial<HealthLink> | null): Promise<void> {
+    return updateStrengthLinks(all => {
+      if (patch === null) { delete all[id]; return }
+      const base = all[id]
+      if (base) all[id] = { ...base, ...patch }
     })
   }
 
@@ -197,6 +243,53 @@ export function createHealthSync(deps: HealthSyncDeps) {
     }
   }
 
+  async function processStrengthOnce(): Promise<void> {
+    const hc = await status()
+    const all = await strengthLinks()
+    for (const [id, link] of Object.entries(all)) {
+      if (link.status === 'synced') continue
+      if (!canWriteStrength(hc)) {
+        await updateExistingStrengthLink(id, { problem: 'permission' })
+        continue
+      }
+      try {
+        if (link.status === 'pending_delete') {
+          if (link.clientRecordIds.length) await deps.plugin.deleteRun({ clientRecordIds: link.clientRecordIds })
+          await updateExistingStrengthLink(id, null)
+          continue
+        }
+        if (!(await settings()).strengthExportEnabled) continue
+        const session = (await deps.loadStrengthSession?.(id)) ?? null
+        if (!session) { await updateExistingStrengthLink(id, null); continue }
+        const plan = buildStrengthHealthWrite(session)
+        if (!plan.ok) { await updateExistingStrengthLink(id, null); continue }
+        // Re-check right before the write in case the user turned strength export off mid-pass.
+        if (!(await settings()).strengthExportEnabled) continue
+        await deps.plugin.writeStrengthWorkout({ payload: plan.payload })
+        const stale = link.clientRecordIds.filter(c => !plan.clientRecordIds.includes(c))
+        if (stale.length) await deps.plugin.deleteRun({ clientRecordIds: stale }).catch(() => undefined)
+        await updateStrengthLinks(current => {
+          const latest = current[id]
+          if (!latest) return
+          if (latest.status === 'pending_delete') {
+            current[id] = { ...latest, clientRecordIds: plan.clientRecordIds, problem: null }
+            return
+          }
+          current[id] = {
+            ...latest,
+            status: 'synced',
+            clientRecordIds: plan.clientRecordIds,
+            version: plan.payload.version,
+            problem: null,
+            syncedAtWall: deps.now(),
+          }
+        })
+      } catch (error) {
+        await updateExistingStrengthLink(id, { problem: isPermissionError(error) ? 'permission' : 'error' })
+      }
+    }
+  }
+
   /** Sends pending runs and deletes, one at a time. Safe to call often. */
   function processQueue(): Promise<void> {
     if (processing) {
@@ -209,6 +302,7 @@ export function createHealthSync(deps: HealthSyncDeps) {
         do {
           rerunRequested = false
           await processOnce()
+          await processStrengthOnce()
         } while (rerunRequested)
       } finally {
         processing = null
@@ -251,6 +345,52 @@ export function createHealthSync(deps: HealthSyncDeps) {
     }
     if (!candidates.length) return 0
     return updateLinks(all => {
+      let n = 0
+      for (const id of candidates) {
+        if (all[id]) continue
+        all[id] = { status: 'pending', clientRecordIds: [], version: null, problem: null, syncedAtWall: null }
+        n++
+      }
+      return n
+    })
+  }
+
+  /** Called after a strength session is saved, edited or deleted. */
+  async function onStrengthEvent(event: HealthStrengthEvent): Promise<void> {
+    if (event.kind === 'deleted') {
+      let changed = false
+      await updateStrengthLinks(all => {
+        const existing = all[event.sessionId]
+        if (!existing) return
+        changed = true
+        if (existing.status !== 'synced' && existing.clientRecordIds.length === 0) delete all[event.sessionId]
+        else all[event.sessionId] = { ...existing, status: 'pending_delete' }
+      })
+      if (!changed) return
+    } else {
+      const s = await settings()
+      if (!s.strengthExportEnabled) return
+      const session = (await deps.loadStrengthSession?.(event.sessionId)) ?? null
+      if (!session) return
+      if (!buildStrengthHealthWrite(session).ok) return
+      await setStrengthLink(event.sessionId, { status: 'pending', problem: null })
+    }
+    await processQueue()
+  }
+
+  /** Queues completed Trakio strength sessions since `sinceWall` (when export is first turned on). */
+  async function queueRecentStrength(sinceWall: number): Promise<number> {
+    if (!deps.indexStrengthSessions) return 0
+    const existing = await strengthLinks()
+    const candidates: string[] = []
+    for (const summary of await deps.indexStrengthSessions()) {
+      if (Date.parse(summary.startedAt) < sinceWall || existing[summary.id]) continue
+      const session = (await deps.loadStrengthSession?.(summary.id)) ?? null
+      if (!session || !buildStrengthHealthWrite(session).ok) continue
+      candidates.push(summary.id)
+    }
+    if (!candidates.length) return 0
+    return updateStrengthLinks(all => {
       let n = 0
       for (const id of candidates) {
         if (all[id]) continue
@@ -312,11 +452,17 @@ export function createHealthSync(deps: HealthSyncDeps) {
         await queueRecent(deps.now() - IMPORT_WINDOW_DAYS * 86_400_000)
         void processQueue().catch(() => undefined)
       }
+      if (patch.strengthExportEnabled && !before.strengthExportEnabled) {
+        await queueRecentStrength(deps.now() - STRENGTH_RECENT_DAYS * 86_400_000)
+        void processQueue().catch(() => undefined)
+      }
       return next
     },
     status,
     link: async (id: string): Promise<HealthLink | null> => (await links())[id] ?? null,
+    strengthLink: async (id: string): Promise<HealthLink | null> => (await strengthLinks())[id] ?? null,
     onRunEvent,
+    onStrengthEvent,
     processQueue,
     importSessions,
     async onAppOpen(): Promise<void> {
@@ -351,6 +497,9 @@ export function defaultHealthSync(): HealthSync {
     loadStream: async id => (await import('../runActivities')).loadRunActivityStream(id),
     index: async () => (await import('../runActivities')).loadRunActivityIndex(),
     saveImported: async (activity, stream) => { await (await import('../runActivities')).saveRunActivity({ activity, stream }) },
+    loadStrengthSession: async id => (await import('../strengthSessions')).loadStrengthSession(id),
+    indexStrengthSessions: async () => (await (await import('../strengthSessions')).loadStrengthSessions())
+      .map(session => ({ id: session.id, startedAt: session.startedAt })),
     newId: () => crypto.randomUUID(),
     timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     now: () => Date.now(),

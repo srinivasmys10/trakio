@@ -36,6 +36,7 @@ describe('mode registry', () => {
     expect(modeTargetForPath('atlas', '/workout', '?tab=overview')).toBe('/atlas')
     expect(modeTargetForPath('atlas', '/workout', '?tab=plan&week=2026-12-21')).toBe('/atlas/week')
     expect(modeTargetForPath('kinetic', '/workout', '?tab=library')).toBe('/kinetic/library')
+    expect(modeTargetForPath('atlas', '/workout', '?tab=strength')).toBeNull()
     expect(modeTargetForPath('blueprint', '/marathon/sub-3-30')).toBe('/blueprint/route')
     expect(modeTargetForPath('kinetic', '/running')).toBe('/kinetic/running')
     expect(modeTargetForPath('arcade', '/somewhere-else')).toBeNull()

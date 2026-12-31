@@ -29,6 +29,10 @@ npm run ios:sync             # then Product → Archive in Xcode
 | Strength: start from day/template, log sets/RPE/rest, finish offline, resume draft | ☐ | ☐ | ☐ |
 | Strength templates: apply to week (confirmation on non-empty week), unmatched shown | ☐ | ☐ | ☐ |
 | Strength analytics: PRs, volume, muscle sets, history; progression suggestions manual | ☐ | ☐ | ☐ |
+| Strength import (Hevy/Strong CSV): preview, map unmatched, re-import skips already imported | ☐ | ☐ | ☐ |
+| Data restore: preview counts, merge idempotent, replace requires confirmation; export/restore with gym places | ☐ | ☐ | ☐ |
+| Workout share image: light/dark, notes off by default/toggle on, share/download, text fallback | ☐ | ☐ | ☐ |
+| Gym places: create/edit/delete offline, place filters (strict off/on), plate calculator uses selected place | ☐ | ☐ | ☐ |
 | Body measurements: all metrics, sides, blood-pressure diastolic, offline sync | ☐ | ☐ | ☐ |
 | Running plans, free runs, stats, streaks, Arcade XP | ☐ | ☐ | ☐ |
 | All 17 modes open and run lists link to run detail | ☐ | ☐ | ☐ |
@@ -38,12 +42,13 @@ npm run ios:sync             # then Product → Archive in Xcode
 | Service worker only on web production builds | ☐ | — | — |
 | Record → save → detail → edit → delete → undo | ☐ | ☐ | ☐ |
 | Export TCX/GPX, import GPX/TCX/FIT, share image | ☐ | ☐ | ☐ |
-| Google Health: connect, export, edit/delete resync, import, revoke | — | ☐ | — |
+| Google Health: connect, run export/import, revoke, strength opt-in/write/edit/delete resync | — | ☐ | — |
 | Sign-out during a recording asks first; data cleared | ☐ | ☐ | ☐ |
 
 ## 3. Security review
 
-- [ ] RLS: every new table (`run_activities`, splits, streams, tombstones, `feature_requests`, `user_mode_state` revisions, `body_measurements`, `strength_sessions`, `strength_session_exercises`, `strength_sets`, `strength_session_tombstones`, `strength_progression_rules`) — covered by DB tests; re-run against the production schema.
+- [ ] RLS: every new table (`run_activities`, splits, streams, tombstones, `feature_requests`, `user_mode_state` revisions, `body_measurements`, `strength_sessions`, `strength_session_exercises`, `strength_sets`, `strength_session_tombstones`, `strength_progression_rules`, `gym_places`) — covered by DB tests; re-run against the production schema.
+- [ ] Import/restore untrusted files are parsed on-device with size/row/schema caps and unsafe-key rejection; restore never deletes without explicit confirmed replace; share cards exclude body/health data unless explicitly allowed (currently never included) and notes are off by default.
 - [ ] RPCs check `auth.uid()`; owner-limited security-definer RPCs (`delete_my_account`, `list_feature_requests`, `save_user_mode_state`, `delete_user_mode_state`, `save_run_activity`, `moderate_delete_feature_request`, `save_strength_session`, `delete_strength_session`) are tested for cross-user denial. `moderate_delete_feature_request` is executable only by `service_role`; strength session child tables revoke direct writes.
 - [ ] Sign-out with an unfinished strength workout draft or active run recording warns first and clears local drafts on confirm.
 - [ ] Feature requests expose `mine` instead of creator UUIDs through `list_feature_requests`; direct selects are limited to `id, body, created_at`.

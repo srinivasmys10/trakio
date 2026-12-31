@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  getCachedActivityRange, loadActivityRange, type DailyActivity,
+  clearActivityCache, getCachedActivityRange, loadActivityRange, type DailyActivity,
 } from '../lib/workoutPlan'
 import { toErrorMessage } from '../lib/errors'
 
@@ -25,6 +25,7 @@ export function useActivity(startISO: string, endISO: string): UseActivityResult
 
   const fetch = useCallback(async (force = false) => {
     const requestId = ++requestRef.current
+    if (force) clearActivityCache()
     const cached = force ? null : getCachedActivityRange(startISO, endISO)
     if (cached) {
       setActivity(cached)
@@ -53,8 +54,13 @@ export function useActivity(startISO: string, endISO: string): UseActivityResult
 
   useEffect(() => {
     const onSynced = () => { void fetch(true) }
+    const onStrengthChanged = () => { void fetch(true) }
     window.addEventListener('trakio:offline-synced', onSynced)
-    return () => window.removeEventListener('trakio:offline-synced', onSynced)
+    window.addEventListener('trakio:strength-changed', onStrengthChanged)
+    return () => {
+      window.removeEventListener('trakio:offline-synced', onSynced)
+      window.removeEventListener('trakio:strength-changed', onStrengthChanged)
+    }
   }, [fetch])
 
   const refetch = useCallback(() => fetch(true), [fetch])

@@ -1,5 +1,6 @@
 import { MUTATION_TYPES } from './mutationTypes'
 import { validateStrengthSessionInput } from '../strengthModel'
+import { validateGymPlaceInput } from '../gymPlaceModel'
 
 // ─── Runtime validation for persisted offline mutations ──────────────────────
 // Queue entries live in IndexedDB/localStorage and may have been written by an
@@ -193,6 +194,24 @@ export function validateMutationPayload(type: string, payload: unknown): Mutatio
     }
     case MUTATION_TYPES.strengthSessionDelete:
       return isStr(payload.sessionId) && UUID.test(payload.sessionId) ? null : 'invalid strength session delete'
+    case MUTATION_TYPES.gymPlaceSave: {
+      const error = validateGymPlaceInput({
+        id: typeof payload.id === 'string' ? payload.id : '',
+        name: typeof payload.name === 'string' ? payload.name : '',
+        equipment: isStrArray(payload.equipment) ? payload.equipment : [],
+        plates: isNumArray(payload.plates) ? payload.plates : [],
+        barKg: payload.bar_kg === null ? null : (isNum(payload.bar_kg) ? payload.bar_kg : Number.NaN),
+        dumbbellsKg: isNumArray(payload.dumbbells_kg) ? payload.dumbbells_kg : [],
+      })
+      if (error) return `invalid gym place: ${error}`
+      if (payload.bar_kg !== null && !isNum(payload.bar_kg)) return 'invalid gym place: bar'
+      if (!isStrArray(payload.equipment) || !isNumArray(payload.plates) || !isNumArray(payload.dumbbells_kg)) {
+        return 'invalid gym place: lists'
+      }
+      return null
+    }
+    case MUTATION_TYPES.gymPlaceDelete:
+      return isStr(payload.id) && UUID.test(payload.id) ? null : 'invalid gym place delete'
     default:
       return 'unknown-type'
   }

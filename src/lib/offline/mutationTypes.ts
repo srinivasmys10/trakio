@@ -159,6 +159,19 @@ export interface StrengthSessionDeletePayload {
   sessionId: string
 }
 
+export interface GymPlaceSavePayload {
+  id: string
+  name: string
+  equipment: string[]
+  plates: number[]
+  bar_kg: number | null
+  dumbbells_kg: number[]
+}
+
+export interface GymPlaceDeletePayload {
+  id: string
+}
+
 export const MUTATION_TYPES = {
   slotAdd: 'slot.addMany',
   slotComplete: 'slot.complete',
@@ -185,4 +198,6 @@ export const MUTATION_TYPES = {
   bodyMeasurementDelete: 'body.measurement.delete',
   strengthSessionSave: 'strength.session.save',
   strengthSessionDelete: 'strength.session.delete',
+  gymPlaceSave: 'gym.place.save',
+  gymPlaceDelete: 'gym.place.delete',
 } as const

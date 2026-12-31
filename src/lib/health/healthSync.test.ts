@@ -38,6 +38,7 @@ function harness(
       written.push(payload.activityId)
       return { written: 1 }
     },
+    writeStrengthWorkout: async () => ({ written: 1 }),
     deleteRun: async ({ clientRecordIds }) => { deleted.push(clientRecordIds) },
     readSessions: async () => {
       if (opts.readError) throw opts.readError

@@ -45,9 +45,17 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
 
   const ref = useRef<HTMLDivElement>(null)
 
-  // Move focus into the dialog so keyboard users land inside it.
+  // Move focus into the dialog so keyboard users land inside it, and hand it
+  // back to the trigger when the dialog closes (unless focus moved elsewhere).
   useEffect(() => {
-    ref.current?.focus()
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const node = ref.current
+    node?.focus()
+    return () => {
+      if (previous && previous.isConnected && (document.activeElement === document.body || node?.contains(document.activeElement))) {
+        previous.focus()
+      }
+    }
   }, [])
 
   // Close on outside pointer or Escape.
@@ -99,7 +107,7 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
       role="dialog"
       aria-label="Choose a week"
       tabIndex={-1}
-      className="fade-in"
+      className="week-picker-pop"
       style={{
         position: 'absolute',
         top: 'calc(100% + 8px)',
@@ -111,7 +119,7 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
         borderRadius: 20,
         boxShadow: 'var(--shadow)',
         padding: '14px',
-        width: 'min(308px, calc(100vw - 24px))',
+        width: 'min(340px, calc(100vw - 24px))',
         maxWidth: 'calc(100vw - 24px)',
         userSelect: 'none',
       }}
@@ -132,7 +140,7 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
             aria-label="Month"
             value={viewMonth}
             onChange={e => setViewMonth(Number(e.target.value))}
-            style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', borderRadius: 999, color: 'var(--text-primary)', fontSize: 16, fontWeight: 700, padding: '4px 8px', cursor: 'pointer', fontFamily: 'inherit', minWidth: 0 }}
+            style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', borderRadius: 999, color: 'var(--text-primary)', fontSize: 14, fontWeight: 700, padding: '4px 6px', cursor: 'pointer', fontFamily: 'inherit', minWidth: 0, flex: '1 1 0' }}
           >
             {MONTHS.map((m, i) => <option key={i} value={i}>{m}</option>)}
           </select>
@@ -140,7 +148,7 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
             aria-label="Year"
             value={viewYear}
             onChange={e => setViewYear(Number(e.target.value))}
-            style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', borderRadius: 999, color: 'var(--text-primary)', fontSize: 16, fontWeight: 700, padding: '4px 8px', cursor: 'pointer', fontFamily: 'inherit', minWidth: 0 }}
+            style={{ background: 'var(--bg-input)', border: '1px solid var(--border-input)', borderRadius: 999, color: 'var(--text-primary)', fontSize: 14, fontWeight: 700, padding: '4px 6px', cursor: 'pointer', fontFamily: 'inherit', minWidth: 0, flex: '0 0 84px' }}
           >
             {Array.from({ length: 6 }, (_, i) => new Date().getFullYear() - 1 + i).map(y => (
               <option key={y} value={y}>{y}</option>
@@ -259,7 +267,7 @@ export default function WeekPicker({ value, onChange, onClose }: WeekPickerProps
         <button
           type="button"
           onClick={goToday}
-          style={{ minHeight: 44, padding: '8px 16px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: 'var(--green)', border: 'none', color: 'var(--on-accent)', cursor: 'pointer', flexShrink: 0, fontFamily: 'inherit' }}
+          style={{ minHeight: 44, padding: '8px 14px', borderRadius: 999, fontSize: 12, fontWeight: 700, background: 'var(--green)', border: 'none', color: 'var(--on-accent)', cursor: 'pointer', flexShrink: 0, fontFamily: 'inherit' }}
         >
           Today
         </button>

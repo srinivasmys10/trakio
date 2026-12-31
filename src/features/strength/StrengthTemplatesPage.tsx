@@ -250,7 +250,7 @@ export default function StrengthTemplatesPage() {
 
   return (
     <div className="strength-page">
-      <Link to="/strength" className="strength-back"><Icon name="arrow-left" size={17} /> Back to workouts</Link>
+      <Link to="/workout?tab=strength" className="strength-back"><Icon name="arrow-left" size={17} /> Back to workouts</Link>
       <section className="strength-hero">
         <div>
           <p className="strength-kicker">Workout templates</p>

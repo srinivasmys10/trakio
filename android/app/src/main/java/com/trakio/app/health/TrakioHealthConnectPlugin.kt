@@ -142,7 +142,7 @@ class TrakioHealthConnectPlugin : Plugin() {
             Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$PROVIDER&url=healthconnect%3A%2F%2Fonboarding"))
                 .setPackage("com.android.vending")
         } else {
-            Intent(HealthConnectClient.getHealthConnectSettingsAction())
+            Intent("androidx.health.ACTION_HEALTH_CONNECT_SETTINGS")
         }
         try {
             activity.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -241,6 +241,37 @@ class TrakioHealthConnectPlugin : Plugin() {
         call.resolve(JSObject().put("written", 1 + others.size))
     }
 
+    /** Strength sessions (Phase 3D): one exercise session with the strength-training type. */
+    @PluginMethod
+    fun writeStrengthWorkout(call: PluginCall) = launch(call) {
+        val c = client() ?: throw IllegalStateException("Health Connect isn't available.")
+        val p = call.getObject("payload") ?: throw IllegalArgumentException("payload is required")
+        val have = granted()
+        if ("exercise_write" !in have) {
+            throw SecurityException("Health Connect permissions not granted: exercise_write")
+        }
+        val version = p.getDouble("version").toLong()
+        val zone = ZoneOffset.ofTotalSeconds(p.getInt("zoneOffsetMin") * 60)
+        val s = p.getJSONObject("session")
+        val session = ExerciseSessionRecord(
+            startTime = inst(s.ms("startMs")), startZoneOffset = zone,
+            endTime = inst(s.ms("endMs")), endZoneOffset = zone,
+            metadata = Metadata.activelyRecorded(
+                device = Device(type = Device.TYPE_PHONE),
+                clientRecordId = s.getString("clientRecordId"),
+                clientRecordVersion = version,
+            ),
+            exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING,
+            title = s.optString("title").ifEmpty { null },
+            notes = if (s.isNull("notes")) null else s.getString("notes"),
+            segments = emptyList(),
+            laps = emptyList(),
+            exerciseRoute = null,
+        )
+        c.insertRecords(listOf(session))
+        call.resolve(JSObject().put("written", 1))
+    }
+
     /** Record kind for IDs shaped like `trakio:<activityId>:<kind>` or `trakio:<activityId>:<kind>:<index>`. */
     private fun recordKind(clientRecordId: String): String? {
         val lastColon = clientRecordId.lastIndexOf(':')
@@ -257,7 +288,8 @@ class TrakioHealthConnectPlugin : Plugin() {
         val c = client() ?: throw IllegalStateException("Health Connect isn't available.")
         val ids = call.getArray("clientRecordIds")?.toList<String>() ?: emptyList()
         val kinds: List<Pair<String, KClass<out Record>>> = listOf(
-            "session" to ExerciseSessionRecord::class, "distance" to DistanceRecord::class, "speed" to SpeedRecord::class,
+            "session" to ExerciseSessionRecord::class, "strength" to ExerciseSessionRecord::class,
+            "distance" to DistanceRecord::class, "speed" to SpeedRecord::class,
             "hr" to HeartRateRecord::class, "elevation" to ElevationGainedRecord::class,
         )
         for ((kind, type) in kinds) {

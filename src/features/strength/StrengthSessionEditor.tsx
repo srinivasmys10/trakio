@@ -3,7 +3,9 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import Icon from '../../components/Icon'
 import { useAuth } from '../../hooks/useAuth'
 import { useUnits } from '../../hooks/useUnits'
-import { formatDateMedium, currentMondayISO, weekdayName } from '../../lib/dates'
+import {
+  formatDateMedium, isValidISODate, localISO, mondayOf, parseISO, weekdayName, weekdayToDate,
+} from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
 import { loadExerciseLibrary } from '../../lib/exerciseLibrary'
 import { loadWeekWorkout, setDayCompletion, setWorkoutSlotsCompleted } from '../../lib/workoutPlan'
@@ -98,7 +100,6 @@ export default function StrengthSessionEditor() {
   const activeDraftRef = useRef(false)
   const dirtyRef = useRef(false)
   const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const initializedRef = useRef(false)
 
   const timer = useRestTimer()
 
@@ -181,10 +182,17 @@ export default function StrengthSessionEditor() {
         : ''
       return { session: created, meta: baseMeta, origin: null, notice }
     }
-    if (dayWeekStart && isWeekday(dayWeekdayRaw)) {
+    if (dayWeekStart && isWeekday(dayWeekdayRaw) && isValidISODate(dayWeekStart)) {
       const slots = await loadWeekWorkout(dayWeekStart)
       const daySlots = slots.filter(slot => slot.weekday === dayWeekdayRaw)
-      const { session: created, skippedDraftExercises } = createSessionFromPlanSlots(daySlots, dayWeekdayRaw, { now })
+      // A session launched from a planned day belongs to that calendar day,
+      // so both the draft and the saved workout appear on the same planner day
+      // and heatmap date. The session payload's localDate must match its meta.
+      const targetMeta = { ...baseMeta, localDate: weekdayToDate(dayWeekStart, dayWeekdayRaw) }
+      const { session: created, skippedDraftExercises } = createSessionFromPlanSlots(daySlots, dayWeekdayRaw, {
+        now,
+        localDate: targetMeta.localDate,
+      })
       const notice = skippedDraftExercises.length > 0
         ? `Skipped unpublished draft exercise${skippedDraftExercises.length === 1 ? '' : 's'}: ${skippedDraftExercises.join(', ')}.`
         : daySlots.length === 0
@@ -192,7 +200,7 @@ export default function StrengthSessionEditor() {
           : ''
       return {
         session: created,
-        meta: baseMeta,
+        meta: targetMeta,
         origin: { weekStart: dayWeekStart, weekday: dayWeekdayRaw },
         notice,
       }
@@ -223,10 +231,9 @@ export default function StrengthSessionEditor() {
     }
   }, [buildNewSession, enterEditing, updateOriginDay])
 
-  // One-time initialization per route/mode.
+  // Load the session/draft once per mount. StrictMode's dev-only mount/unmount
+  // cycle cancels the first pass, so the second pass must still run.
   useEffect(() => {
-    if (initializedRef.current) return
-    initializedRef.current = true
     let cancelled = false
     void (async () => {
       // Support data for progression hints and the exercise picker; failures are non-fatal.
@@ -268,7 +275,7 @@ export default function StrengthSessionEditor() {
           updateOriginDay(draft.originWeekStart && draft.originWeekday
             ? { weekStart: draft.originWeekStart, weekday: draft.originWeekday }
             : null)
-          enterEditing(cloneSession(existing), {
+          enterEditing({ ...cloneSession(existing), localDate: draft.localDate }, {
             startedAtWall: draft.startedAtWall,
             timezone: draft.timezone,
             localDate: draft.localDate,
@@ -448,7 +455,7 @@ export default function StrengthSessionEditor() {
     updateOriginDay(existingDraft.originWeekStart && existingDraft.originWeekday
       ? { weekStart: existingDraft.originWeekStart, weekday: existingDraft.originWeekday }
       : null)
-    enterEditing(cloneSession(existingDraft.session), {
+    enterEditing({ ...cloneSession(existingDraft.session), localDate: existingDraft.localDate }, {
       startedAtWall: existingDraft.startedAtWall,
       timezone: existingDraft.timezone,
       localDate: existingDraft.localDate,
@@ -504,10 +511,17 @@ export default function StrengthSessionEditor() {
     }
   }
 
-  const plannerTarget = originDay ?? {
-    weekStart: currentMondayISO(),
-    weekday: weekdayName(new Date()) as Weekday,
-  }
+  // The optional planner prompt targets the day the session belongs to. For a
+  // planner-origin draft that is its captured origin; for standalone or edited
+  // sessions it follows the saved localDate instead of assuming today.
+  const plannerTarget = originDay ?? (() => {
+    const targetDate = completedSession?.localDate ?? meta?.localDate ?? localISODate(new Date())
+    const parsed = parseISO(targetDate)
+    return {
+      weekStart: localISO(mondayOf(parsed)),
+      weekday: weekdayName(parsed) as Weekday,
+    }
+  })()
 
   const clearPlannedDay = async () => {
     setPlannerPromptState('saving')
@@ -542,7 +556,7 @@ export default function StrengthSessionEditor() {
   if (phase === 'missing') {
     return (
       <div className="strength-page">
-        <Link to="/strength" className="strength-back"><Icon name="arrow-left" size={17} /> Back to workouts</Link>
+        <Link to="/workout?tab=strength" className="strength-back"><Icon name="arrow-left" size={17} /> Back to Workout</Link>
         <div className="strength-error" role="alert"><Icon name="alert" size={16} /> {error || 'Workout not found.'}</div>
       </div>
     )
@@ -551,7 +565,7 @@ export default function StrengthSessionEditor() {
   if (phase === 'resume' && existingDraft) {
     return (
       <div className="strength-page">
-        <Link to="/strength" className="strength-back"><Icon name="arrow-left" size={17} /> Back to workouts</Link>
+        <Link to="/workout?tab=strength" className="strength-back"><Icon name="arrow-left" size={17} /> Back to Workout</Link>
         <section className="strength-card strength-resume-card">
           <span className="strength-pending-pill"><Icon name="clock" size={12} /> Unfinished workout</span>
           <h1>{existingDraft.session.name}</h1>
@@ -573,18 +587,27 @@ export default function StrengthSessionEditor() {
   }
 
   if (phase === 'done' && completedSession) {
+    const completedDate = parseISO(completedSession.localDate)
+    const completedWeekStart = localISO(mondayOf(completedDate))
+    const completedWeekday = weekdayName(completedDate)
     return (
       <div className="strength-page">
         <section className="strength-card strength-done-card">
           <span className="strength-done-icon"><Icon name="check" size={28} /></span>
           <h1>Workout saved</h1>
           <p className="strength-muted">
-            {completedSession.name} · {formatDateMedium(completedSession.localDate)}. It will appear in your history
-            {typeof navigator !== 'undefined' && navigator.onLine === false ? ' and sync when you’re back online.' : '.'}
+            {completedSession.name} · {formatDateMedium(completedSession.localDate)}. It will appear on your planner day and heatmap
+            {typeof navigator !== 'undefined' && navigator.onLine === false ? ', and sync when you’re back online.' : '.'}
           </p>
           <div className="strength-inline-actions">
-            <Link to={`/strength/session/${completedSession.id}`} className="strength-primary-btn">View workout</Link>
-            <Link to="/strength" className="strength-secondary-btn">Back to workouts</Link>
+            <Link
+              to={`/workout?tab=plan&week=${completedWeekStart}&day=${completedWeekday}`}
+              className="strength-primary-btn"
+            >
+              Open in week plan
+            </Link>
+            <Link to={`/strength/session/${completedSession.id}`} className="strength-secondary-btn">View workout</Link>
+            <Link to="/workout?tab=strength" className="strength-secondary-btn">Back to Workout</Link>
             <Link to="/strength/start" className="strength-secondary-btn">Log another</Link>
           </div>
           <div className="strength-planner-prompt">
@@ -622,7 +645,7 @@ export default function StrengthSessionEditor() {
   return (
     <div className="strength-page strength-editor">
       <div className="strength-editor-top">
-        <Link to="/strength" className="strength-back"><Icon name="arrow-left" size={17} /> Workouts</Link>
+        <Link to="/workout?tab=strength" className="strength-back"><Icon name="arrow-left" size={17} /> Workout</Link>
         <span className="strength-editor-clock" aria-label={`Elapsed ${formatDuration(elapsedSec)}`}>
           <Icon name="clock" size={15} /> {formatClock(elapsedSec)}
         </span>
@@ -943,7 +966,7 @@ export default function StrengthSessionEditor() {
           {session.exercises.length} exercise{session.exercises.length === 1 ? '' : 's'} · {totalSets} set{totalSets === 1 ? '' : 's'} · Draft saved on this device
         </span>
         <div className="strength-inline-actions">
-          <button type="button" className="strength-secondary-btn" onClick={() => navigate('/strength')} disabled={saving}>
+          <button type="button" className="strength-secondary-btn" onClick={() => navigate('/workout?tab=strength')} disabled={saving}>
             Back
           </button>
           <button type="button" className="strength-primary-btn" onClick={() => void handleFinish()} disabled={saving || phase === 'saving'}>

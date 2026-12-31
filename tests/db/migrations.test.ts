@@ -54,6 +54,7 @@ describe('migrations', () => {
       '20261231000008_strength_sessions.sql',
       '20261231000009_strength_progression_rules.sql',
       '20261231000010_body_measurements_expanded.sql',
+      '20261231000011_gym_places.sql',
     ])
   })
 

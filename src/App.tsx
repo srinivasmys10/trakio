@@ -42,6 +42,7 @@ const Features = lazy(() => import('./features/features/FeaturesPage'))
 const DataSettingsPage = lazy(() => import('./features/settings/DataSettingsPage'))
 const ToolsPage = lazy(() => import('./features/tools/ToolsPage'))
 const BodyPage = lazy(() => import('./features/body/BodyPage'))
+const PlacesPage = lazy(() => import('./features/places/PlacesPage'))
 const StrengthApp = lazy(() => import('./features/strength/StrengthApp'))
 
 /** Signing out wipes this device's data for the account, including a run still being recorded: ask first. */
@@ -268,6 +269,8 @@ function StandardApp({ user }: { user: AuthUserShape }) {
             <Route path="/settings/data" element={<DataSettingsPage />} />
             <Route path="/tools" element={<ToolsPage />} />
             <Route path="/body" element={<BodyPage />} />
+            <Route path="/places" element={<PlacesPage />} />
+            <Route path="/strength" element={<Navigate to="/workout?tab=strength" replace />} />
             <Route path="/strength/*" element={<StrengthApp />} />
             {/* The old Marathon route now lives under Running */}
             <Route path="/marathon/*" element={<Navigate to="/running" replace />} />

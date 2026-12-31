@@ -5,7 +5,7 @@ import { useToast } from '../../components/toastContext'
 import Icon from '../../components/Icon'
 import { toErrorMessage } from '../../lib/errors'
 import { hasHealthConnect, TrakioHealthConnect, type HcStatus } from '../../lib/native/healthConnect'
-import { canRead, canWrite, defaultHealthSync, type HealthSettings } from '../../lib/health/healthSync'
+import { canRead, canWrite, canWriteStrength, defaultHealthSync, type HealthSettings } from '../../lib/health/healthSync'
 import { loadRunning } from '../running/runningStore'
 import { availabilityText, importSummaryText } from './healthModel'
 import '../running/detail/runDetail.css'
@@ -116,6 +116,11 @@ export default function HealthSettingsPage() {
                   <span>Save runs I record with Trakio to Google Health</span>
                 </label>
                 <p className="rd-note">Includes the route, distance, pace, heart rate and elevation. Edits and deletes are sent too. Runs you imported are never sent back.</p>
+                <label className="rec-toggle">
+                  <input type="checkbox" checked={settings.strengthExportEnabled} disabled={!canWriteStrength(status) || busy !== null} onChange={e => { void update({ strengthExportEnabled: e.target.checked }) }} />
+                  <span>Save finished strength workouts to Google Health</span>
+                </label>
+                <p className="rd-note">Opt-in and off by default. Sends the workout name, start/end time and strength-training exercise type only — never sets, weights, bodyweight, body measurements or notes. Edits, deletes and workout names are sent as changes; Health Connect limits what can be changed.</p>
                 <label className="rec-toggle">
                   <input type="checkbox" checked={settings.importOnOpen} disabled={!canRead(status) || busy !== null} onChange={e => { void update({ importOnOpen: e.target.checked }) }} />
                   <span>Bring in runs from other apps when Trakio opens</span>

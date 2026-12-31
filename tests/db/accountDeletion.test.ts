@@ -85,6 +85,10 @@ describe('delete_my_account', () => {
       strengthPayload(deletedSession, 'delete-tombstone', '99999999-0000-4000-8000-000000000012', '99999999-0000-4000-8000-000000000022'),
     ])
     await db.query('select public.delete_strength_session($1::uuid)', [deletedSession])
+    await db.query(
+      `insert into public.gym_places (name, equipment, plates, bar_kg, dumbbells_kg)
+       values ('Account place', array['barbell'], '[20, 10]'::jsonb, 20, array[12.5]::numeric[])`,
+    )
 
     await signInAs(db, keeper)
     await db.query(`insert into public.feature_requests (body) values ('Keep this request')`)
@@ -103,6 +107,7 @@ describe('delete_my_account', () => {
     expect(await queryAsSuperuser(db, 'select 1 from public.strength_sets where user_id = $1', [tempUser])).toEqual([])
     expect(await queryAsSuperuser(db, 'select 1 from public.strength_session_tombstones where user_id = $1', [tempUser])).toEqual([])
     expect(await queryAsSuperuser(db, 'select 1 from public.strength_progression_rules where user_id = $1', [tempUser])).toEqual([])
+    expect(await queryAsSuperuser(db, 'select 1 from public.gym_places where user_id = $1', [tempUser])).toEqual([])
     expect(await queryAsSuperuser(db, 'select body from public.feature_requests')).toEqual([{ body: 'Keep this request' }])
     expect((await queryAsSuperuser(db, 'select id from auth.users where id = $1', [keeper])).length).toBe(1)
     await queryAsSuperuser(db, 'delete from auth.users where id = $1', [keeper])

@@ -4,6 +4,7 @@ import StrengthSessionEditor from './StrengthSessionEditor'
 import StrengthSessionDetail from './StrengthSessionDetail'
 import StrengthTemplatesPage from './StrengthTemplatesPage'
 import StrengthProgressPage from './StrengthProgressPage'
+import ImportPage from './ImportPage'
 
 export default function StrengthApp() {
   return (
@@ -14,6 +15,7 @@ export default function StrengthApp() {
       <Route path="edit/:id" element={<StrengthSessionEditor />} />
       <Route path="templates" element={<StrengthTemplatesPage />} />
       <Route path="progress" element={<StrengthProgressPage />} />
+      <Route path="import" element={<ImportPage />} />
       <Route path="*" element={<StrengthHome />} />
     </Routes>
   )

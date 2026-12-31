@@ -1,9 +1,12 @@
 import { useId, useState } from 'react'
+import { Link } from 'react-router-dom'
 import Icon from '../../components/Icon'
 import {
-  buildWarmupRamp, calculateBmi, calculateDots, calculatePlates, calculateRpeLoad,
+  buildWarmupRamp, calculateBmi, calculateDots, calculateRpeLoad,
   calculateWilks, estimateOneRepMax, formatCalculatorNumber, type LiftingSex,
 } from '../../lib/calculators'
+import { useGymPlaces } from '../../hooks/useGymPlaces'
+import { calculatePlatesForPlace, warmupIncrementForPlace } from '../../lib/gymPlaces'
 import { useUnits } from '../../hooks/useUnits'
 import { displayWeight, lengthUnit, toCm, toKg, weightUnit } from '../../lib/units'
 import './tools.css'
@@ -14,7 +17,7 @@ function toNumber(value: string): number {
 }
 
 function Field({
-  id, label, value, onChange, unit, min, max, step, inputMode = 'decimal',
+  id, label, value, onChange, unit, min, max, step, inputMode = 'decimal', disabled = false,
 }: {
   id: string
   label: string
@@ -25,6 +28,7 @@ function Field({
   max?: number
   step?: number | string
   inputMode?: 'decimal' | 'numeric'
+  disabled?: boolean
 }) {
   return (
     <label className="tool-field" htmlFor={id}>
@@ -40,6 +44,7 @@ function Field({
           max={max}
           step={step}
           autoComplete="off"
+          disabled={disabled}
         />
         {unit && <span className="tool-field-unit">{unit}</span>}
       </span>
@@ -81,14 +86,29 @@ export default function ToolsPage() {
     ? { ok: true as const, value: formatWeight(ormEstimate.value) }
     : ormEstimate
 
+  // Places selection powers plate + warm-up calculations.
+  const { places, selectedId: placeId, selectedPlace, setSelectedId: setPlaceId } = useGymPlaces()
+
   // Plates
   const [plateTarget, setPlateTarget] = useState(units === 'imperial' ? '225' : '100')
   const [plateBar, setPlateBar] = useState(units === 'imperial' ? '45' : '20')
-  const plateResult = calculatePlates(toKg(toNumber(plateTarget), units), toKg(toNumber(plateBar), units))
+  const placeBarKg = selectedPlace?.barKg ?? null
+  const effectivePlateBar = placeBarKg !== null
+    ? String(Math.round(displayWeight(placeBarKg, units) * 100) / 100)
+    : plateBar
+  const plateResult = calculatePlatesForPlace(
+    toKg(toNumber(plateTarget), units),
+    selectedPlace,
+    toKg(toNumber(effectivePlateBar), units),
+  )
 
   // Warm-up
   const [warmWorking, setWarmWorking] = useState(units === 'imperial' ? '225' : '100')
-  const warmResult = buildWarmupRamp(toKg(toNumber(warmWorking), units), { barKg: toKg(units === 'imperial' ? 45 : 20, units) })
+  const warmBarKg = placeBarKg ?? toKg(units === 'imperial' ? 45 : 20, units)
+  const warmResult = buildWarmupRamp(toKg(toNumber(warmWorking), units), {
+    barKg: warmBarKg,
+    incrementKg: warmupIncrementForPlace(selectedPlace),
+  })
 
   // RPE
   const [rpeWeight, setRpeWeight] = useState('100')
@@ -147,11 +167,40 @@ export default function ToolsPage() {
 
         <section className="tool-card" aria-labelledby={`${id}-plates`}>
           <h3 id={`${id}-plates`} className="tool-card-title"><Icon name="workout" size={17} /> Barbell plates</h3>
-          <p className="tool-card-desc">Greedy loading with standard kg plates (25, 20, 15, 10, 5, 2.5, 1.25).</p>
+          <p className="tool-card-desc">Greedy loading with your place’s plates and bar, or standard kg plates (25, 20, 15, 10, 5, 2.5, 1.25).</p>
           <div className="tool-fields">
+            <label className="tool-field" htmlFor={`${id}-plate-place`}>
+              <span className="tool-field-label">Gym place</span>
+              <span className="tool-field-control">
+                <select
+                  id={`${id}-plate-place`}
+                  value={placeId}
+                  onChange={event => setPlaceId(event.target.value)}
+                >
+                  <option value="">Default kit</option>
+                  {places.map(place => <option key={place.id} value={place.id}>{place.name}</option>)}
+                </select>
+              </span>
+            </label>
             <Field id={`${id}-plate-target`} label="Target weight" value={plateTarget} onChange={setPlateTarget} unit={unitsLabel} min={0} />
-            <Field id={`${id}-plate-bar`} label="Bar weight" value={plateBar} onChange={setPlateBar} unit={unitsLabel} min={0} />
+            <Field
+              id={`${id}-plate-bar`}
+              label={placeBarKg !== null ? 'Bar weight (from place)' : 'Bar weight'}
+              value={effectivePlateBar}
+              onChange={setPlateBar}
+              unit={unitsLabel}
+              min={0}
+              disabled={placeBarKg !== null}
+            />
           </div>
+          {selectedPlace && (
+            <p className="tool-card-desc">
+              Using {selectedPlace.name}
+              {selectedPlace.plates.length > 0 ? ` · plates: ${selectedPlace.plates.join(', ')} kg per side` : ' · default plates'}
+              {selectedPlace.barKg !== null ? ` · bar: ${selectedPlace.barKg} kg` : ''}
+              {' '}· <Link to="/places">Manage places</Link>
+            </p>
+          )}
           {plateResult.ok ? (
             <>
               <ResultLine

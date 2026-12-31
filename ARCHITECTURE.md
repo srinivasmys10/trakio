@@ -470,8 +470,9 @@ back/biceps), so they also appear in Build my day.
   run streams; `lib/dataExportLoader.ts` reads cached/network data, and the page
   shares the JSON through the existing native/browser download path. It includes
   optional body measurements and strength workout history sections. Above the
-  documented 8 MB cap it omits saved mode state first, then strength history,
-  then body measurements, then fails safely. Restore is not implemented yet.
+  documented 8 MB cap it omits saved mode state first, then gym places, then
+  strength history, then body measurements, then fails safely. Restore
+  validates the whole file first and offers merge or confirmed replace.
 - **Body measurements (`/body`, lazy)**: `lib/bodyMetrics.ts` owns metric
   definitions (all 13 common metrics, sides, blood pressure/secondary ranges,
   canonical conversion/formatting, validation and trend helpers);
@@ -523,6 +524,49 @@ back/biceps), so they also appear in Build my day.
   (remove) and loads validation/strength handlers on demand from
   `offline/strengthReplay.ts` to keep them out of the initial bundle. Drafts
   are warned about and cleared on sign-out/account cleanup.
+
+### Phase 3: imports, share cards, places and Health Connect strength
+
+- **Imports and restore (3A):** `lib/importers/` parses Hevy and Strong CSV
+  with size/row caps and deterministic `sourceKey`/`source_uid`;
+  `lib/strengthImport.ts` maps names to the library (exact matches
+  pre-selected, unmatched default to creating a new exercise), builds
+  validated sessions with `source='import'`, and saves through
+  `save_strength_session`, skipping existing `source_uid`s. The lazy
+  `/strength/import` page previews sessions/sets and reports
+  imported/skipped/failed rows. `lib/dataRestore.ts` validates schema version,
+  shape, dates/numbers, unsafe keys, size and limits before previewing counts;
+  merge is idempotent and never deletes, replace requires explicit
+  confirmation. Gym places are included in export/restore.
+- **Workout share image (3B):** `features/strength/share/renderSessionSnapshot.ts`
+  is a standalone pure model/layout/Canvas 2D renderer (capped exercises/sets,
+  bounded memory by lowering pixel ratio for tall cards, deterministic
+  light/dark palettes). `SessionShareDialog.tsx` is lazy-loaded from session
+  detail, previews the card, offers an opt-in notes toggle (off by default), and
+  uses `lib/native/shareFile.ts` with a text fallback. Bodyweight and health
+  data are never part of the model.
+- **Gym places (3C):** `lib/gymPlaces.ts` validates/sanitizes place inputs,
+  filters exercises by equipment (strict filtering opt-in; empty metadata
+  stays visible by default), resolves plate/warm-up config, and manages the
+  offline cache (`gym:places`) plus `gym.place.save`/`delete` mutation replay.
+  The lazy `/places` page edits places; the selected place persists locally and
+  broadcasts `trakio:gym-places-changed` / `trakio:gym-place-selected` events to
+  library, builder and calculator screens.
+- **Health Connect strength (3D, Android):** `lib/health/healthConnectMapping.ts`
+  builds a single `strength_training` exercise-session payload per finished
+  session (`trakio:<id>:strength`, version from `clientUpdatedAt`);
+  `healthSync.ts` keeps a separate opt-in (`strengthExportEnabled`) and link
+  queue (`healthConnect:strengthLinks`) mirroring run semantics: queue on
+  finish/edit, pending/delete retry when permission is missing, resync and
+  deletion by stable client record ID. `strengthSessions.ts` notifies the sync
+  on saves/deletes; `HealthSettingsPage.tsx` exposes the opt-in and privacy
+  copy. Kotlin `writeStrengthWorkout` writes `ExerciseSessionRecord` and
+  `deleteRun` recognises the `strength` kind. Kotlin debug compilation/APK assembly passed;
+  physical-device verification remains a release gate; unit tests use a fake plugin.
+- **Optional items:** no standalone notes list (3E; per-session and
+  per-exercise notes already exist), and 3F plan/template JSON share and 3G
+  local MCP were deferred (3G requires a separate security review and user
+  docs). No PDF dependency was added.
 
 ### 5.4 Running
 
@@ -812,6 +856,10 @@ Apply in filename order:
     constraints for the full common measurement set, side values and blood
     pressure/pulse; existing rows remain valid and account deletion cascades
     unchanged.
+31. `20261231000011_gym_places.sql` — additive: owner-only `gym_places`
+    (name, allowlisted equipment array, validated plates JSONB, optional bar
+    weight, dumbbells) with owner RLS CRUD, 20-place per-user insert limit,
+    update timestamp trigger and account-deletion cascade.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -1042,6 +1090,18 @@ CRUD.
 - All strength tables cascade on account deletion; `tests/db` and
   `tests/integration/rls.test.ts` cover constraints, RPC idempotency/stale/
   tombstone/archive behaviour and cross-user denial.
+
+### `gym_places` — per-user gym and equipment profiles (Phase 3)
+
+`id` uuid, `user_id` (defaults to `auth.uid()`, cascades on account deletion),
+`name` (1–60 chars after trim), `equipment` text[] (≤20, allowlisted),
+`plates` jsonb (≤50 positive numbers ≤500, validated by
+`gym_place_plates_valid`), `bar_kg` numeric (0–500 or null), `dumbbells_kg`
+numeric[] (≤100 positive values ≤500, validated by
+`gym_place_weights_valid`), timestamps. Owner-only select/insert/update/delete
+RLS; an insert trigger caps each user at 20 places (raise the existing place
+instead). Used by library/builder filters and the plate calculator; cached as
+`gym:places` with offline save/delete queueing.
 
 ### `hidden_exercises` — exercises hidden from your own library
 

@@ -241,6 +241,30 @@ export interface ProgressionRule {
   updatedAt?: string
 }
 
+// ─── Gym places / equipment profiles (Phase 3C) ───────────────────────────────
+
+export interface GymPlace {
+  id: string
+  name: string
+  equipment: string[]
+  plates: number[]
+  barKg: number | null
+  dumbbellsKg: number[]
+  createdAt?: string
+  updatedAt?: string
+  /** Local-only marker for an item waiting to sync from the offline queue. */
+  pending?: boolean
+}
+
+export interface GymPlaceInput {
+  id: string
+  name: string
+  equipment: string[]
+  plates: number[]
+  barKg: number | null
+  dumbbellsKg: number[]
+}
+
 export interface WorkoutTemplateExercise {
   name: string
   aliases?: string[]

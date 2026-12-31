@@ -1,4 +1,5 @@
 import type { RunActivity } from '../running/activityRecord'
+import type { StrengthSession } from '../../types'
 import { finishImport, type ImportedRun } from '../running/files/importTypes'
 import { isValidLatLon } from '../running/geo'
 import type { ActivityStreamV1 } from '../running/streamCodec'
@@ -270,3 +271,66 @@ export function hcSessionToImportedRun(s: HcSessionRaw): ImportedRun {
 }
 
 export const hcSourceUid = (id: string) => `hc:${id}`
+
+// ─── Write: Trakio strength session → Health Connect exercise session ────────
+// Health Connect's ExerciseSessionRecord has a dedicated strength-training
+// exercise type; set-level detail stays in Trakio (Health Connect only stores
+// session-level records here). Completed sessions only, stable client record ID
+// `trakio:<sessionId>:strength`, and a clientUpdatedAt-based version so edits
+// replace the earlier copy and deletes can target exactly what we wrote.
+
+export const STRENGTH_HEALTH_EXERCISE_TYPE = 'strength_training' as const
+
+export interface StrengthHealthWritePayload {
+  sessionId: string
+  /** Monotonic per edit (client_updated_at), so a re-send replaces the earlier version. */
+  version: number
+  /** Minutes east of UTC at the session start, in the session's own timezone. */
+  zoneOffsetMin: number
+  session: HcInterval & {
+    clientRecordId: string
+    title: string
+    notes: string | null
+    exerciseType: typeof STRENGTH_HEALTH_EXERCISE_TYPE
+  }
+}
+
+export type StrengthHealthWritePlan =
+  | { ok: true; payload: StrengthHealthWritePayload; clientRecordIds: string[] }
+  | { ok: false; reason: 'not_completed' | 'no_time' | 'empty' }
+
+/** Stable client record id for the write; deleteRun recognises the `strength` kind. */
+export function strengthHealthClientId(sessionId: string): string {
+  return `${HC_CLIENT_ID_PREFIX}${sessionId}:strength`
+}
+
+/**
+ * What Trakio writes for one strength session. Only finished sessions with a
+ * positive duration and at least one logged set are sent; in-progress or empty
+ * drafts are skipped and never appear in Health Connect.
+ */
+export function buildStrengthHealthWrite(session: StrengthSession): StrengthHealthWritePlan {
+  const start = Date.parse(session.startedAt)
+  const end = Date.parse(session.endedAt)
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return { ok: false, reason: 'not_completed' }
+  if (end <= start || !(session.durationSec > 0)) return { ok: false, reason: 'no_time' }
+  const hasSet = session.exercises.some(exercise => exercise.sets.length > 0)
+  if (!hasSet) return { ok: false, reason: 'empty' }
+  const id = session.id
+  const notes = session.notes?.trim() ? session.notes.trim() : null
+  const title = session.name.trim().slice(0, 120) || 'Strength workout'
+  const payload: StrengthHealthWritePayload = {
+    sessionId: id,
+    version: Math.max(1, Date.parse(session.clientUpdatedAt) || 1),
+    zoneOffsetMin: zoneOffsetMinutes(start, session.timezone),
+    session: {
+      clientRecordId: strengthHealthClientId(id),
+      startMs: start,
+      endMs: end,
+      title,
+      notes,
+      exerciseType: STRENGTH_HEALTH_EXERCISE_TYPE,
+    },
+  }
+  return { ok: true, payload, clientRecordIds: [payload.session.clientRecordId] }
+}

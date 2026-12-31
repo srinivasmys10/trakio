@@ -418,6 +418,45 @@ describe('schema + RLS against a live Supabase instance', () => {
     expect(badSide.error).not.toBeNull()
   })
 
+  itLive('isolates gym places per user through RLS and enforces JSON constraints', async () => {
+    const created = await userA
+      .from('gym_places')
+      .insert({
+        name: `Live Gym ${run}`,
+        equipment: ['barbell', 'dumbbell'],
+        plates: [25, 20, 2.5],
+        bar_kg: 20,
+        dumbbells_kg: [10, 20],
+      })
+      .select('id')
+      .single()
+    expect(created.error).toBeNull()
+    expect(created.data?.id).toBeTruthy()
+
+    const bVisible = await userB.from('gym_places').select('id')
+    expect(bVisible.data ?? []).toHaveLength(0)
+    const bUpdate = await userB.from('gym_places').update({ name: 'Stolen' }).eq('id', created.data!.id).select('id')
+    expect(bUpdate.data ?? []).toHaveLength(0)
+    const bDelete = await userB.from('gym_places').delete().eq('id', created.data!.id).select('id')
+    expect(bDelete.data ?? []).toHaveLength(0)
+    const bSpoof = await userB
+      .from('gym_places')
+      .insert({ user_id: userAId, name: 'Forged' })
+      .select('id')
+    expect(bSpoof.error).not.toBeNull()
+
+    const badPlates = await userA.from('gym_places').insert({ name: 'Bad', plates: [501] })
+    expect(badPlates.error).not.toBeNull()
+    const badEquipment = await userA.from('gym_places').insert({ name: 'Bad', equipment: ['spaceship'] })
+    expect(badEquipment.error).not.toBeNull()
+    const badBar = await userA.from('gym_places').insert({ name: 'Bad', bar_kg: -1 })
+    expect(badBar.error).not.toBeNull()
+
+    const updated = await userA.from('gym_places').update({ name: 'Updated' }).eq('id', created.data!.id).select('name').single()
+    expect(updated.error).toBeNull()
+    expect(updated.data?.name).toBe('Updated')
+  })
+
   itLive('isolates marathon completions and favourites per user', async () => {
     const { error: favError } = await userA.from('exercise_favourites').insert({ exercise_id: exerciseB })
     expect(favError).toBeNull()

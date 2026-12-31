@@ -60,6 +60,12 @@ describe('SettingsMenu', () => {
     expect(appSource).toContain('<Route path="/features/*" element={<Features />} />')
   })
 
+  it('keeps strength inside the Workout hub instead of a separate settings row', () => {
+    expect(settingsSource).not.toContain('to="/strength"')
+    expect(settingsSource).not.toContain('Strength workouts')
+    expect(appSource).toContain('<Route path="/strength" element={<Navigate to="/workout?tab=strength" replace />} />')
+  })
+
   it('is mounted as its own control in the standard app header', () => {
     expect(appSource).toContain("import SettingsMenu from './components/SettingsMenu'")
     expect(appSource).toContain('<SettingsMenu />')

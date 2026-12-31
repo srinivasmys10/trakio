@@ -1,0 +1,5 @@
+title,start_time,end_time,description,exercise_title,superset_id,exercise_notes,set_index,set_type,weight_kg,reps,distance_km,duration_seconds,rpe
+Push Day,2026-12-20 09:00:00,2026-12-20 10:15:00,Morning session,Bench Press,,Pause on chest,0,warmup,40,10,,,6
+Push Day,2026-12-20 09:00:00,2026-12-20 10:15:00,Morning session,Bench Press,,Pause on chest,1,normal,80,5,,,8.5
+Push Day,2026-12-20 09:00:00,2026-12-20 10:15:00,Morning session,Bench Press,,Pause on chest,2,failure,80,5,,,9
+Push Day,2026-12-20 09:00:00,2026-12-20 10:15:00,Morning session,"Incline, Dumbbell Press",,,0,normal,30,10,,,7

@@ -28,6 +28,7 @@ export type StrengthSessionExerciseRow = PublicTables['strength_session_exercise
 export type StrengthSetRow = PublicTables['strength_sets']['Row']
 export type StrengthSessionTombstoneRow = PublicTables['strength_session_tombstones']['Row']
 export type StrengthProgressionRuleRow = PublicTables['strength_progression_rules']['Row']
+export type GymPlaceRow = PublicTables['gym_places']['Row']
 
 export type StrengthSessionRowWithChildren = StrengthSessionRow & {
   strength_session_exercises: Array<StrengthSessionExerciseRow & {

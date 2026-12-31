@@ -195,22 +195,22 @@ export default function SettingsMenu() {
               </span>
               <Icon name="chevron-right" size={16} />
             </Link>
-            <Link to="/strength" className="settings-menu__link" onClick={() => close(false)}>
-              <Icon name="workout" size={18} />
-              <span className="settings-menu__row-text">
-                <span className="settings-menu__row-title">Strength workouts</span>
-                <span className="settings-menu__row-desc">
-                  Log sets, track PRs and follow progression suggestions.
-                </span>
-              </span>
-              <Icon name="chevron-right" size={16} />
-            </Link>
             <Link to="/body" className="settings-menu__link" onClick={() => close(false)}>
               <Icon name="user" size={18} />
               <span className="settings-menu__row-text">
                 <span className="settings-menu__row-title">Body measurements</span>
                 <span className="settings-menu__row-desc">
                   Track bodyweight and tape measurements over time.
+                </span>
+              </span>
+              <Icon name="chevron-right" size={16} />
+            </Link>
+            <Link to="/places" className="settings-menu__link" onClick={() => close(false)}>
+              <Icon name="workout" size={18} />
+              <span className="settings-menu__row-text">
+                <span className="settings-menu__row-title">Gym places</span>
+                <span className="settings-menu__row-desc">
+                  Save equipment, plates and bars for the gyms you use.
                 </span>
               </span>
               <Icon name="chevron-right" size={16} />

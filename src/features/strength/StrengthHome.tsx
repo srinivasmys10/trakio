@@ -6,6 +6,7 @@ import { useUnits } from '../../hooks/useUnits'
 import { formatDateMedium } from '../../lib/dates'
 import { toErrorMessage } from '../../lib/errors'
 import { loadStrengthSessions } from '../../lib/strengthSessions'
+import { emitStrengthChanged } from '../../lib/strengthCache'
 import { computePRs, summarizeSession, totalStats } from '../../lib/strengthStats'
 import { formatDuration } from '../../lib/strengthModel'
 import { formatVolumeKg, formatWeightKg } from '../../lib/strengthFormat'
@@ -13,7 +14,12 @@ import { deleteStrengthDraft, readStrengthDraft, type StrengthDraft } from '../.
 import type { StrengthSession } from '../../types'
 import './strength.css'
 
-export default function StrengthHome() {
+interface StrengthHomeProps {
+  /** Embedded inside the Workout hub tab instead of the standalone route. */
+  embedded?: boolean
+}
+
+export default function StrengthHome({ embedded = false }: StrengthHomeProps = {}) {
   const { user } = useAuth()
   const units = useUnits()
   const [sessions, setSessions] = useState<StrengthSession[]>([])
@@ -76,31 +82,51 @@ export default function StrengthHome() {
     if (!window.confirm('Discard your in-progress workout? It will not be saved to history.')) return
     await deleteStrengthDraft(user.id)
     setDraft(null)
+    emitStrengthChanged(user.id)
   }
 
+  const actions = (
+    <>
+      <Link to="/strength/start" className="strength-primary-btn">
+        <Icon name="plus" size={18} /> Start workout
+      </Link>
+      <Link to="/strength/templates" className="strength-secondary-btn">
+        <Icon name="plans" size={17} /> Templates
+      </Link>
+      <Link to="/strength/progress" className="strength-secondary-btn">
+        <Icon name="target" size={17} /> Progress &amp; PRs
+      </Link>
+      <Link to="/strength/import" className="strength-secondary-btn">
+        <Icon name="download" size={17} /> Import
+      </Link>
+    </>
+  )
+
   return (
-    <div className="strength-page">
-      <section className="strength-hero">
-        <div>
-          <p className="strength-kicker">Strength training</p>
-          <h1 className="strength-title">Workouts</h1>
-          <p className="strength-lede">
-            Log sets, reps, RPE and rest — offline-safe with automatic sync. Track personal records,
-            volume, muscle-group sets and progression suggestions.
-          </p>
-        </div>
-        <div className="strength-hero-actions">
-          <Link to="/strength/start" className="strength-primary-btn">
-            <Icon name="plus" size={18} /> Start workout
-          </Link>
-          <Link to="/strength/templates" className="strength-secondary-btn">
-            <Icon name="plans" size={17} /> Templates
-          </Link>
-          <Link to="/strength/progress" className="strength-secondary-btn">
-            <Icon name="target" size={17} /> Progress &amp; PRs
-          </Link>
-        </div>
-      </section>
+    <div className={embedded ? 'strength-page strength-page--embedded' : 'strength-page'}>
+      {embedded ? (
+        <section className="strength-embedded-bar" aria-label="Strength actions">
+          <div className="strength-embedded-copy">
+            <p className="strength-kicker">Strength training</p>
+            <p className="strength-muted">
+              Log sets, reps and RPE — offline-safe with automatic sync. Sessions land on their planner day and heatmap.
+            </p>
+          </div>
+          <div className="strength-hero-actions">{actions}</div>
+        </section>
+      ) : (
+        <section className="strength-hero">
+          <div>
+            <p className="strength-kicker">Strength training</p>
+            <h1 className="strength-title">Workouts</h1>
+            <p className="strength-lede">
+              Log sets, reps, RPE and rest — offline-safe with automatic sync. Track personal records,
+              volume, muscle-group sets and progression suggestions.
+            </p>
+          </div>
+          <div className="strength-hero-actions">{actions}</div>
+        </section>
+      )}
 
       {notice && (
         <div className="strength-notice" role="status">

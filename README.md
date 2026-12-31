@@ -77,7 +77,7 @@ authentication and Postgres data.
   calculators for Epley 1RM, plate loading, warm-up ramp, RPE load, BMI and
   DOTS/Wilks with kg/lb and cm/in display units; versioned JSON **Export my
   data** generated on-device (explicit field allowlist, size cap omits saved
-  mode data, then strength history, then body measurements, never uploaded).
+  mode data, then gym places, then strength history, then body measurements, never uploaded).
 - **Body measurements** (lazy `/body` route): bodyweight, neck, shoulders,
   chest, upper arm, forearm, waist, hips, thigh, calf, body fat, blood
   pressure (with diastolic) and resting pulse; optional left/right side and
@@ -111,6 +111,23 @@ authentication and Postgres data.
   requires explicit confirmation when that week already has slots, never
   deletes or overwrites existing slots, and links to the planner and a new
   workout.
+- **Import and restore** (lazy `/strength/import` and `/settings/data`):
+  preview Hevy or Strong CSV exports on-device (≤10 MB), review sessions and
+  sets, map or create unmatched exercises, then save through the strength RPC
+  with `source='import'` and a deterministic `source_uid` so re-importing the
+  same file skips already-imported workouts. Trakio JSON backups restore with
+  validated preview and explicit **Merge** or confirmed **Replace**; the file
+  is never uploaded.
+- **Workout share image** (session detail → **Share image**, lazy dialog):
+  draws a summary card on-device with session name, date, key totals and
+  exercises/sets (and optional PR badges); notes stay out unless the user
+  turns them on; no bodyweight or health data is included. Uses the native
+  share sheet or browser download, with a text fallback if drawing fails.
+- **Gym places** (lazy `/places` route): named owner-only places with
+  equipment, plates, bar weight and dumbbells; select a place to filter the
+  library and builder (strict filtering is opt-in so exercises with empty
+  metadata stay visible by default) and to drive the plate and warm-up
+  calculators. Saves/deletes validate and queue offline.
 - Removing an exercise or clearing a day happens straight away, with **Undo**
   in the notification (no confirm dialogs).
 - Seventeen modes on the same real data, opened from **Modes** in the header
@@ -138,7 +155,11 @@ authentication and Postgres data.
   made and read on the device; nothing is uploaded except the saved run.
 - **Google Health** (Android, optional): save runs recorded with Trakio to
   Health Connect (with route, heart rate and elevation; edits and deletes sync)
-  and bring in runs from watches and other apps from the last 30 days.
+  and bring in runs from watches and other apps from the last 30 days. A
+  separate opt-in writes finished strength workouts as strength-training
+  exercise sessions (name, time range and notes only — never sets, weights,
+  bodyweight or measurements); edits and deletes resync and permission denial
+  leaves the link queued for retry.
 - iPhone app records with the screen locked (When In Use location with the
   background location mode), sharing the same recorder as Android.
 - Best efforts (400 m to marathon) with personal-record badges, a km/mi
@@ -311,6 +332,10 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order** (30 fil
     body-measurement metric/unit constraints for neck, shoulders, upper arm,
     forearm, thigh, calf, blood pressure (with required diastolic 30–180) and
     resting pulse; existing rows remain valid.
+31. `20261231000011_gym_places.sql` — **additive only**: owner-only
+    `gym_places` (name, allowlisted equipment array, validated plates JSONB,
+    bar weight, dumbbells), owner RLS CRUD, 20-place per-user insert limit and
+    account-deletion cascade.
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -698,11 +723,16 @@ Run this once against the target Supabase project and deployment:
 - Rest timer alerts are foreground only (audio + vibration where supported);
   background notifications are deferred. Logger sets are stored as entered;
   supersets, wave loading and side-specific reps are deferred.
-- Data export is one-way JSON backup (schema version 1); restore/import arrives
-  in a later phase. It includes strength workout history and body measurements
-  as optional sections; above the 8 MB cap it omits saved mode data first, then
+- Data export/restore uses JSON backup schema version 1; it includes gym
+  places, strength workout history and body measurements as optional sections.
+  Above the 8 MB cap it omits saved mode data first, then gym places, then
   strength history, then body measurements, and fails safely with an
-  explanation if still too large. Runs are exported separately as GPX/TCX.
+  explanation if still too large. Restore validates the whole file before
+  writing and never deletes unless the user explicitly chooses Replace and
+  confirms. Runs are exported separately as GPX/TCX. Optional Phase 3F
+  plan/template JSON share and the Phase 3G local MCP module were not pursued
+  in this phase; per-exercise notes are supported but there is no standalone
+  notes list.
 - Offline support covers cached reads, queued writes and local library drafts
   while the app is open; there is no background sync when the app is closed.
   Shared library edits (including deleting or restoring a shared exercise) and
