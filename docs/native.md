@@ -193,7 +193,7 @@ How it works:
   Manager only; CocoaPods is not required. Signing/team must be configured in
   Xcode or CI before installing on a device or App Store.
 
-## Verification (2026-12-25)
+## Verification (local snapshot, 2026-12-31)
 
 Run from the repo root:
 
@@ -209,11 +209,11 @@ npm run test:restore
 
 Results:
 
-- Typecheck, lint, full Vitest suite (55 files / 433 tests) and Vite
+- Typecheck, lint, full Vitest suite (136 files / 1104 tests) and Vite
   production build pass.
-- `npm run test:db` passes (31 database tests on embedded PGlite).
-- `npm run test:restore` passes (15 rows across 13 public tables verified,
-  audio schema cleanup verified).
+- `npm run test:db` passes (94 database tests across 11 files on embedded PGlite).
+- `npm run test:restore` passes (34 migrations; 21 rows across 25 public tables
+  verified, audio schema cleanup verified).
 - `npm run native:sync` rebuilt `dist` and synced both Android and iOS; both
   generated `capacitor.config.json` files contain the expected plugin list
   (App, Keyboard, Network, SplashScreen; SystemBars comes from core).
@@ -223,9 +223,16 @@ Results:
 - iOS generic device build succeeds without signing:
   `xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`.
 
-Not verified here:
+Not verified locally:
 
-- **No Android native build/run** — Java and the Android SDK are absent.
+- **Native CI pipeline:** `.github/workflows/native.yml` now builds Android
+  (debug on PRs; signed release APK/AAB with `apksigner` verification when
+  signing secrets are configured) and iOS (simulator on PRs; signed archive/IPA
+  on release with signing secrets). Those jobs require GitHub-hosted runners
+  and protected signing secrets and have not been executed in this local
+  environment; `android/app/build.gradle` reads signing material only from
+  environment/Gradle properties.
+- **No local Android native build/run** — Java and the Android SDK are absent.
 - **No simulator/device run** — `xcrun simctl` has no installed simulator
   runtime on this machine. Safe-area insets, native keyboard behaviour, back
   gestures, splash visuals, offline launch and on-device OCR should be checked

@@ -165,7 +165,7 @@ stable.
 **Rough total:** phases 0–1 about 2–3 days; phases 2–6 about 2–3 weeks.
 
 ## 6. What stays the same
-- Supabase schema, all 25 migrations, RLS policies and the DB tests.
+- Supabase schema, all 34 migrations, RLS policies and the DB tests.
 - UI components and styles, Undo flows, toasts, Arcade XP rules.
 - Unit tests for pure logic (`lib/*`, stats, plans, splits).
 

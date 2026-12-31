@@ -4,11 +4,14 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 /**
  * RLS + schema integration tests against a real Supabase instance (local stack
  * by default). Run with `npm run test:integration`, which starts from
- * `supabase status -o env` and skips cleanly when no stack is available.
+ * `supabase status -o env`. Without a configured stack the runner exits 0
+ * with a skip notice locally and exits 1 in CI (or with
+ * TRAKIO_REQUIRE_INTEGRATION=1), so CI cannot silently skip live coverage.
  *
  * Two real users are created through the Auth admin API; every assertion is
  * made through the anon client signed in as that user, so PostgREST + RLS are
- * exercised exactly as the app exercises them.
+ * exercised exactly as the app exercises them. Every fixture id is generated
+ * per run, so repeated/parallel runs never collide with dirty database rows.
  */
 
 const URL = process.env.SUPABASE_TEST_URL ?? 'http://127.0.0.1:54321'
@@ -25,6 +28,7 @@ let userBId: string
 const createdExerciseIds: number[] = []
 
 const run = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+const uniqueUuid = () => crypto.randomUUID()
 
 async function signedInClient(email: string, password: string, username?: string): Promise<{ client: SupabaseClient; id: string }> {
   const { data, error } = await admin.auth.admin.createUser({
@@ -261,7 +265,7 @@ describe('schema + RLS against a live Supabase instance', () => {
       .select('id')
     expect(fakeStarter.error).not.toBeNull()
 
-    const measurementId = '10000000-0000-4000-8000-000000000901'
+    const measurementId = uniqueUuid()
     const inserted = await userA
       .from('body_measurements')
       .insert({
@@ -299,7 +303,9 @@ describe('schema + RLS against a live Supabase instance', () => {
   })
 
   itLive('isolates strength sessions and progression rules per user through RPCs and RLS', async () => {
-    const sessionId = '10000000-0000-4000-8000-000000000911'
+    const sessionId = uniqueUuid()
+    const exerciseRowId = uniqueUuid()
+    const setRowId = uniqueUuid()
     const sessionPayload = {
       id: sessionId,
       client_mutation_id: `live-strength-${run}`,
@@ -315,14 +321,14 @@ describe('schema + RLS against a live Supabase instance', () => {
       source_uid: null,
       client_updated_at: '2026-12-31T07:31:00.000Z',
       exercises: [{
-        id: '10000000-0000-4000-8000-000000000921',
+        id: exerciseRowId,
         exercise_id: exerciseA,
         exercise_name: 'Live Bench',
         position: 0,
         notes: null,
         rest_s: 90,
         sets: [{
-          id: '10000000-0000-4000-8000-000000000931',
+          id: setRowId,
           position: 0,
           reps: 8,
           weight_kg: 60,
@@ -350,7 +356,7 @@ describe('schema + RLS against a live Supabase instance', () => {
 
     // Direct writes are revoked; B cannot overwrite A's session and delete does not touch it.
     const directInsert = await userB.from('strength_sessions').insert({
-      id: '10000000-0000-4000-8000-000000000912',
+      id: uniqueUuid(),
       client_mutation_id: 'direct',
       name: 'Direct',
       started_at: '2026-12-31T07:00:00.000Z',
@@ -470,4 +476,186 @@ describe('schema + RLS against a live Supabase instance', () => {
     const { data: deleted } = await userB.from('marathon_completions').delete().select('date')
     expect(deleted ?? []).toHaveLength(0)
   })
+
+  itLive('rejects malformed replay payloads with validation errors, not raw casts', async () => {
+    const badRun = await userA.rpc('save_run_activity', {
+      p_activity: {
+        id: 'not-a-uuid',
+        title: 'Run',
+        started_at: new Date().toISOString(),
+        timezone: 'UTC',
+        local_date: '2026-12-31',
+        elapsed_s: 60,
+        moving_s: 60,
+        distance_m: 100,
+        source: 'phone',
+        activity_type: 'run',
+        client_updated_at: new Date().toISOString(),
+      },
+      p_splits: [],
+      p_stream: null,
+      p_restore: false,
+    })
+    expect(badRun.error?.message ?? '').toMatch(/UUID/i)
+
+    const badStrength = await userA.rpc('save_strength_session', {
+      p_session: { id: 'not-a-uuid', client_mutation_id: 'bad', name: 'Bad' },
+    })
+    expect(badStrength.error?.message ?? '').toMatch(/UUID/i)
+  })
+
+  itLive('serializes concurrent strength saves with deterministic stale results', async () => {
+    const sessionId = uniqueUuid()
+    const timestamp = '2026-12-31T10:00:00.000Z'
+    const payload = (mutationId: string, name: string, setId: string, exId: string) => ({
+      id: sessionId,
+      client_mutation_id: mutationId,
+      name,
+      notes: null,
+      started_at: '2026-12-31T09:00:00.000Z',
+      ended_at: '2026-12-31T09:30:00.000Z',
+      duration_s: 1800,
+      timezone: 'UTC',
+      local_date: '2026-12-31',
+      is_deload: false,
+      source: 'manual',
+      source_uid: null,
+      client_updated_at: timestamp,
+      exercises: [{
+        id: exId,
+        exercise_id: exerciseA,
+        exercise_name: 'Live Bench',
+        position: 0,
+        notes: null,
+        rest_s: 90,
+        sets: [{
+          id: setId, position: 0, reps: 8, weight_kg: 60, set_kind: 'working', rpe: 8,
+          rir: null, duration_s: null, distance_m: null, reps_left: null, reps_right: null, note: null,
+        }],
+      }],
+    })
+    const first = payload(`race-a-${run}`, 'Race A', uniqueUuid(), uniqueUuid())
+    const second = payload(`race-b-${run}`, 'Race B', uniqueUuid(), uniqueUuid())
+    const results = await Promise.all([
+      userA.rpc('save_strength_session', { p_session: first }),
+      userA.rpc('save_strength_session', { p_session: second }),
+    ])
+    for (const result of results) expect(result.error).toBeNull()
+    const statuses = results.map(result => (result.data as { status?: string } | null)?.status).sort()
+    expect(statuses).toEqual(['saved', 'stale'])
+    const stored = await userA.from('strength_sessions').select('name, client_mutation_id').eq('id', sessionId).single()
+    expect(stored.error).toBeNull()
+    const winner = results.find(result => (result.data as { status?: string } | null)?.status === 'saved')
+    expect(winner?.data).toMatchObject({ status: 'saved' })
+  })
+
+  itLive('handles duplicate run source_uid races and concurrent restore replacement', async () => {
+    const sourceUid = `race-file-${run}`
+    const base = {
+      title: 'Race run',
+      notes: null,
+      rpe: 7,
+      started_at: '2026-12-31T07:00:00.000Z',
+      timezone: 'UTC',
+      local_date: '2026-12-31',
+      elapsed_s: 1800,
+      moving_s: 1750,
+      moving_time_estimated: false,
+      distance_m: 5000,
+      elevation_gain_m: null,
+      elevation_loss_m: null,
+      avg_heart_rate_bpm: null,
+      max_heart_rate_bpm: null,
+      avg_cadence_spm: null,
+      calories_kcal: null,
+      source: 'file_import',
+      source_uid: sourceUid,
+      recording_platform: 'web',
+      has_route: false,
+      route_bounds: null,
+      gps_quality: null,
+      engine_version: 1,
+      activity_type: 'run',
+      client_updated_at: '2026-12-31T07:31:00.000Z',
+    }
+    const results = await Promise.all([
+      userA.rpc('save_run_activity', { p_activity: { ...base, id: uniqueUuid() }, p_splits: [], p_stream: null, p_restore: false }),
+      userA.rpc('save_run_activity', { p_activity: { ...base, id: uniqueUuid() }, p_splits: [], p_stream: null, p_restore: false }),
+    ])
+    for (const result of results) expect(result.error).toBeNull()
+    const statuses = results.map(result => (result.data as { status?: string } | null)?.status).sort()
+    expect(statuses).toEqual(['duplicate', 'saved'])
+
+    // Replace-restore clears all owned data atomically and restore_strength_session
+    // bypasses the tombstone recorded by cleanup for the restored id.
+    const restoreSessionId = uniqueUuid()
+    const restoreExerciseId = uniqueUuid()
+    const restoreSetId = uniqueUuid()
+    await userA.from('gym_places').insert({
+      name: `Restore gym ${run}`, equipment: ['barbell'], plates: [20], bar_kg: 20, dumbbells_kg: [10],
+    })
+    await userA.from('user_mode_state').upsert({ user_id: userAId, mode_id: 'paper', payload: { notes: `${run}` } })
+    const restorePayload = {
+      id: restoreSessionId,
+      client_mutation_id: `restore-${run}`,
+      name: 'Restored session',
+      notes: null,
+      started_at: '2026-12-31T08:00:00.000Z',
+      ended_at: '2026-12-31T08:30:00.000Z',
+      duration_s: 1800,
+      timezone: 'UTC',
+      local_date: '2026-12-31',
+      is_deload: false,
+      source: 'manual',
+      source_uid: null,
+      client_updated_at: '2026-12-31T08:31:00.000Z',
+      exercises: [{
+        id: restoreExerciseId, exercise_id: exerciseA, exercise_name: 'Live Bench',
+        position: 0, notes: null, rest_s: 90,
+        sets: [{
+          id: restoreSetId, position: 0, reps: 5, weight_kg: 70, set_kind: 'working', rpe: 8,
+          rir: null, duration_s: null, distance_m: null, reps_left: null, reps_right: null, note: null,
+        }],
+      }],
+    }
+    expect((await userA.rpc('save_strength_session', { p_session: restorePayload })).error).toBeNull()
+    const cleared = await userA.rpc('clear_user_restore_data')
+    expect(cleared.error).toBeNull()
+    expect((await userA.from('gym_places').select('id')).data ?? []).toHaveLength(0)
+    expect((await userA.from('user_mode_state').select('payload')).data ?? []).toHaveLength(0)
+    expect((await userA.from('strength_sessions').select('id')).data ?? []).toHaveLength(0)
+    const restored = await userA.rpc('restore_strength_session', { p_session: restorePayload })
+    expect(restored.error).toBeNull()
+    expect(restored.data).toMatchObject({ status: 'saved', id: restoreSessionId })
+    const rows = await userA.from('strength_sessions').select('id').eq('id', restoreSessionId)
+    expect(rows.data).toEqual([{ id: restoreSessionId }])
+    const tombstone = await userA.from('strength_session_tombstones').select('session_id').eq('session_id', restoreSessionId)
+    expect(tombstone.data ?? []).toHaveLength(0)
+  })
+
+  itLive('enforces case-insensitive username uniqueness and availability without orphans', async () => {
+    const takenUsername = `trakio_${run.replace(/-/g, '_')}`.slice(0, 30).toLowerCase()
+    const anon = createClient(URL, ANON_KEY!, { auth: { persistSession: false, autoRefreshToken: false } })
+    const unavailable = await anon.rpc('is_username_available', { p_username: takenUsername.toUpperCase() })
+    expect(unavailable.error).toBeNull()
+    expect(unavailable.data).toBe(false)
+    const available = await anon.rpc('is_username_available', { p_username: `free_${run.replace(/-/g, '_')}`.slice(0, 30) })
+    expect(available.error).toBeNull()
+    expect(available.data).toBe(true)
+
+    const duplicateEmail = `trakio-dup-${run}@example.test`
+    const dup = await admin.auth.admin.createUser({
+      email: duplicateEmail,
+      password: `pw-dup-${run}`,
+      email_confirm: true,
+      user_metadata: { username: takenUsername.toUpperCase() },
+    })
+    expect(dup.error).not.toBeNull()
+    // The failed trigger insert must roll back the Auth user too (no orphan).
+    const { data: users } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 })
+    expect(users.users.some(user => user.email === duplicateEmail)).toBe(false)
+    const profiles = await admin.from('user_profiles').select('id').eq('username', takenUsername)
+    expect(profiles.data).toHaveLength(1)
+  })
+
 })

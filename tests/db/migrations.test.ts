@@ -55,6 +55,9 @@ describe('migrations', () => {
       '20261231000009_strength_progression_rules.sql',
       '20261231000010_body_measurements_expanded.sql',
       '20261231000011_gym_places.sql',
+      '20261231000012_rpc_hardening.sql',
+      '20261231000013_restore_rpcs.sql',
+      '20261231000014_username_availability.sql',
     ])
   })
 

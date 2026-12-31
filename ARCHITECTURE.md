@@ -53,7 +53,7 @@ trakio/
 ├── scripts/db/
 │   └── export-restore-dry-run.mjs  # PGlite export/restore verification
 ├── supabase/
-│   └── migrations/            # schema/RLS/triggers/RPC, 30 migrations in order
+│   └── migrations/            # schema/RLS/triggers/RPC, 34 migrations in order
 ├── src/
 │   ├── main.tsx               # StrictMode > BrowserRouter > App
 │   ├── App.tsx                # auth gate, shell, routes, feature registry
@@ -860,6 +860,15 @@ Apply in filename order:
     (name, allowlisted equipment array, validated plates JSONB, optional bar
     weight, dumbbells) with owner RLS CRUD, 20-place per-user insert limit,
     update timestamp trigger and account-deletion cascade.
+32. `20261231000012_rpc_hardening.sql` — validation, per-user/session advisory
+    locks and row locks, deterministic stale/idempotent replay, duplicate/
+    conflict outcomes and safe error mapping for strength/run RPCs.
+33. `20261231000013_restore_rpcs.sql` — owner-scoped transactional
+    `clear_user_restore_data()` cleanup and tombstone-bypassing
+    `restore_strength_session(jsonb)` restore RPC.
+34. `20261231000014_username_availability.sql` — preflight
+    `is_username_available(text)` RPC; the case-insensitive unique index
+    remains the race-safe guard.
 
 Migrations 4–5 are the expand phase of the typed-schema change (backward
 compatible with the pre-cut-over client); migration 6 is the contract phase
@@ -1260,7 +1269,7 @@ re-implement local-time arithmetic.
 
 - **App shell / OCR service worker.** `vite.config.ts` emits `/sw.js` after the
   build with a content-hash cache name. The shell (HTML, hashed JS/CSS, local
-  fonts, icons, manifest) is precached; the ~22 MB `/ocr/*` runtime is
+  fonts, icons, manifest) is precached; the manifest is served from `/manifest.webmanifest` with 192/512 icons; the ~22 MB `/ocr/*` runtime is
   deliberately excluded and cached at runtime with a cache-first strategy so
   scanning keeps working offline after first use. SPA navigations are
   network-first with a precached `/index.html` fallback. Cross-origin

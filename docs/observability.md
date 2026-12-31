@@ -83,13 +83,30 @@ response.
 
 - `npm run lint`, `npx tsc -b`
 - `npm test` (unit + offline replay + component tests)
-- `npm run test:db` (25 migrations against PGlite, RLS/triggers/RPC tests)
+- `npm run test:db` (34 migrations against PGlite, RLS/triggers/RPC tests)
 - `npm run test:restore` (export/restore dry run)
-- `npm run build` and `node scripts/check-built-headers.mjs` (CSP hash sync)
-- `npm run test:e2e` (Playwright smoke: shell, feature-request pagination,
-  signed-out gate)
+- `npm run build`, `node scripts/check-built-headers.mjs` (CSP hash sync) and
+  `npm run check:pwa` (manifest and service-worker precache)
+- `npm run check:docs` and `npm run check:secrets` (documentation drift and
+  local secret hygiene)
+- `npm run test:e2e` (mocked Playwright desktop + mobile Chromium/WebKit:
+  shell, feature-request pagination, signed-out gate, small-viewport layout)
+- `npm run test:e2e:pwa` (production-build manifest, service-worker precache
+  and offline launch)
+- live `integration` job against a fresh local Supabase stack: `npm run
+  test:integration` (RLS, RPC concurrency/validation, restore) and `npm run
+  test:e2e:real` (UI signup/sign-in/sign-out, offline queue replay, replace
+  restore, account deletion)
 - `npm audit --omit=dev --audit-level=high`
 - gitleaks secret scan
+
+Deployment and native delivery are manual-dispatch workflows with protected
+`production` environments: `deploy-web.yml` (post-deploy header/SPA/manifest/
+service-worker smoke), `rollback-web.yml` (known-good tag redeploy + smoke),
+`deploy-db.yml` (pre-migration backup checkpoint, dry-run, apply, migration
+verification, optional staging smoke) and `native.yml` (Android/iOS builds and
+signing verification). Their external verification checklist is in
+`docs/runbook.md` §8 and `docs/release-checklist.md` §2.
 
 Local equivalents for the operational load check: `npm run test:load` seeds
 thousands of exercises/slots/runs/feature requests in PGlite and enforces a

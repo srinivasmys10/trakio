@@ -1,0 +1,100 @@
+name: Apply database migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: I understand this applies pending migrations to production
+        required: true
+        type: boolean
+        default: false
+      reason:
+        description: Change ticket or maintenance window reference
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-db-production
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: ${{ inputs.confirm == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Install Postgres client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Pre-migration verification
+        run: |
+          npm test
+          npm run test:db
+          npm run test:restore
+
+      - name: Pre-migration backup checkpoint
+        id: backup
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          node scripts/ci/pre-migration-backup.mjs | tee backup.log
+          dir=$(grep '^PRE_MIGRATION_BACKUP_DIR=' backup.log | tail -1 | cut -d= -f2-)
+          test -n "$dir"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+
+      - name: Upload pre-migration backup checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: pre-migration-backup-${{ github.run_id }}
+          path: ${{ steps.backup.outputs.dir }}
+          retention-days: 14
+
+      - name: Dry-run pending migrations
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --include-all --dry-run --yes
+
+      - name: Apply pending migrations
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --include-all --yes
+
+      - name: Verify applied migrations and required objects
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: node scripts/ci/verify-db-migrations.mjs
+
+      - name: Post-migration live smoke (staging project secrets)
+        env:
+          SUPABASE_TEST_URL: ${{ secrets.STAGING_SUPABASE_TEST_URL }}
+          SUPABASE_TEST_ANON_KEY: ${{ secrets.STAGING_SUPABASE_TEST_ANON_KEY }}
+          SUPABASE_TEST_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_TEST_SERVICE_ROLE_KEY }}
+          TRAKIO_REQUIRE_INTEGRATION: '1'
+          CI: 'true'
+        run: |
+          if [ -n "$SUPABASE_TEST_URL" ] && [ -n "$SUPABASE_TEST_ANON_KEY" ] && [ -n "$SUPABASE_TEST_SERVICE_ROLE_KEY" ]; then
+            npm run test:integration
+          else
+            echo "Staging smoke secrets are not configured; migration verification passed." >&2
+          fi

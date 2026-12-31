@@ -118,7 +118,7 @@ self.addEventListener('fetch', (event) => {
   if (isOcr(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(OCR_CACHE);
-      const cached = await cache.match(request);
+      const cached = await cache.match(request, { ignoreVary: true });
       if (cached) return cached;
       const response = await fetch(request);
       if (isCacheable(response)) {
@@ -141,7 +141,7 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       } catch (error) {
-        const cached = await caches.match(APP_SHELL);
+        const cached = await caches.match(APP_SHELL, { ignoreVary: true });
         if (cached) return cached;
         return Response.error();
       }
@@ -152,7 +152,9 @@ self.addEventListener('fetch', (event) => {
   // Versioned static assets are anchored to the precache; cache-first avoids
   // waiting on the network for hashed bundles and local fonts.
   event.respondWith((async () => {
-    const cached = await caches.match(request);
+    // Some static hosts serve Vary: Origin; ignore Vary so precached shell
+    // responses still match same-origin asset requests while offline.
+    const cached = await caches.match(request, { ignoreVary: true });
     if (cached) return cached;
     const response = await fetch(request);
     if (isCacheable(response)) {

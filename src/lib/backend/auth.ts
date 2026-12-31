@@ -45,7 +45,14 @@ export interface AuthErrorResult {
   error: unknown
 }
 
+export interface UsernameAvailabilityResult {
+  available: boolean | null
+  error: unknown
+}
+
 export interface AuthGateway {
+  /** Preflight username availability check; the unique index remains the race guard. */
+  isUsernameAvailable(username: string): Promise<UsernameAvailabilityResult>
   signUp(input: SignUpAuthInput): Promise<SignUpAuthResult>
   signInWithPassword(email: string, password: string): Promise<SignInAuthResult>
   signInWithOAuth(provider: string, redirectTo: string): Promise<AuthErrorResult>

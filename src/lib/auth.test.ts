@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isAppError } from './errors'
 
-const { authMock, supabaseMock } = vi.hoisted(() => {
+const { authMock, rpcMock, supabaseMock } = vi.hoisted(() => {
   const authMock = {
     getSession: vi.fn(),
     getUser: vi.fn(),
@@ -11,9 +11,11 @@ const { authMock, supabaseMock } = vi.hoisted(() => {
     signInWithOAuth: vi.fn(),
     signOut: vi.fn(),
   }
+  const rpcMock = vi.fn()
   return {
     authMock,
-    supabaseMock: { auth: authMock },
+    rpcMock,
+    supabaseMock: { auth: authMock, rpc: rpcMock },
   }
 })
 
@@ -263,6 +265,48 @@ describe('email sign-in', () => {
     expect(authMock.signInWithPassword).toHaveBeenCalledWith({
       email: 'alex@example.com',
       password: 'secret',
+    })
+  })
+})
+
+describe('email sign-up', () => {
+  it('blocks a taken username via preflight without calling Auth signUp', async () => {
+    const { signUpWithEmail } = await loadAuth()
+    rpcMock.mockResolvedValueOnce({ data: false, error: null })
+    await expect(signUpWithEmail('new@example.com', 'secret', 'New', 'Taken_Name')).rejects.toThrow(
+      'That username is already taken. Please choose another.',
+    )
+    expect(rpcMock).toHaveBeenCalledWith('is_username_available', { p_username: 'taken_name' })
+    expect(authMock.signUp).not.toHaveBeenCalled()
+  })
+
+  it('proceeds when preflight is unavailable and maps a wrapped trigger duplicate', async () => {
+    const { signUpWithEmail } = await loadAuth()
+    rpcMock.mockResolvedValueOnce({ data: null, error: { message: 'temporary network error' } })
+    authMock.signUp.mockResolvedValueOnce({
+      data: { user: null, session: null },
+      error: { status: 500, message: 'Database error saving new user' },
+    })
+    await expect(signUpWithEmail('new@example.com', 'secret', 'New', 'Taken_Name')).rejects.toThrow(
+      'That username is already taken. Please choose another.',
+    )
+    expect(authMock.signUp).toHaveBeenCalledWith({
+      email: 'new@example.com',
+      password: 'secret',
+      options: { data: { full_name: 'New', username: 'taken_name' } },
+    })
+  })
+
+  it('returns the mapped user and confirmation state on success', async () => {
+    const { signUpWithEmail } = await loadAuth()
+    rpcMock.mockResolvedValueOnce({ data: true, error: null })
+    authMock.signUp.mockResolvedValueOnce({
+      data: { user: { id: 'u1', email: 'new@example.com', user_metadata: {}, app_metadata: {} }, session: null },
+      error: null,
+    })
+    await expect(signUpWithEmail('new@example.com', 'secret', 'New', 'Free_Name')).resolves.toMatchObject({
+      user: { id: 'u1', email: 'new@example.com' },
+      needsEmailConfirmation: true,
     })
   })
 })

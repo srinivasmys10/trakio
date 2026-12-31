@@ -10,6 +10,20 @@ def healthConnectVersion = rootProject.ext.has('healthConnectVersion') ? rootPro
 def coroutinesVersion = rootProject.ext.has('coroutinesVersion') ? rootProject.ext.coroutinesVersion : '1.10.2'
 def playServicesLocationVersion = rootProject.ext.has('playServicesLocationVersion') ? rootProject.ext.playServicesLocationVersion : '21.3.0'
 
+// Release signing is supplied by CI/operator environment (never committed):
+// TRAKIO_ANDROID_KEYSTORE_PATH / _PASSWORD, TRAKIO_ANDROID_KEY_ALIAS / _PASSWORD,
+// or Gradle properties with the same lowerCamelCase names. Without them a local
+// release build is unsigned; CI enforces signing for release artifacts.
+def releaseStorePath = System.getenv('TRAKIO_ANDROID_KEYSTORE_PATH')
+    ?: (project.hasProperty('trakioAndroidKeystorePath') ? project.property('trakioAndroidKeystorePath') : null)
+def releaseStorePassword = System.getenv('TRAKIO_ANDROID_KEYSTORE_PASSWORD')
+    ?: (project.hasProperty('trakioAndroidKeystorePassword') ? project.property('trakioAndroidKeystorePassword') : null)
+def releaseKeyAlias = System.getenv('TRAKIO_ANDROID_KEY_ALIAS')
+    ?: (project.hasProperty('trakioAndroidKeyAlias') ? project.property('trakioAndroidKeyAlias') : null)
+def releaseKeyPassword = System.getenv('TRAKIO_ANDROID_KEY_PASSWORD')
+    ?: (project.hasProperty('trakioAndroidKeyPassword') ? project.property('trakioAndroidKeyPassword') : null)
+def releaseSigningReady = releaseStorePath && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
 android {
     namespace = "com.trakio.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -25,10 +39,23 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (releaseSigningReady) {
+            release {
+                storeFile file(releaseStorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseSigningReady) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

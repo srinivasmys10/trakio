@@ -16,6 +16,7 @@ import { ToastProvider } from './components/Toast'
 import OfflineStatusBar from './components/OfflineStatusBar'
 import RecordingPill from './components/RecordingPill'
 import { hasSavedRecording } from './lib/offline/recordingStore'
+import { hasStrengthDraft } from './lib/offline/strengthDraftStore'
 import { syncNativeRecordingStatus } from './lib/native/runRecorder'
 import { cleanUpSharedFiles } from './lib/native/shareFile'
 import { startHealthSync } from './lib/native/healthConnect'
@@ -50,10 +51,7 @@ async function signOutChecked(userId: string): Promise<void> {
   let recording = false
   let strengthDraft = false
   try { recording = await hasSavedRecording(userId) } catch { /* storage unavailable: nothing to lose */ }
-  try {
-    const { hasStrengthDraft } = await import('./lib/offline/strengthDraftStore')
-    strengthDraft = await hasStrengthDraft(userId)
-  } catch { /* storage unavailable */ }
+  try { strengthDraft = await hasStrengthDraft(userId) } catch { /* storage unavailable */ }
   if (recording && !window.confirm('A run is still being recorded on this device. Signing out deletes it. Sign out anyway?')) return
   if (strengthDraft && !window.confirm('An unfinished strength workout is saved on this device. Signing out deletes it. Sign out anyway?')) return
   await signOut()

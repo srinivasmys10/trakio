@@ -265,15 +265,17 @@ describe('strength schema and RPC contract', () => {
     expect(set).toMatchObject({ id: SET_1, reps: 9 })
     expect(Number(set.weight_kg)).toBe(62.5)
 
-    // Equal client_updated_at is last-write-wins (applied, not stale).
+    // Equal client_updated_at with a different mutation is a deterministic
+    // conflict (not last-write-wins); replaying the same mutation is idempotent.
     const equalStamp = makePayload({
       ...edited,
       client_mutation_id: 'mutation-3',
-      name: 'Same timestamp wins',
+      name: 'Same timestamp loses',
     })
-    expect((await save(equalStamp)).status).toBe('saved')
+    expect((await save(equalStamp)).status).toBe('stale')
     expect((await db.query<{ name: string }>('select name from public.strength_sessions')).rows[0]!.name)
-      .toBe('Same timestamp wins')
+      .toBe('Push day edited')
+    expect((await save(edited)).status).toBe('saved')
   })
 
   it('rejects stale writes without modifying rows and returns deleted for tombstoned sessions', async () => {
@@ -545,23 +547,21 @@ describe('strength schema and RPC contract', () => {
 
     // Updating session 1 with session 2's set UUID fails on the primary key and
     // leaves the previous session 1 session and children untouched.
-    await expectRejected(db.query(
-      'select public.save_strength_session($1::jsonb)',
-      [JSON.stringify(makePayload({
-        client_mutation_id: 'collision',
-        name: 'Should not persist',
-        client_updated_at: '2026-12-31T09:00:00.000Z',
-        exercises: [{
-          id: EX_1,
-          exercise_id: benchId,
-          exercise_name: 'Bench Press snapshot',
-          position: 0,
-          notes: null,
-          rest_s: null,
-          sets: [makeSet(SET_3, 0)],
-        }],
-      }))],
-    ))
+    const collision = await save(makePayload({
+      client_mutation_id: 'collision',
+      name: 'Should not persist',
+      client_updated_at: '2026-12-31T09:00:00.000Z',
+      exercises: [{
+        id: EX_1,
+        exercise_id: benchId,
+        exercise_name: 'Bench Press snapshot',
+        position: 0,
+        notes: null,
+        rest_s: null,
+        sets: [makeSet(SET_3, 0)],
+      }],
+    }))
+    expect(collision).toEqual({ status: 'conflict' })
     const session = await queryAsSuperuser<{ name: string; client_mutation_id: string }>(
       db, 'select name, client_mutation_id from public.strength_sessions where id = $1', [SESSION_1],
     )
@@ -595,15 +595,12 @@ describe('strength schema and RPC contract', () => {
       source: 'import',
       source_uid: 'file:abc',
     }))).status).toBe('saved')
-    await expectRejected(db.query(
-      'select public.save_strength_session($1::jsonb)',
-      [JSON.stringify(remap(makePayload({
-        id: SESSION_2,
-        client_mutation_id: 'import-2',
-        source: 'import',
-        source_uid: 'file:abc',
-      }), 4000))],
-    ))
+    expect(await save(remap(makePayload({
+      id: SESSION_2,
+      client_mutation_id: 'import-2',
+      source: 'import',
+      source_uid: 'file:abc',
+    }), 4000))).toEqual({ status: 'duplicate' })
     // Same source_uid with a different source is allowed.
     expect((await save(remap(makePayload({
       id: SESSION_2,

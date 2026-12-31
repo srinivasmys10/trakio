@@ -76,6 +76,18 @@ function readStoredSession(): BackendAuthSession | null {
 }
 
 export const supabaseAuthGateway: AuthGateway = {
+  async isUsernameAvailable(username: string) {
+    try {
+      const { data, error } = await supabase.rpc('is_username_available', {
+        p_username: username,
+      })
+      if (error) return { available: null, error }
+      return { available: typeof data === 'boolean' ? data : null, error: null }
+    } catch (error) {
+      return { available: null, error }
+    }
+  },
+
   async signUp(input: SignUpAuthInput) {
     const { data, error } = await supabase.auth.signUp({
       email: input.email,

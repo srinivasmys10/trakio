@@ -3,8 +3,12 @@
 This is the operational companion to `ARCHITECTURE.md` and
 `docs/decoupling.md`. It covers backups, restore, incident response,
 observability/alerting, account deletion and recovery objectives. Supabase
-project settings and alert destinations are configured in the Supabase
-dashboard; they are documented here as manual deployment steps.
+project settings, alert destinations, host secrets and protected GitHub
+Environments still require project-owner configuration in the external
+consoles; this repository now provides the deploy/rollback workflows,
+pre-migration backup checkpoint, post-deploy smoke tests and native CI
+pipelines that exercise them. Production configuration itself remains an
+external verification item (U-01/U-02/U-03/U-07).
 
 ## 1. Service shape
 
@@ -67,8 +71,9 @@ it does not back up the production project.
 2. **Choose the restore point:** PITR timestamp or the latest good logical
    dump. Restore into a fresh Supabase project/branch first when possible.
 3. **Apply migrations in filename order** on a fresh database. The committed
-   schema has 25 ordered migrations; tests assert the list in
-   `tests/db/migrations.test.ts`.
+   schema has 34 ordered migrations; tests assert the list in
+   `tests/db/migrations.test.ts`, and `npm run check:docs` fails if documentation
+   drifts from the migration/table counts.
 4. **Restore data in FK order.** The reference procedure is in
    `docs/decoupling.md` §5 and exercised by `scripts/db/export-restore-dry-run.mjs`.
    For Supabase-managed restores prefer the dashboard/CLI PITR restore; for a
@@ -79,7 +84,7 @@ it does not back up the production project.
 6. **Verify:** run the two-user RLS checks, sign-in/sign-out, account deletion
    on a disposable account, feature-request pagination, offline replay and a
    production smoke test. Check `npm run test:restore` output matches 21 rows
-   across 18 tables when validating the schema locally.
+   across 25 public tables when validating the schema locally.
 7. **Bad migration rollback:** migrations are forward-only by convention. If a
    migration has not been applied to production, fix it locally. If it has,
    write and test a new forward migration (or restore to the pre-migration
@@ -112,9 +117,12 @@ to configure manually in Supabase and the host:
 - **Host alerts:** failed deploys, 5xx rate and certificate expiry if the host
   provides them.
 - **CI:** `.github/workflows/ci.yml` blocks merges on lint, type-check, unit and
-  DB tests, backup/restore dry run, production build, built-header check,
-  browser E2E, production dependency audit (`--audit-level=high`) and secret
-  scan (gitleaks).
+  DB tests, docs drift, local secret hygiene, backup/restore dry run, production
+  build, built-header/PWA checks, mocked desktop+mobile E2E, production PWA
+  offline E2E, production dependency audit (`--audit-level=high`) and secret
+  scan (gitleaks). Its `integration` job starts a fresh local Supabase stack
+  and runs both the live PostgREST/RLS integration suite and the real-backend
+  browser E2E suite (auth, offline replay, JSON restore, account deletion).
 - **Client telemetry:** set `VITE_TELEMETRY_ENDPOINT` to a collector that
   stores allowlisted fields only. Alert on new error names/routes or a spike in
   uncaught errors, not on individual user identifiers (none are sent).
@@ -136,7 +144,82 @@ to configure manually in Supabase and the host:
   payloads are rebuilt from an allowlist and scrubbed (no route params, query
   strings, user ids, emails, tokens, notes or route geometry).
 
-## 8. Post-incident checklist
+## 8. Deployment, rollback and release automation
+
+### Web deployment and rollback
+
+- `.github/workflows/deploy-web.yml` is a manual `workflow_dispatch` that runs
+  inside the protected GitHub `production` environment (configure required
+  reviewers/branch restrictions in repository settings). It runs lint,
+  type-check, unit, docs, build, built-header and built-PWA checks, deploys
+  `dist/` via `scripts/ci/deploy-web.mjs` (Netlify CLI; `NETLIFY_AUTH_TOKEN`
+  and `NETLIFY_SITE_ID` are environment secrets), then runs
+  `scripts/ci/smoke-web.mjs` against the `production` environment variable
+  `PRODUCTION_URL`.
+- The smoke test verifies HTTP 200, CSP/HSTS/X-Frame-Options/nosniff/Referrer-
+  Policy headers, SPA fallback for `/workout`, `/manifest.webmanifest` content
+  and `/sw.js` precache contents.
+- Rollback is `.github/workflows/rollback-web.yml` with a known-good git tag
+  and incident reference. It rebuilds that exact tag, redeploys through the
+  same protected environment and runs the same post-deploy smoke test. The
+  service worker picks up the previous shell on the next load.
+
+### Database migration deployment
+
+- `.github/workflows/deploy-db.yml` requires explicit confirmation and the
+  protected `production` environment. It runs unit/DB/restore checks, writes a
+  pre-migration logical backup checkpoint with
+  `scripts/ci/pre-migration-backup.mjs` (public custom dump + auth schema,
+  uploaded as a restricted 14-day artifact), runs
+  `supabase db push --db-url "$SUPABASE_DB_URL" --include-all --dry-run`
+  then applies pending migrations with the same flags minus `--dry-run`, and
+  verifies every local migration plus required RPCs/tables with
+  `scripts/ci/verify-db-migrations.mjs`.
+- Required secrets: `SUPABASE_DB_URL` (direct Postgres connection URL for the
+  target project). Optional staging smoke secrets:
+  `STAGING_SUPABASE_TEST_URL`, `STAGING_SUPABASE_TEST_ANON_KEY`,
+  `STAGING_SUPABASE_TEST_SERVICE_ROLE_KEY`.
+- Never run a production migration without a fresh backup/PITR checkpoint. A
+  failed migration is rolled forward with a new migration; restore from the
+  pre-migration checkpoint or PITR only if data was damaged.
+
+### Native CI and signing
+
+- `.github/workflows/native.yml` runs Android and iOS builds on pull requests
+  (debug/simulator, unsigned when signing secrets are absent) and enforces
+  signing secrets for tags/manual releases:
+  - Android: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+    `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`. The job runs
+    `./gradlew assembleRelease bundleRelease lint`, verifies the APK with
+    `apksigner` and uploads APK/AAB artifacts. The wrapper executable bit is
+    tracked in git (`100755`).
+  - iOS: `IOS_CERTIFICATE_P12_BASE64`, `IOS_CERTIFICATE_PASSWORD`,
+    `IOS_PROVISIONING_PROFILE_BASE64`, `IOS_PROVISIONING_PROFILE_SPECIFIER`,
+    `IOS_KEYCHAIN_PASSWORD`, `IOS_TEAM_ID`; optional repository variable
+    `IOS_EXPORT_METHOD` (default `app-store-connect`). The job archives,
+    exports and uploads the IPA.
+- Signing secrets/certificates are never committed. Real-device installation
+  and the device checklist in `docs/native.md` remain a release gate and must
+  be recorded with device/OS/build hash.
+
+### Operational configuration to record before launch (external)
+
+These require project/host/console access and cannot be proven by repository
+tests:
+
+- [ ] Supabase backup tier/retention and PITR status confirmed; restore drill
+      into a separate project/branch completed within the stated RTO.
+- [ ] Supabase alert destinations configured and a test alert delivered;
+      backup-failure and availability alerts enabled.
+- [ ] Host deploy/failure/5xx/TLS alerts and synthetic `/` monitor configured.
+- [ ] `PRODUCTION_URL`, Netlify secrets, `SUPABASE_DB_URL`, staging smoke
+      secrets and GitHub `production` environment reviewers configured.
+- [ ] Android/iOS signing secrets stored in the protected environment; signed
+      CI artifacts installed and smoke-tested on real devices.
+- [ ] `VITE_TELEMETRY_ENDPOINT` configured to an approved collector or the
+      off-state explicitly accepted with alternative monitoring.
+
+## 9. Post-incident checklist
 
 - [ ] Root cause and contributing factors written down.
 - [ ] Regression test added (unit, DB, E2E or load test as appropriate).

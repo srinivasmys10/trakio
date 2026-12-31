@@ -14,16 +14,18 @@ import { loadGymPlaces } from './gymPlaceRead'
 import { saveGymPlaceFromReplay } from './gymPlaces'
 import { addExercise, loadExerciseLibrary } from './exerciseLibrary'
 import { addWorkoutSlot, loadWeekWorkout, setDayCompletion, setWorkoutSlotsCompleted } from './workoutPlan'
-import { createSavedSplit, deleteSavedSplit, loadSavedSplits } from './savedSplits'
-import { deleteBodyMeasurement, loadBodyMeasurements, saveBodyMeasurement } from './bodyMeasurements'
-import { deleteStrengthSession, loadStrengthSessions, saveStrengthSession } from './strengthSessions'
+import { createSavedSplit, loadSavedSplits } from './savedSplits'
+import { saveBodyMeasurement } from './bodyMeasurements'
+import { loadStrengthSessions } from './strengthSessions'
 import { saveAccountSplit } from './weekSplitSync'
-import { saveModeState } from './modeState'
+import { loadModeState, saveModeState } from './modeState'
 import { savePreferredMode } from './profileMode'
 import { getAuthUserId } from './auth'
 import { supabase } from './supabase'
 import { runDb } from './db'
 import { clearUserReadCache } from './offline/readCache'
+import { clearOfflineUserData, setActiveOfflineUser } from './offline/sync'
+import { restoreStrengthSessionFromBackup } from './offline/strengthReplay'
 import { WEEKDAYS } from '../types'
 
 // ─── Trakio JSON restore (Phase 3A) ──────────────────────────────────────────
@@ -542,48 +544,19 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Restore step failed.'
 }
 
-async function clearRestorableData(userId: string): Promise<void> {
-  // Strength sessions use the normal delete path so tombstones are recorded and
-  // offline caches stay consistent.
-  const sessions = await loadStrengthSessions()
-  for (const session of sessions) {
-    try { await deleteStrengthSession(session.id) } catch { /* reported later */ }
-  }
-  const measurements = await loadBodyMeasurements()
-  for (const measurement of measurements) {
-    try { await deleteBodyMeasurement(measurement.id) } catch { /* reported later */ }
-  }
-  const splits = await loadSavedSplits()
-  for (const split of splits) {
-    try { await deleteSavedSplit(split.id) } catch { /* reported later */ }
-  }
-  await runDb<null>(
+/**
+ * Replace-mode cleanup runs as one owner-scoped transactional RPC so every
+ * restorable table is cleared (including revoked-DML tables such as
+ * user_mode_state) or none is. Strength tombstones are recorded for the cleared
+ * sessions and explicitly bypassed by restore_strength_session for restored ids.
+ */
+async function clearRestorableData(): Promise<void> {
+  await runDb<Json>(
     async () => {
-      const { error } = await supabase.from('workout_plans').delete().eq('user_id', userId)
-      return { data: null, error }
+      const { data, error } = await supabase.rpc('clear_user_restore_data')
+      return { data: (data as Json) ?? null, error }
     },
-    { fallback: 'Could not clear existing workout plans.' },
-  )
-  await runDb<null>(
-    async () => {
-      const { error } = await supabase.from('workout_day_completions').delete().eq('user_id', userId)
-      return { data: null, error }
-    },
-    { fallback: 'Could not clear existing day completions.' },
-  )
-  await runDb<null>(
-    async () => {
-      const { error } = await supabase.from('user_mode_state').delete().eq('user_id', userId)
-      return { data: null, error }
-    },
-    { fallback: 'Could not clear saved mode data.' },
-  )
-  await runDb<null>(
-    async () => {
-      const { error } = await supabase.from('gym_places').delete().eq('user_id', userId)
-      return { data: null, error }
-    },
-    { fallback: 'Could not clear existing gym places.' },
+    { fallback: 'Could not clear existing data for replace restore.' },
   )
 }
 
@@ -599,13 +572,24 @@ export async function applyDataRestore(preview: RestorePreview, options: Restore
     if (result.errors.length < 20) result.errors.push(errorMessage(error))
   }
 
-  if (options.mode === 'replace') {
-    try {
-      await clearRestorableData(userId)
-    } catch (error) {
-      fail(error)
-    }
+  // Restore is a data-epoch transition: stop queued/in-flight sync and wipe
+  // user-scoped offline mutations, drafts, temp IDs, caches and mode revisions
+  // before any server write so pre-restore edits cannot replay over restored data.
+  try {
+    await clearOfflineUserData(userId, { throwOnFailure: true })
+  } catch {
+    throw new Error('Could not clear pending offline changes before restoring. Please try again.')
   }
+  try {
+    if (options.mode === 'replace') {
+      try {
+        await clearRestorableData()
+      } catch (error) {
+        fail(error)
+        result.warnings.push('Restore stopped before writing any data because existing data could not be cleared.')
+        return result
+      }
+    }
 
   // Merge exercises by normalized name/slug; build old → current id mapping.
   const library = await loadExerciseLibrary().catch(() => [])
@@ -669,7 +653,12 @@ export async function applyDataRestore(preview: RestorePreview, options: Restore
   // Workout slots: merge skips a matching row (week, day, exercise, notes, sets/reps).
   const existingWeeks = new Map<string, Awaited<ReturnType<typeof loadWeekWorkout>>>()
   for (const plan of preview.workoutPlans) {
-    const newExerciseId = exerciseIdMap.get(plan.oldExerciseId) ?? plan.oldExerciseId
+    const newExerciseId = exerciseIdMap.get(plan.oldExerciseId)
+    if (newExerciseId === undefined) {
+      result.skipped.workoutPlans += 1
+      fail(new Error(`Could not restore a planned entry because exercise ${plan.oldExerciseId} was not restored.`))
+      continue
+    }
     try {
       let existing = existingWeeks.get(plan.weekStart)
       if (!existing) {
@@ -738,9 +727,15 @@ export async function applyDataRestore(preview: RestorePreview, options: Restore
     }
   }
 
-  // Saved mode state: skip identical existing? Save is idempotent overwrite of that mode.
+  // Saved mode state: replace mode cleared server+cache revision above; merge
+  // mode reads the current revision first so versioned writes do not conflict.
   for (const [modeId, payload] of Object.entries(preview.modeState)) {
     try {
+      const current = await loadModeState(userId, modeId as never)
+      if (options.mode !== 'replace' && JSON.stringify(current) === JSON.stringify(payload)) {
+        result.skipped.modeState += 1
+        continue
+      }
       await saveModeState(userId, modeId as never, payload)
       result.imported.modeState += 1
     } catch (error) {
@@ -758,7 +753,8 @@ export async function applyDataRestore(preview: RestorePreview, options: Restore
     }
   }
 
-  // Strength sessions: UUID upsert, but respect source_uid uniqueness.
+  // Strength sessions: UUID upsert, respecting source_uid uniqueness. Count a
+  // session as imported only when the server RPC confirms it persisted.
   const existingSessions = await loadStrengthSessions().catch(() => [])
   const existingIds = new Set(existingSessions.map(session => session.id))
   const sourceUids = new Set(
@@ -774,8 +770,38 @@ export async function applyDataRestore(preview: RestorePreview, options: Restore
       result.warnings.push(`A workout with the same source id (“${session.name}”) already exists and was skipped.`)
       continue
     }
+    // Remap exercise references through the old → current exercise mapping;
+    // never fall back to a donor id (F-04 applies to strength sessions too).
+    const mappedExercises = []
+    let missingExercise: number | null = null
+    for (const exercise of session.exercises) {
+      const mappedId = exerciseIdMap.get(exercise.exerciseId)
+      if (mappedId === undefined) {
+        missingExercise = exercise.exerciseId
+        break
+      }
+      mappedExercises.push({ ...exercise, exerciseId: mappedId })
+    }
+    if (missingExercise !== null) {
+      result.skipped.strengthSessions += 1
+      fail(new Error(`Could not restore workout “${session.name}” because exercise ${missingExercise} was not restored.`))
+      continue
+    }
     try {
-      await saveStrengthSession(session)
+      const outcome = await restoreStrengthSessionFromBackup(userId, { ...session, exercises: mappedExercises }, {
+        replace: options.mode === 'replace',
+      })
+      if (!outcome.persisted) {
+        result.skipped.strengthSessions += 1
+        if (outcome.status === 'deleted') {
+          result.warnings.push(`Workout “${session.name}” was deleted on this account and was skipped.`)
+        } else if (outcome.status === 'duplicate') {
+          result.warnings.push(`A workout with the same source id (“${session.name}”) already exists and was skipped.`)
+        } else {
+          fail(new Error(`Workout “${session.name}” could not be restored (${outcome.status}).`))
+        }
+        continue
+      }
       existingIds.add(session.id)
       if (session.sourceUid) sourceUids.add(`${session.source}:${session.sourceUid}`)
       result.imported.strengthSessions += 1
@@ -804,4 +830,8 @@ export async function applyDataRestore(preview: RestorePreview, options: Restore
   // Stale caches are safer to drop after a bulk restore than to reconcile individually.
   await clearUserReadCache(userId).catch(() => undefined)
   return result
+  } finally {
+    // Resume normal sync for this user with the (cleared) post-restore queue.
+    setActiveOfflineUser(userId)
+  }
 }

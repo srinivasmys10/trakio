@@ -38,6 +38,12 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Documentation drift check
+        run: npm run check:docs
+
+      - name: Local secret hygiene check
+        run: npm run check:secrets
+
       - name: Database migrations and RLS tests
         run: npm run test:db
 
@@ -53,10 +59,16 @@ jobs:
       - name: Verify built security headers
         run: node scripts/check-built-headers.mjs
 
-      - name: Browser E2E
+      - name: Verify built PWA manifest and precache
+        run: npm run check:pwa
+
+      - name: Browser E2E (desktop + mobile viewports)
         run: |
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit
           npm run test:e2e
+
+      - name: Production PWA service-worker E2E
+        run: npm run test:e2e:pwa
 
       - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=high
@@ -65,3 +77,40 @@ jobs:
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Start local Supabase and apply migrations
+        run: |
+          supabase start
+          supabase db reset --no-seed --yes
+
+      - name: Live Supabase integration tests (RLS, RPC concurrency, restore)
+        run: npm run test:integration
+        env:
+          CI: 'true'
+          TRAKIO_REQUIRE_INTEGRATION: '1'
+
+      - name: Live-backend browser E2E (auth, offline replay, restore, deletion)
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:e2e:real
+        env:
+          CI: 'true'
+          TRAKIO_REQUIRE_INTEGRATION: '1'

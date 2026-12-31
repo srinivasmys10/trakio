@@ -487,7 +487,10 @@ export function setActiveOfflineUser(userId: string | null): void {
 }
 
 /** Removes every cached snapshot, draft, temp mapping and queued change for a user. */
-export async function clearOfflineUserData(userId: string): Promise<void> {
+export async function clearOfflineUserData(
+  userId: string,
+  options: { throwOnFailure?: boolean } = {},
+): Promise<void> {
   // Invalidate any in-flight/queued replay, detach the active user and wait for
   // the sync chain to stop before wiping, so it cannot recreate old records.
   dataEpochs.set(userId, (dataEpochs.get(userId) ?? 0) + 1)
@@ -516,12 +519,14 @@ export async function clearOfflineUserData(userId: string): Promise<void> {
     await chain.catch(() => undefined)
     if (syncChains.get(userId) === chain) break
   }
+  let clearError: unknown = null
   try {
     await getOfflineStorage().clearUser(userId)
-  } catch {
-    /* best-effort cleanup */
+  } catch (error) {
+    clearError = error
   }
   await refreshOfflineStatus()
+  if (clearError && options.throwOnFailure) throw clearError
 }
 
 /**

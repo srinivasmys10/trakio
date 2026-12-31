@@ -1,0 +1,58 @@
+name: Rollback web
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Known-good git tag or commit SHA to redeploy
+        required: true
+      incident:
+        description: Incident reference and reason for rollback
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-web-production
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ vars.PRODUCTION_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build known-good revision
+        run: |
+          npx tsc -b
+          npm run build
+          node scripts/check-built-headers.mjs
+          npm run check:pwa
+
+      - name: Redeploy known-good revision
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+          DEPLOY_MESSAGE: rollback ${{ inputs.tag }} ${{ inputs.incident }}
+        run: node scripts/ci/deploy-web.mjs
+
+      - name: Verify rollback with smoke test
+        env:
+          DEPLOY_URL: ${{ vars.PRODUCTION_URL }}
+        run: node scripts/ci/smoke-web.mjs

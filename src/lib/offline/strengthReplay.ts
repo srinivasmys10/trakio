@@ -8,6 +8,7 @@ import {
   removeStrengthSessionFromCache, replaceStrengthSessionInCache, saveStrengthSessionToCache,
 } from '../strengthCache'
 import { rowToStrengthSession } from '../mappers'
+import { newMutationId } from './queue'
 
 // ─── Strength session replay handlers ────────────────────────────────────────
 // Loaded on demand from replay.ts so the strength mapper/cache stay out of the
@@ -135,7 +136,67 @@ export async function applyStrengthSessionSave(userId: string, mutationId: strin
     await removeStrengthSessionFromCache(userId, session.id)
     return
   }
+  if (result.status === 'duplicate') {
+    // Another session with the same source_uid already exists. Drop the local
+    // pending copy; the server copy is authoritative.
+    await removeStrengthSessionFromCache(userId, session.id)
+    emitStrengthNotice(userId, 'A workout with the same source id already exists and was not imported again.')
+    return
+  }
+  if (result.status === 'conflict') {
+    throw appError('conflict', 'That workout conflicts with a saved copy. Refresh your workouts and try again.')
+  }
   throw appError('server', 'Could not sync that workout. Please try again.')
+}
+
+export interface StrengthRestoreOutcome {
+  status: 'saved' | 'stale' | 'deleted' | 'duplicate' | 'conflict'
+  persisted: boolean
+}
+
+/**
+ * Restore one strength session from a validated backup.
+ * In replace mode this uses restore_strength_session (which clears the
+ * tombstone for the original id after ownership validation); in merge mode it
+ * uses the normal save path and reports whether the row actually persisted.
+ */
+export async function restoreStrengthSessionFromBackup(
+  userId: string,
+  session: StrengthSessionInput,
+  options: { replace: boolean },
+): Promise<StrengthRestoreOutcome> {
+  const mutationId = newMutationId()
+  const rpc = options.replace ? 'restore_strength_session' : 'save_strength_session'
+  const result = await runDb<StrengthSessionRpcResult | null>(
+    async () => {
+      const { data, error } = await supabase.rpc(rpc, {
+        p_session: toStrengthSessionRpcPayload(session, mutationId),
+      })
+      return { data: (data as StrengthSessionRpcResult | null) ?? null, error }
+    },
+    { fallback: 'Could not restore that workout. Please try again.' },
+  )
+  if (!result || typeof result !== 'object' || typeof result.status !== 'string') {
+    throw appError('server', 'Could not restore that workout. Please try again.')
+  }
+  if (result.status === 'saved') {
+    const synced: StrengthSession = {
+      ...session,
+      ...(typeof result.updated_at === 'string' ? { updatedAt: result.updated_at } : {}),
+    }
+    delete synced.pending
+    if (options.replace) {
+      await saveStrengthSessionToCache(userId, synced)
+    } else {
+      await replaceStrengthSessionInCache(userId, synced)
+    }
+    return { status: 'saved', persisted: true }
+  }
+  if (result.status === 'stale' || result.status === 'deleted'
+      || result.status === 'duplicate' || result.status === 'conflict') {
+    return { status: result.status, persisted: false }
+  }
+  throw appError('server', 'Could not restore that workout. Please try again.')
 }
 
 export async function applyStrengthSessionDelete(userId: string, payload: StrengthSessionDeletePayload): Promise<void> {

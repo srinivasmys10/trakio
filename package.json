@@ -25,7 +25,12 @@
     "ios:open": "cap open ios",
     "mobile:assets": "capacitor-assets generate --ios --android --iconBackgroundColor '#0b0b0b' --iconBackgroundColorDark '#0b0b0b' --splashBackgroundColor '#000000' --splashBackgroundColorDark '#000000' --logoSplashScale 0.16",
     "test:e2e": "playwright test",
-    "test:load": "node scripts/db/large-table-load.mjs"
+    "test:load": "node scripts/db/large-table-load.mjs",
+    "test:e2e:real": "node scripts/run-e2e-real.mjs",
+    "test:e2e:pwa": "node scripts/run-e2e-pwa.mjs",
+    "check:pwa": "node scripts/check-built-pwa.mjs",
+    "check:docs": "node scripts/check-docs-drift.mjs",
+    "check:secrets": "node scripts/check-local-secret-hygiene.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",

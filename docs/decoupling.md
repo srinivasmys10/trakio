@@ -119,25 +119,27 @@ Run the automated dry run with:
 npm run test:restore
 ```
 
-It applies every migration (25 at the time of writing) to two fresh embedded
+It applies every migration (34 at the time of writing) to two fresh embedded
 Postgres (PGlite) databases, seeds rows across all `public` tables in the
-source (21 rows across 18 tables), exports each table
+source (21 rows across 25 tables), exports each table
 as JSON rows, restores them into the target in foreign-key order (preserving
 identity columns and resetting sequences), and verifies every table matches
 byte-for-byte. It also asserts that `audio_url`, the `exercise-audio` bucket
 and its storage policies are absent. The script is
 `scripts/db/export-restore-dry-run.mjs`.
 
-Last dry-run result (2026-12-29, after account deletion migration):
+Last dry-run result (2026-12-31, after restore/RPC hardening migrations):
 
 ```text
-Applied 25 migrations to source and target (PGlite).
-Exported 21 rows from 18 public tables and restored them into a fresh database.
+Applied 34 migrations to source and target (PGlite).
+Exported 21 rows from 25 public tables and restored them into a fresh database.
   arcade_xp_events: 1 row(s) verified
+  body_measurements: 0 row(s) verified
   exercise_favourites: 1 row(s) verified
   exercise_library: 2 row(s) verified
   feature_requests: 0 row(s) verified
   free_runs: 2 row(s) verified
+  gym_places: 0 row(s) verified
   hidden_exercises: 1 row(s) verified
   marathon_completions: 1 row(s) verified
   marathon_run_logs: 1 row(s) verified
@@ -147,6 +149,11 @@ Exported 21 rows from 18 public tables and restored them into a fresh database.
   run_activity_tombstones: 1 row(s) verified
   running_enrollments: 1 row(s) verified
   saved_week_splits: 1 row(s) verified
+  strength_progression_rules: 0 row(s) verified
+  strength_session_exercises: 0 row(s) verified
+  strength_session_tombstones: 0 row(s) verified
+  strength_sessions: 0 row(s) verified
+  strength_sets: 0 row(s) verified
   user_mode_state: 1 row(s) verified
   user_profiles: 2 row(s) verified
   workout_day_completions: 1 row(s) verified

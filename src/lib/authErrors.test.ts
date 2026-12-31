@@ -18,14 +18,20 @@ describe('mapAuthError', () => {
       .toMatch(/Too many attempts/i)
   })
 
-  it('uses generic sign-up errors except captcha', () => {
+  it('maps duplicate-username sign-up errors including wrapped trigger failures', () => {
     expect(mapAuthError({ message: 'captcha failed' }, 'signup')).toMatch(/verification/i)
-    expect(mapAuthError({ message: 'duplicate key value' }, 'signup'))
-      .toMatch(/Could not create account/i)
+    expect(mapAuthError({ message: 'duplicate key value violates unique constraint "user_profiles_username_lower_key"' }, 'signup'))
+      .toMatch(/username is already taken/i)
+    expect(mapAuthError({ code: '23505' }, 'signup')).toMatch(/username is already taken/i)
+    expect(mapAuthError({ message: 'Database error saving new user', status: 500 }, 'signup'))
+      .toMatch(/username is already taken/i)
+    expect(mapAuthError({ message: 'Rate limit exceeded' }, 'signup'))
+      .toMatch(/Too many attempts/i)
     expect(mapAuthError(null, 'signup')).toMatch(/Could not create account/i)
+    expect(mapAuthError({ message: 'network down' }, 'signup')).toMatch(/Could not create account/i)
   })
 
-  it('maps duplicate username and falls back safely', () => {
+  it('maps duplicate username and falls back safely outside signup', () => {
     expect(mapAuthError({ code: '23505' }, 'generic')).toMatch(/already taken/i)
     expect(mapAuthError(new Error('internal stack trace'), 'generic'))
       .toBe('Something went wrong. Please try again.')

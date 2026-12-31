@@ -232,7 +232,7 @@ file.
 
 ### 3. Set up Supabase
 
-Apply the SQL migrations in `supabase/migrations/` **in filename order** (30 files):
+Apply the SQL migrations in `supabase/migrations/` **in filename order** (34 files):
 
 1. `20261220000000_baseline_schema_and_rls.sql` — tables, RLS policies and
    signup trigger (the historical baseline also created the legacy
@@ -336,6 +336,16 @@ Apply the SQL migrations in `supabase/migrations/` **in filename order** (30 fil
     `gym_places` (name, allowlisted equipment array, validated plates JSONB,
     bar weight, dumbbells), owner RLS CRUD, 20-place per-user insert limit and
     account-deletion cascade.
+32. `20261231000012_rpc_hardening.sql` — hardens
+    `save_strength_session`/`save_run_activity` with input validation,
+    per-user/session advisory locks, deterministic stale/idempotent replay,
+    duplicate/conflict outcomes and safe error mapping.
+33. `20261231000013_restore_rpcs.sql` — adds owner-scoped
+    `clear_user_restore_data()` transactional replace cleanup and
+    `restore_strength_session(jsonb)` tombstone-bypassing restore.
+34. `20261231000014_username_availability.sql` — adds the preflight
+    `is_username_available(text)` RPC while the unique index remains the
+    race-safe guard.
 
 Migrations 4–5 are the expand phase and 6 is the contract phase of the
 typed-schema change. Run the pre-flight query in the header of migration 4
@@ -401,8 +411,11 @@ Vite prints the local URL (normally `http://localhost:5173`).
 | `npm run test:db` | Apply all migrations to embedded Postgres (PGlite) and run schema/RLS tests — no Docker needed |
 | `npm run test:restore` | Export/restore dry run of all `public` tables between fresh migrated PGlite databases |
 | `npm run test:load` | Synthetic large-table load check (5k exercises, 50k slots, 5k runs, 2k requests) in PGlite |
-| `npm run test:e2e` | Playwright browser smoke suite against a local fake Supabase + Vite dev server |
-| `npm run test:integration` | Run the two-user RLS suite against the local Supabase stack (`db:start` + `db:reset` first) |
+| `npm run test:e2e` | Playwright browser smoke suite against a local fake Supabase + Vite dev server (desktop + mobile viewports) |
+| `npm run test:e2e:real` | Live-backend Playwright suite against the local Supabase stack |
+| `npm run test:e2e:pwa` | Production-build service-worker/PWA offline launch test |
+| `npm run test:integration` | Run the live Supabase/PostgREST RLS, concurrency and restore suite (local stack or configured test project) |
+| `npm run check:docs` / `check:pwa` / `check:secrets` | Documentation drift, built PWA precache and local secret hygiene checks |
 | `npm run db:start` / `db:stop` / `db:reset` | Start / stop the local Supabase stack, re-apply migrations |
 | `npm run db:types` | Generate TypeScript database types from the local schema |
 | `npm run native:sync` | Build the web app and sync `dist/` + config into Android and iOS |
@@ -638,7 +651,7 @@ off on a device.
 
 Run this once against the target Supabase project and deployment:
 
-- [ ] Apply all 25 migrations in order and confirm they succeed (see `docs/runbook.md` for backup and rollback).
+- [ ] Apply all 34 migrations in order and confirm they succeed, preferably through the protected `Apply database migrations` workflow with its pre-migration backup checkpoint (see `docs/runbook.md` for backup and rollback).
 - [ ] Sign up with email and confirm the `user_profiles` row is created by the
       trigger (with the username from sign-up metadata, if provided).
 - [ ] Confirm email delivery / confirmation flow if email confirmation is on.

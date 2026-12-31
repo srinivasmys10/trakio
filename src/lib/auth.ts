@@ -1,5 +1,6 @@
 import { mapAuthCallbackError, mapAuthError } from './authErrors'
 import { clearLocalUserData } from './localStore'
+import { clearAccountLocalState } from './accountCleanup'
 import { appError, toAppError } from './errors'
 import { supabaseAuthGateway } from './backend/supabase/auth'
 import type { BackendAuthUser } from './backend/auth'
@@ -53,6 +54,14 @@ export async function signUpWithEmail(
     const usernameError = validateUsername(username)
     if (usernameError) throw new Error(usernameError)
     normalizedUsername = normalizeUsername(username)
+  }
+
+  if (normalizedUsername) {
+    // Preflight availability only; a race still fails safely on the unique index.
+    const availability = await supabaseAuthGateway.isUsernameAvailable(normalizedUsername)
+    if (availability.available === false) {
+      throw new Error(mapAuthError({ code: '23505', message: 'duplicate key' }, 'signup'))
+    }
   }
 
   const { user, hasSession, error } = await supabaseAuthGateway.signUp({
@@ -127,7 +136,6 @@ export async function signOut(): Promise<void> {
     clearLocalUserData()
     cachedUserId = null
     try {
-      const { clearAccountLocalState } = await import('./accountCleanup')
       await clearAccountLocalState(offlineUserId)
     } catch { /* best-effort cache cleanup */ }
   }

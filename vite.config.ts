@@ -5,10 +5,10 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
-import { SNAPSHOT_BOOT_SCRIPT, THEME_BOOT_SCRIPT } from './src/lib/snapshotBoot'
+import { SNAPSHOT_BOOT_SCRIPT, THEME_BOOT_SCRIPT } from './src/lib/snapshotBoot.ts'
 import {
   SERVICE_WORKER_FILE, buildServiceWorkerSource, getServiceWorkerPrecacheUrls,
-} from './src/lib/offline/serviceWorkerSource'
+} from './src/lib/offline/serviceWorkerSource.ts'
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url))
 const appVersion = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8')).version as string
